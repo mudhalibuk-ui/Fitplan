@@ -1,0 +1,1067 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  Clock,
+  CreditCard,
+  LogOut,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldCheck,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+
+interface PaymentOrder {
+  id: string;
+  reference_id: string;
+  plan_id: string;
+  amount_usd: number;
+  payment_method: 'manual' | 'evc_api' | string;
+  customer_name: string;
+  sender_phone: string;
+  receiver_number: string;
+  customer_note: string;
+  goal: string;
+  external_tx_id: string;
+  status: 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
+  rejection_reason: string;
+  verified_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface AdminStats {
+  pendingCount: number;
+  approvedCount: number;
+  rejectedCount: number;
+  totalRevenueUsd: number;
+  manualRevenueUsd: number;
+  evcApiRevenueUsd: number;
+}
+
+interface AdminSettings {
+  receiverNumber: string;
+  merchantName: string;
+  evcApiConfigured: boolean;
+  envAdminControlled: boolean;
+}
+
+interface AuthStatus {
+  configured: boolean;
+  envControlled: boolean;
+  authenticated: boolean;
+}
+
+interface AdminPanelProps {
+  token: string;
+  onTokenChange: (token: string) => void;
+  onBackToApp: () => void;
+}
+
+type AdminSection = 'orders' | 'customers' | 'settings';
+type StatusFilter = 'ALL' | 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
+type MethodFilter = 'ALL' | 'manual' | 'evc_api';
+
+const PLAN_LABELS: Record<string, string> = {
+  '1m': '1 Bil',
+  '3m': '3 Bilood',
+  '6m': '6 Bilood',
+};
+
+const GOAL_LABELS: Record<string, string> = {
+  loss: 'Miisaan Dhimis',
+  lean: 'Jir Fudud',
+  football: 'Kubadda Cagta',
+  gain: 'Murqo Kordhin',
+};
+
+function formatDateTime(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp }: AdminPanelProps) {
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [authError, setAuthError] = useState<string>('');
+  const [passcodeInput, setPasscodeInput] = useState<string>('');
+  const [confirmPasscodeInput, setConfirmPasscodeInput] = useState<string>('');
+  const [authSubmitting, setAuthSubmitting] = useState<boolean>(false);
+
+  const [section, setSection] = useState<AdminSection>('orders');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [methodFilter, setMethodFilter] = useState<MethodFilter>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  const [orders, setOrders] = useState<PaymentOrder[]>([]);
+  const [stats, setStats] = useState<AdminStats>({
+    pendingCount: 0,
+    approvedCount: 0,
+    rejectedCount: 0,
+    totalRevenueUsd: 0,
+    manualRevenueUsd: 0,
+    evcApiRevenueUsd: 0,
+  });
+  const [settings, setSettings] = useState<AdminSettings>({
+    receiverNumber: '0615000101',
+    merchantName: 'FitPlan Somalia',
+    evcApiConfigured: false,
+    envAdminControlled: false,
+  });
+
+  const [dataLoading, setDataLoading] = useState<boolean>(false);
+  const [actionBusyRef, setActionBusyRef] = useState<string>('');
+  const [rejectingRef, setRejectingRef] = useState<string>('');
+  const [rejectReasonInput, setRejectReasonInput] = useState<string>('');
+  const [deletingRef, setDeletingRef] = useState<string>('');
+  const [panelNotice, setPanelNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const [receiverNumberDraft, setReceiverNumberDraft] = useState<string>('');
+  const [merchantNameDraft, setMerchantNameDraft] = useState<string>('');
+  const [savingSettings, setSavingSettings] = useState<boolean>(false);
+
+  const [currentPassDraft, setCurrentPassDraft] = useState<string>('');
+  const [newPassDraft, setNewPassDraft] = useState<string>('');
+  const [savingPass, setSavingPass] = useState<boolean>(false);
+
+  const fetchAuthStatus = useCallback(async (bearer?: string) => {
+    setAuthLoading(true);
+    try {
+      const res = await fetch('/api/admin/auth-status', {
+        headers: bearer ? { Authorization: `Bearer ${bearer}` } : {},
+      });
+      const data = await res.json();
+      setAuthStatus(data);
+    } catch {
+      setAuthError('Xiriirka server-ka ayaan shaqayn.');
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchAuthStatus(token);
+  }, [fetchAuthStatus, token]);
+
+  const fetchOverview = useCallback(
+    async (authToken: string) => {
+      if (!authToken) return;
+      setDataLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (section === 'customers') {
+          params.set('status', 'APPROVED');
+        } else if (statusFilter !== 'ALL') {
+          params.set('status', statusFilter);
+        }
+        if (methodFilter !== 'ALL') {
+          params.set('method', methodFilter);
+        }
+        if (searchQuery.trim()) {
+          params.set('q', searchQuery.trim());
+        }
+
+        const res = await fetch(`/api/admin/overview?${params.toString()}`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (res.status === 401) {
+          setToken('');
+          setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+          return;
+        }
+        const data = await res.json();
+        if (data.success) {
+          setOrders(Array.isArray(data.orders) ? data.orders : []);
+          if (data.stats) setStats(data.stats);
+          if (data.settings) {
+            setSettings(data.settings);
+            setReceiverNumberDraft((prev) => prev || data.settings.receiverNumber);
+            setMerchantNameDraft((prev) => prev || data.settings.merchantName);
+          }
+        }
+      } catch {
+        setPanelNotice({ type: 'error', text: 'Soo dejinta xogta dalabaadka way fashilantay.' });
+      } finally {
+        setDataLoading(false);
+      }
+    },
+    [section, statusFilter, methodFilter, searchQuery]
+  );
+
+  useEffect(() => {
+    if (token) {
+      fetchOverview(token);
+    }
+  }, [token, fetchOverview]);
+
+  // Auto-refresh orders every 15 seconds while viewing dashboard
+  useEffect(() => {
+    if (!token || section === 'settings') return;
+    const timer = setInterval(() => {
+      fetchOverview(token);
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [token, section, fetchOverview]);
+
+  async function handleSetupSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError('');
+    if (passcodeInput.trim().length < 6) {
+      setAuthError('Furaha sirta ah waa inuu ahaadaa ugu yaraan 6 xaraf ama lambar.');
+      return;
+    }
+    if (passcodeInput !== confirmPasscodeInput) {
+      setAuthError('Labada fure isma waafaqsana.');
+      return;
+    }
+    setAuthSubmitting(true);
+    try {
+      const res = await fetch('/api/admin/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: passcodeInput.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.token) {
+        setAuthError(data.message || 'Dejinta furaha way fashilantay.');
+        return;
+      }
+      setPasscodeInput('');
+      setConfirmPasscodeInput('');
+      setToken(data.token);
+      setAuthStatus({ configured: true, envControlled: false, authenticated: true });
+    } catch {
+      setAuthError('Cilad xiriir ayaa dhacday.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  }
+
+  async function handleLoginSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError('');
+    if (!passcodeInput.trim()) {
+      setAuthError('Fadlan geli furaha sirta ah.');
+      return;
+    }
+    setAuthSubmitting(true);
+    try {
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: passcodeInput.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.token) {
+        setAuthError(data.message || 'Furaha waa khalad.');
+        return;
+      }
+      setPasscodeInput('');
+      setToken(data.token);
+      setAuthStatus((prev) => (prev ? { ...prev, authenticated: true } : { configured: true, envControlled: false, authenticated: true }));
+    } catch {
+      setAuthError('Cilad xiriir ayaa dhacday.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  }
+
+  async function handleLogout() {
+    if (token) {
+      await fetch('/api/admin/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
+    setToken('');
+    setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+  }
+
+  async function handleApproveOrder(referenceId: string) {
+    setActionBusyRef(referenceId);
+    setPanelNotice(null);
+    try {
+      const res = await fetch(`/api/admin/orders/${encodeURIComponent(referenceId)}/approve`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPanelNotice({ type: 'error', text: data.message || 'Fasaxidda way fashilantay.' });
+        return;
+      }
+      setPanelNotice({ type: 'success', text: `Dalabka ${referenceId} waa la xaqiijiyey waana la fasaxay.` });
+      await fetchOverview(token);
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
+    } finally {
+      setActionBusyRef('');
+    }
+  }
+
+  async function handleRejectOrder(referenceId: string) {
+    setActionBusyRef(referenceId);
+    setPanelNotice(null);
+    try {
+      const res = await fetch(`/api/admin/orders/${encodeURIComponent(referenceId)}/reject`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          reason: rejectReasonInput.trim() || 'Lacagta lagama helin lambarka la sheegay.',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPanelNotice({ type: 'error', text: data.message || 'Diidmada way fashilantay.' });
+        return;
+      }
+      setRejectingRef('');
+      setRejectReasonInput('');
+      setPanelNotice({ type: 'success', text: `Dalabka ${referenceId} waa la calaamadeeyey in la diiday.` });
+      await fetchOverview(token);
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
+    } finally {
+      setActionBusyRef('');
+    }
+  }
+
+  async function handleDeleteOrder(referenceId: string) {
+    setActionBusyRef(referenceId);
+    setPanelNotice(null);
+    try {
+      const res = await fetch(`/api/admin/orders/${encodeURIComponent(referenceId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        setPanelNotice({ type: 'error', text: 'Tirtiridda way fashilantay.' });
+        return;
+      }
+      setDeletingRef('');
+      setPanelNotice({ type: 'success', text: `Dalabka ${referenceId} waa la tirtiray.` });
+      await fetchOverview(token);
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
+    } finally {
+      setActionBusyRef('');
+    }
+  }
+
+  async function handleSaveSettings(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingSettings(true);
+    setPanelNotice(null);
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          receiverNumber: receiverNumberDraft.trim(),
+          merchantName: merchantNameDraft.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPanelNotice({ type: 'error', text: data.message || 'Kaydinta dejinta way fashilantay.' });
+        return;
+      }
+      setSettings((prev) => ({
+        ...prev,
+        receiverNumber: data.settings.receiverNumber,
+        merchantName: data.settings.merchantName,
+      }));
+      setPanelNotice({ type: 'success', text: 'Lambarka lacag-qabashada iyo magaca ganacsiga waa la cusboonaysiiyey.' });
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function handleChangePasscode(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingPass(true);
+    setPanelNotice(null);
+    try {
+      const res = await fetch('/api/admin/change-passcode', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          currentPasscode: currentPassDraft.trim(),
+          newPasscode: newPassDraft.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPanelNotice({ type: 'error', text: data.message || 'Beddelidda furaha way fashilantay.' });
+        return;
+      }
+      setCurrentPassDraft('');
+      setNewPassDraft('');
+      setPanelNotice({ type: 'success', text: 'Furaha sirta ah ee maamulka waa la beddelay.' });
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
+    } finally {
+      setSavingPass(false);
+    }
+  }
+
+  const displayedOrders = useMemo(() => orders, [orders]);
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#0F1E2E] text-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-[#152639] border border-slate-700/60 rounded-2xl p-8 text-center">
+          <div className="text-base font-bold text-[#F8FAFC]">FitPlan Maamulka</div>
+          <p className="text-sm text-slate-400 mt-2">Waa la hubinayaa xaaladda maamulka...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!token) {
+    const needsSetup = authStatus && !authStatus.configured && !authStatus.envControlled;
+
+    return (
+      <div className="min-h-screen bg-[#0F1E2E] text-[#F8FAFC] flex flex-col items-center justify-center p-6">
+        <div className="w-full max-w-md bg-[#152639] border border-slate-700/60 rounded-2xl p-7">
+          <div className="flex items-center justify-between gap-4 pb-5 mb-6 border-b border-slate-700/60">
+            <div>
+              <h1 className="text-xl font-bold tracking-tight text-[#F8FAFC]">FitPlan Maamulka</h1>
+              <p className="text-xs text-slate-400 mt-1">
+                {needsSetup
+                  ? 'Marka ugu horreysa: Deji furahaaga sirta ah ee maamulka.'
+                  : 'Geli furaha sirta ah si aad u maamusho lacag-bixinta iyo macaamiisha.'}
+              </p>
+            </div>
+            <ShieldCheck className="w-6 h-6 text-[#10B981] shrink-0" />
+          </div>
+
+          {authError && (
+            <div className="mb-4 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300">
+              {authError}
+            </div>
+          )}
+
+          {needsSetup ? (
+            <form onSubmit={handleSetupSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="setupPass">
+                  Furaha Sirta Ah ee Cusub (ugu yaraan 6 xaraf/lambar)
+                </label>
+                <input
+                  id="setupPass"
+                  type="password"
+                  value={passcodeInput}
+                  onChange={(e) => setPasscodeInput(e.target.value)}
+                  placeholder="Geli fure adag..."
+                  className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="confirmSetupPass">
+                  Ku Celi Furaha Sirta Ah
+                </label>
+                <input
+                  id="confirmSetupPass"
+                  type="password"
+                  value={confirmPasscodeInput}
+                  onChange={(e) => setConfirmPasscodeInput(e.target.value)}
+                  placeholder="Ku celi furaha..."
+                  className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={authSubmitting}
+                className="w-full py-3 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] font-bold text-sm transition disabled:opacity-60 whitespace-nowrap"
+              >
+                {authSubmitting ? 'Waa la kaydinayaa...' : 'Deji Furaha & Gal Maamulka'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleLoginSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="loginPass">
+                  Furaha Sirta Ah (Admin Passcode)
+                </label>
+                <input
+                  id="loginPass"
+                  type="password"
+                  value={passcodeInput}
+                  onChange={(e) => setPasscodeInput(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={authSubmitting}
+                className="w-full py-3 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] font-bold text-sm transition disabled:opacity-60 whitespace-nowrap"
+              >
+                {authSubmitting ? 'Waa la hubinayaa...' : 'Gal Qaybta Maamulka'}
+              </button>
+            </form>
+          )}
+
+          <button
+            type="button"
+            onClick={onBackToApp}
+            className="mt-5 w-full py-2.5 px-4 rounded-xl border border-slate-700/80 text-slate-300 hover:text-[#F8FAFC] hover:border-slate-500 text-xs font-semibold flex items-center justify-center gap-2 transition"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Ku Noqo App-ka Macaamiisha</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#0F1E2E] text-[#F8FAFC] flex flex-col lg:flex-row">
+      {/* Sidebar */}
+      <aside className="w-full lg:w-64 shrink-0 bg-[#132436] border-b lg:border-b-0 lg:border-r border-slate-800 flex flex-col justify-between">
+        <div>
+          <div className="px-6 py-5 border-b border-slate-800 flex items-center justify-between">
+            <span className="text-lg font-extrabold tracking-tight text-[#F8FAFC] whitespace-nowrap">
+              Fit<span className="text-[#10B981]">Plan</span> Maamulka
+            </span>
+          </div>
+
+          <nav className="p-4 flex lg:flex-col gap-1.5 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setSection('orders')}
+              className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
+                section === 'orders'
+                  ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30'
+                  : 'text-slate-300 hover:bg-slate-800/60 hover:text-[#F8FAFC]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <CreditCard className="w-4 h-4" />
+                <span>Dalabaadka Lacagta</span>
+              </span>
+              {stats.pendingCount > 0 && (
+                <span className="font-mono-tabular text-xs font-bold text-[#F59E0B]">
+                  {stats.pendingCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSection('customers')}
+              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
+                section === 'customers'
+                  ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30'
+                  : 'text-slate-300 hover:bg-slate-800/60 hover:text-[#F8FAFC]'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              <span>Macaamiisha La Fasaxay</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSection('settings')}
+              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
+                section === 'settings'
+                  ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30'
+                  : 'text-slate-300 hover:bg-slate-800/60 hover:text-[#F8FAFC]'
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+              <span>Dejinta EVC &amp; Lambarka</span>
+            </button>
+          </nav>
+        </div>
+
+        <div className="hidden lg:flex flex-col gap-2 p-4 border-t border-slate-800">
+          <button
+            type="button"
+            onClick={onBackToApp}
+            className="w-full py-2.5 px-3.5 rounded-xl border border-slate-700 text-slate-300 hover:text-[#F8FAFC] hover:border-slate-500 text-xs font-semibold flex items-center gap-2 transition whitespace-nowrap"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>App-ka Macaamiisha</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full py-2.5 px-3.5 rounded-xl text-slate-400 hover:text-red-300 hover:bg-red-500/10 text-xs font-semibold flex items-center gap-2 transition whitespace-nowrap"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Ka Bax Maamulka</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-8 bg-[#0F1E2E]">
+          <div className="text-sm text-slate-400 whitespace-nowrap truncate">
+            <span>Maamulka</span>
+            <span className="mx-2 text-slate-600">/</span>
+            <span className="text-[#F8FAFC] font-semibold">
+              {section === 'orders'
+                ? 'Xaqiijinta Lacag-bixinta'
+                : section === 'customers'
+                ? 'Macaamiisha La Fasaxay'
+                : 'Dejinta Lambarka & EVC API'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => fetchOverview(token)}
+              disabled={dataLoading}
+              className="py-2 px-4 rounded-xl bg-[#152639] border border-slate-700 hover:border-[#10B981] text-xs font-semibold text-[#F8FAFC] flex items-center gap-2 transition whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${dataLoading ? 'animate-spin' : ''}`} />
+              <span>Cusboonaysii</span>
+            </button>
+            <button
+              type="button"
+              onClick={onBackToApp}
+              className="lg:hidden py-2 px-3 rounded-xl border border-slate-700 text-xs font-semibold text-slate-300 whitespace-nowrap shrink-0"
+            >
+              App-ka
+            </button>
+          </div>
+        </header>
+
+        <main className="p-6 max-w-6xl w-full mx-auto space-y-6">
+          {panelNotice && (
+            <div
+              className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-4 ${
+                panelNotice.type === 'success'
+                  ? 'bg-[#10B981]/10 border-[#10B981]/40 text-[#10B981]'
+                  : 'bg-red-500/10 border-red-500/40 text-red-300'
+              }`}
+            >
+              <span>{panelNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setPanelNotice(null)}
+                className="text-slate-400 hover:text-[#F8FAFC] shrink-0"
+                aria-label="Xir ogeysiiska"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-4">
+              <div className="text-xs font-medium text-slate-400">Sugaya Xaqiijin</div>
+              <div className="font-mono-tabular text-2xl font-bold text-[#F59E0B] mt-1">
+                {stats.pendingCount}
+              </div>
+            </div>
+            <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-4">
+              <div className="text-xs font-medium text-slate-400">La Fasaxay</div>
+              <div className="font-mono-tabular text-2xl font-bold text-[#10B981] mt-1">
+                {stats.approvedCount}
+              </div>
+            </div>
+            <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-4">
+              <div className="text-xs font-medium text-slate-400">Wadarta Dakhliga</div>
+              <div className="font-mono-tabular text-2xl font-bold text-[#F8FAFC] mt-1">
+                ${stats.totalRevenueUsd}
+              </div>
+            </div>
+            <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-4">
+              <div className="text-xs font-medium text-slate-400">Lambarka Lacag Qabashada</div>
+              <div className="font-mono-tabular text-lg font-bold text-[#10B981] mt-1.5 truncate">
+                {settings.receiverNumber}
+              </div>
+            </div>
+          </div>
+
+          {section === 'settings' ? (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <form
+                onSubmit={handleSaveSettings}
+                className="bg-[#152639] border border-slate-700/60 rounded-xl p-6 space-y-4"
+              >
+                <div>
+                  <h2 className="text-base font-bold text-[#F8FAFC]">
+                    Lambarka Manual Payment &amp; EVC
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Lambarkan ayaa toos uga muuqanaya bogga bixinta si macaamiishu lacagta ugu soo diraan.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="receiverNumInput">
+                    Lambarka EVC Plus ee Lacagta Lagu Soo Diro
+                  </label>
+                  <input
+                    id="receiverNumInput"
+                    type="text"
+                    value={receiverNumberDraft}
+                    onChange={(e) => setReceiverNumberDraft(e.target.value)}
+                    placeholder="Tusaale: 0615000101"
+                    className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="merchantNameInput">
+                    Magaca Qaataha / Ganacsiga
+                  </label>
+                  <input
+                    id="merchantNameInput"
+                    type="text"
+                    value={merchantNameDraft}
+                    onChange={(e) => setMerchantNameDraft(e.target.value)}
+                    placeholder="Tusaale: FitPlan Somalia"
+                    className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="py-2.5 px-5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] font-bold text-sm transition whitespace-nowrap"
+                >
+                  {savingSettings ? 'Waa la kaydinayaa...' : 'Kaydi Dejinta'}
+                </button>
+              </form>
+
+              <div className="space-y-6">
+                <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-6 space-y-3">
+                  <h2 className="text-base font-bold text-[#F8FAFC]">Xaaladda Hormuud EVC API</h2>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    {settings.evcApiConfigured
+                      ? 'EVC API wuu shaqaynayaa (Live Credentials waa la geliyey).'
+                      : 'EVC API wuxuu hadda ku shaqaynayaa qaab tijaabo/sugitaan ah. Si uu toos lacagta u jaro, geli EVC_API_URL, EVC_MERCHANT_UID, EVC_API_USER_ID iyo EVC_API_KEY qaybta Secrets.'}
+                  </p>
+                  <div className="pt-2 border-t border-slate-700/60 text-xs text-slate-400 flex items-center justify-between">
+                    <span>Xaaladda Gateway-ga</span>
+                    <span className={settings.evcApiConfigured ? 'text-[#10B981] font-semibold' : 'text-[#F59E0B] font-semibold'}>
+                      {settings.evcApiConfigured ? 'Live Connected' : 'Manual / Sandbox Review'}
+                    </span>
+                  </div>
+                </div>
+
+                {!settings.envAdminControlled && (
+                  <form
+                    onSubmit={handleChangePasscode}
+                    className="bg-[#152639] border border-slate-700/60 rounded-xl p-6 space-y-3"
+                  >
+                    <h2 className="text-base font-bold text-[#F8FAFC]">Beddel Furaha Maamulka</h2>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1" htmlFor="currPass">
+                        Furaha Hadda
+                      </label>
+                      <input
+                        id="currPass"
+                        type="password"
+                        value={currentPassDraft}
+                        onChange={(e) => setCurrentPassDraft(e.target.value)}
+                        className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-3.5 py-2 text-sm text-[#F8FAFC] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1" htmlFor="newPass">
+                        Furaha Cusub
+                      </label>
+                      <input
+                        id="newPass"
+                        type="password"
+                        value={newPassDraft}
+                        onChange={(e) => setNewPassDraft(e.target.value)}
+                        className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-3.5 py-2 text-sm text-[#F8FAFC] outline-none"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingPass}
+                      className="py-2 px-4 rounded-xl border border-slate-600 hover:border-[#10B981] text-xs font-bold text-[#F8FAFC] transition whitespace-nowrap"
+                    >
+                      {savingPass ? 'Waa la beddelayaa...' : 'Cusboonaysii Furaha'}
+                    </button>
+                  </form>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="bg-[#152639] border border-slate-700/60 rounded-xl overflow-hidden">
+              {/* Filter Toolbar */}
+              <div className="p-4 border-b border-slate-700/60 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                {section === 'orders' ? (
+                  <div className="flex items-center gap-1 p-1 bg-[#0F1E2E] rounded-lg overflow-x-auto">
+                    {(
+                      [
+                        ['ALL', 'Dhammaan'],
+                        ['PENDING_VERIFICATION', 'Sugaya Xaqiijin'],
+                        ['APPROVED', 'La Fasaxay'],
+                        ['REJECTED', 'La Diiday'],
+                      ] as Array<[StatusFilter, string]>
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setStatusFilter(key)}
+                        className={`px-3 py-1.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                          statusFilter === key
+                            ? 'bg-[#152639] text-[#F8FAFC] border border-slate-700'
+                            : 'text-slate-400 hover:text-[#F8FAFC]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-sm font-bold text-[#F8FAFC]">
+                    Liiska Macaamiisha Buuggoodu Furan Yahay
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                  <select
+                    value={methodFilter}
+                    onChange={(e) => setMethodFilter(e.target.value as MethodFilter)}
+                    aria-label="Kala saar qaabka bixinta"
+                    className="bg-[#0F1E2E] border border-slate-700 rounded-lg px-3 py-2 text-xs text-[#F8FAFC] outline-none"
+                  >
+                    <option value="ALL">Dhammaan Qaababka</option>
+                    <option value="manual">Manual Payment</option>
+                    <option value="evc_api">EVC Plus API</option>
+                  </select>
+
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Raadi lambar, magac ama tixraac..."
+                      className="w-full sm:w-64 bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-lg pl-8 pr-3 py-2 text-xs text-[#F8FAFC] outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Orders Table */}
+              {dataLoading && displayedOrders.length === 0 ? (
+                <div className="p-6 space-y-3">
+                  {[1, 2, 3].map((row) => (
+                    <div key={row} className="h-11 rounded-lg bg-[#0F1E2E]/60 animate-pulse" />
+                  ))}
+                </div>
+              ) : displayedOrders.length === 0 ? (
+                <div className="p-10 text-center">
+                  <Clock className="w-8 h-8 text-slate-500 mx-auto mb-2" />
+                  <div className="text-sm font-bold text-[#F8FAFC]">Weli dalab lacag-bixin ah lama helin</div>
+                  <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
+                    Marka macmiilku uu soo diro lambarka uu lacagta ka soo diray (Manual) ama uu adeegsado EVC API, halkaan ayuu si toos ah uga soo muuqanayaa si aad u xaqiijiso.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-[#0F1E2E]/70 border-b border-slate-700/60 text-slate-400">
+                        <th className="py-3 px-4 font-semibold whitespace-nowrap">Tixraac &amp; Waqti</th>
+                        <th className="py-3 px-4 font-semibold whitespace-nowrap">Macmiilka</th>
+                        <th className="py-3 px-4 font-semibold whitespace-nowrap">Lambarka Laga Soo Diray</th>
+                        <th className="py-3 px-4 font-semibold whitespace-nowrap">Qaabka &amp; Xirmada</th>
+                        <th className="py-3 px-4 font-semibold text-right whitespace-nowrap">Qiimaha</th>
+                        <th className="py-3 px-4 font-semibold whitespace-nowrap">Xaaladda</th>
+                        <th className="py-3 px-4 font-semibold text-right whitespace-nowrap">Ficil</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800">
+                      {displayedOrders.map((order) => {
+                        const isBusy = actionBusyRef === order.reference_id;
+                        const isRejectOpen = rejectingRef === order.reference_id;
+                        const isDeleteConfirm = deletingRef === order.reference_id;
+
+                        return (
+                          <React.Fragment key={order.id}>
+                            <tr className="hover:bg-slate-800/35 transition-colors">
+                              <td className="py-3 px-4 align-middle whitespace-nowrap">
+                                <div className="font-mono-tabular font-semibold text-[#F8FAFC]">
+                                  {order.reference_id}
+                                </div>
+                                <div className="font-mono-tabular text-[11px] text-slate-400 mt-0.5">
+                                  {formatDateTime(order.created_at)}
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-4 align-middle">
+                                <div className="font-semibold text-[#F8FAFC]">{order.customer_name}</div>
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  {GOAL_LABELS[order.goal] || 'Qorshe FitPlan'}
+                                  {order.customer_note ? ` · ${order.customer_note}` : ''}
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-4 align-middle whitespace-nowrap">
+                                <div className="font-mono-tabular text-sm font-bold text-[#F59E0B]">
+                                  {order.sender_phone}
+                                </div>
+                                <div className="font-mono-tabular text-[11px] text-slate-400 mt-0.5">
+                                  Loo diray: {order.receiver_number}
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-4 align-middle whitespace-nowrap">
+                                <div className="font-semibold text-[#F8FAFC]">
+                                  {order.payment_method === 'manual' ? 'Manual Payment' : 'EVC Plus API'}
+                                </div>
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  {PLAN_LABELS[order.plan_id] || order.plan_id}
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-4 align-middle text-right whitespace-nowrap">
+                                <span className="font-mono-tabular text-sm font-bold text-[#F8FAFC]">
+                                  ${order.amount_usd}
+                                </span>
+                              </td>
+
+                              <td className="py-3 px-4 align-middle whitespace-nowrap">
+                                {order.status === 'APPROVED' ? (
+                                  <span className="text-xs font-bold text-[#10B981]">La Fasaxay</span>
+                                ) : order.status === 'REJECTED' ? (
+                                  <div>
+                                    <span className="text-xs font-bold text-red-400">La Diiday</span>
+                                    {order.rejection_reason && (
+                                      <div className="text-[11px] text-slate-400 max-w-[180px] truncate mt-0.5">
+                                        {order.rejection_reason}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-xs font-bold text-[#F59E0B]">Sugaya Xaqiijin</span>
+                                )}
+                              </td>
+
+                              <td className="py-3 px-4 align-middle text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  {order.status !== 'APPROVED' && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => handleApproveOrder(order.reference_id)}
+                                      className="px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] font-bold text-xs inline-flex items-center gap-1 transition disabled:opacity-50 whitespace-nowrap shrink-0"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                      <span>Xaqiiji &amp; Fasax</span>
+                                    </button>
+                                  )}
+
+                                  {order.status !== 'REJECTED' && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => {
+                                        setRejectingRef(isRejectOpen ? '' : order.reference_id);
+                                        setRejectReasonInput('');
+                                      }}
+                                      className="px-2.5 py-1.5 rounded-lg border border-slate-700 hover:border-red-400 text-slate-300 hover:text-red-300 font-semibold text-xs transition whitespace-nowrap shrink-0"
+                                    >
+                                      Diid
+                                    </button>
+                                  )}
+
+                                  {isDeleteConfirm ? (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => handleDeleteOrder(order.reference_id)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-red-500/20 border border-red-500/50 text-red-300 font-bold text-xs transition whitespace-nowrap shrink-0"
+                                    >
+                                      Tirtir?
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => setDeletingRef(order.reference_id)}
+                                      title="Tirtir dalabka"
+                                      className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 transition shrink-0"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+
+                            {isRejectOpen && (
+                              <tr className="bg-[#0F1E2E]/80">
+                                <td colSpan={7} className="px-4 py-3">
+                                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                                    <input
+                                      type="text"
+                                      value={rejectReasonInput}
+                                      onChange={(e) => setRejectReasonInput(e.target.value)}
+                                      placeholder="Qor sababta diidmada (tusaale: Lambarkan lacag kama imaan)..."
+                                      className="flex-1 bg-[#152639] border border-slate-700 focus:border-red-400 rounded-lg px-3 py-2 text-xs text-[#F8FAFC] outline-none"
+                                    />
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => handleRejectOrder(order.reference_id)}
+                                        className="px-3.5 py-2 rounded-lg bg-red-500/20 border border-red-500/50 text-red-300 font-bold text-xs whitespace-nowrap"
+                                      >
+                                        Xaqiiji Diidmada
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setRejectingRef('')}
+                                        className="px-3 py-2 rounded-lg border border-slate-700 text-slate-400 text-xs font-semibold whitespace-nowrap"
+                                      >
+                                        Ka Noqo
+                                      </button>
+                                    </div>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

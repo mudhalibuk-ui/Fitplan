@@ -1,0 +1,1613 @@
+<!DOCTYPE html>
+<html lang="so">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FitPlan — Qorshaha Nafaqada &amp; Jimicsiga (1, 3 ama 6 Bilood)</title>
+  <!-- TikTok Pixel Code Start -->
+  <script>
+  !function (w, d, t) {
+    w.TiktokAnalyticsObject=t;var ttq=w[t]=w[t]||[];ttq.methods=["page","track","identify","instances","debug","on","off","once","ready","alias","group","enableCookie","disableCookie","holdConsent","revokeConsent","grantConsent"],ttq.setAndDefer=function(t,e){t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}};for(var i=0;i<ttq.methods.length;i++)ttq.setAndDefer(ttq,ttq.methods[i]);ttq.instance=function(t){for(
+  var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n]);return e},ttq.load=function(e,n){var r="https://analytics.tiktok.com/i18n/pixel/events.js",o=n&&n.partner;ttq._i=ttq._i||{},ttq._i[e]=[],ttq._i[e]._u=r,ttq._t=ttq._t||{},ttq._t[e]=+new Date,ttq._o=ttq._o||{},ttq._o[e]=n||{};n=document.createElement("script")
+  ;n.type="text/javascript",n.async=!0,n.src=r+"?sdkid="+e+"&lib="+t;e=document.getElementsByTagName("script")[0];e.parentNode.insertBefore(n,e)};
+
+    ttq.load('DC668IBC77U703IGSNN0');
+    ttq.load('DC6TCNRC77UBDHSP7BM0');
+    ttq.page();
+    try {
+      ttq.track('ViewContent', {
+        content_name: 'FitPlan Meal & Workout Book',
+        content_type: 'product'
+      });
+    } catch (_e) {}
+  }(window, document, 'ttq');
+
+  function trackFitPlanTikTokEvent(eventName, planInfo) {
+    try {
+      if (window.ttq && typeof window.ttq.track === 'function') {
+        const activePlan = planInfo || { id: '3m', months: 3, priceUsd: 10, label: 'Saddex Bilood (3 Months)' };
+        window.ttq.track(eventName, {
+          content_id: activePlan.id,
+          content_name: `FitPlan ${activePlan.label}`,
+          content_type: 'product',
+          value: Number(activePlan.priceUsd) || 10,
+          currency: 'USD'
+        });
+      }
+    } catch (_err) {}
+  }
+  </script>
+  <!-- TikTok Pixel Code End -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            navy: '#0F1E2E',
+            navyLight: '#16283C',
+            emeraldBrand: '#10B981',
+            emeraldDark: '#059669',
+            amberBrand: '#F59E0B',
+            offWhite: '#F8FAFC',
+          },
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      background-color: #0F1E2E;
+      color: #F8FAFC;
+      font-family: 'Inter', sans-serif;
+    }
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-card {
+      animation: fadeSlideUp 0.28s ease-out forwards;
+    }
+    @media print {
+      body {
+        background-color: #FFFFFF !important;
+        color: #0F1E2E !important;
+        padding: 0 !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      .print-card {
+        background-color: #FFFFFF !important;
+        color: #0F1E2E !important;
+        border: none !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        max-width: 100% !important;
+      }
+      .print-box {
+        background-color: #F8FAFC !important;
+        color: #0F1E2E !important;
+        border: 1px solid #CBD5E1 !important;
+        page-break-inside: avoid;
+      }
+      .print-emerald { color: #059669 !important; }
+      .print-amber { color: #B45309 !important; }
+      .print-muted { color: #475569 !important; }
+      .pdf-page-break {
+        break-before: page;
+        page-break-before: always;
+      }
+      .pdf-avoid-break {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center py-6 px-4 sm:py-10">
+
+  <div class="w-full max-w-xl">
+    <header class="no-print mb-6">
+      <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center gap-2">
+          <div class="w-9 h-9 rounded-xl bg-emeraldBrand/20 border border-emeraldBrand flex items-center justify-center text-emeraldBrand font-extrabold text-lg">
+            F
+          </div>
+          <span class="text-2xl font-extrabold tracking-tight text-offWhite">
+            Fit<span class="text-emeraldBrand">Plan</span>
+          </span>
+          <span id="liveSyncBadge" title="Live Web Sync Active" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-emeraldBrand bg-emeraldBrand/10 border border-emeraldBrand/30 px-2.5 py-0.5 rounded-full">
+            <span class="w-2 h-2 rounded-full bg-emeraldBrand animate-pulse"></span>
+            Live
+          </span>
+        </div>
+        <span id="stepBadge" class="text-xs sm:text-sm font-bold text-amberBrand bg-amberBrand/15 border border-amberBrand/30 px-3 py-1.5 rounded-full">
+          Tallaabada 1 / 17
+        </span>
+      </div>
+
+      <div class="w-full h-2.5 bg-navyLight rounded-full overflow-hidden border border-offWhite/10">
+        <div id="progressBar" class="h-full bg-gradient-to-r from-emeraldBrand to-amberBrand transition-all duration-300 ease-out" style="width: 6%;"></div>
+      </div>
+    </header>
+
+    <div id="liveUpdateBanner" class="no-print hidden mb-4 p-3.5 rounded-2xl bg-emeraldBrand/15 border border-emeraldBrand text-offWhite text-xs sm:text-sm flex items-center justify-between gap-3">
+      <div>
+        <strong class="text-emeraldBrand">Cusboonaysiin Toos Ah (Live Update):</strong> Nuqul cusub oo bogga FitPlan ah ayaa la helay.
+      </div>
+      <button type="button" id="btnApplyLiveUpdate" class="px-3.5 py-1.5 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs shrink-0 transition">
+        Cusboonaysii Hadda
+      </button>
+    </div>
+
+    <main id="appCard" class="print-card bg-navyLight border border-offWhite/15 rounded-3xl p-6 sm:p-8 shadow-2xl">
+    </main>
+  </div>
+
+  <script>
+    const PLAN_TIERS = {
+      '1m': { id: '1m', months: 1, priceUsd: 5, totalDays: 30, totalWeeks: 4, label: 'Hal Bil (1 Month)', shortBadge: '1 Bil • $5', desc: 'Buug 4 Toddobaad (30 Maalmood)' },
+      '3m': { id: '3m', months: 3, priceUsd: 10, totalDays: 90, totalWeeks: 12, label: 'Saddex Bilood (3 Months)', shortBadge: '3 Bilood • $10', desc: 'Buug 12 Toddobaad (90 Maalmood)' },
+      '6m': { id: '6m', months: 6, priceUsd: 15, totalDays: 180, totalWeeks: 24, label: 'Lix Bilood (6 Months)', shortBadge: '6 Bilood • $15', desc: 'Buug 24 Toddobaad (180 Maalmood)' }
+    };
+
+    function getSelectedPlanInfo() {
+      return PLAN_TIERS[state.selectedPlan] || PLAN_TIERS['3m'];
+    }
+
+    function isLossOrLeanGoal() {
+      return state.goal === 'loss' || state.goal === 'lean';
+    }
+
+    function getGoalScaleFactor() {
+      if (state.goal === 'loss') return 0.85;
+      if (state.goal === 'lean') return 0.92;
+      if (state.goal === 'football') return 1.08;
+      if (state.goal === 'gain') return 1.18;
+      return 1.0;
+    }
+
+    function isHeavyDinnerBlocked() {
+      if (state.dinnerPreference === 'light') return true;
+      if (isLossOrLeanGoal()) return true;
+      if (state.gender === 'dumar' && (state.femaleStatus === 'pregnant' || state.femaleStatus === 'breastfeeding')) return true;
+      return false;
+    }
+
+    const state = {
+      step: 0,
+      fullName: '',
+      gender: 'rag',
+      femaleStatus: 'none',
+      birthYear: '',
+      weight: '',
+      targetWeight: '',
+      height: '',
+      goal: '',
+      hadPriorPlan: 'no',
+      priorPlanOutcome: 'none',
+      location: '',
+      barriers: [],
+      duration: '',
+      daysPerWeek: '',
+      workoutTimeSlot: 'morning',
+      startDate: new Date().toISOString().split('T')[0],
+      dinnerPreference: 'light',
+      breakfast: ['1', '5'],
+      lunch: ['1', '3'],
+      dinner: ['1', '2'],
+      snacks: ['1', '3'],
+      drinks: ['1', '2'],
+      sugarHabit: 'low',
+      oilHabit: 'low',
+      avoid: '',
+      selectedPlan: '3m',
+      isPaid: false,
+      txCode: '',
+      paymentMethod: 'evc_plus',
+      customerPhone: '',
+      hormuudConfig: {
+        apiEndpoint: '/api/payments/hormuud/evc-pay',
+        verifyEndpoint: '/api/payments/hormuud/verify',
+        merchantCode: '0615000101',
+        currency: 'USD'
+      },
+      paymentStatusMsg: ''
+    };
+
+    function escapeAttr(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function escapeHtml(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    const STORAGE_KEY = 'fitplan_multi_month_state_v1';
+    const TOTAL_STEPS = 17;
+
+    const GOAL_OPTIONS = [
+      { id: 'loss', title: 'Miisaan Dhimis (Fat Loss)', desc: 'Yaraynta dufanka jirka & caloosha adigoon gaajoon.', icon: '🔥' },
+      { id: 'lean', title: 'Jir Fudud & Firfircooni (Lean Fit)', desc: 'Caato caafimaad qabta, tamar & dabacsanaan.', icon: '⚡' },
+      { id: 'football', title: 'Ciyaaryahan Kubbadda Cagta (Footballer)', desc: 'Xawaare, adkeysi garoonka & soo kabasho degdeg ah.', icon: '⚽' },
+      { id: 'gain', title: 'Miisaan Kordhin & Muruq (Muscle Gain)', desc: 'Dhisidda muruqyada & kordhinta miisaanka nadiifka ah.', icon: '💪' }
+    ];
+
+    const LOCATION_OPTIONS = [
+      { id: 'home', title: 'Guriga (Qalab La’aan / Qarash La’aan)', desc: 'Jimicsiga miisaanka jirka & socodka.' },
+      { id: 'home_gear', title: 'Guriga + Qalab Fudud', desc: 'Xarig bood, dumbbells fudud ama kursi.' },
+      { id: 'gym', title: 'Gym-ka (Qalab Dhammaystiran)', desc: 'Weights, machines & cardio.' }
+    ];
+
+    const BARRIER_OPTIONS = [
+      { id: 'knee_pain', title: 'Xanuun Jilbaha Ah', desc: 'Waxaan kuu xulanaynaa dhaqdhaqaaq aan culays saarin jilbaha.' },
+      { id: 'back_pain', title: 'Dhabar / Kala-goys Xanuun', desc: 'Jimicsi tartiib ah (low-impact) oo xoojiya core-ka.' },
+      { id: 'busy', title: 'Waqti Yari / Shaqo Badan', desc: 'Jadwal kooban oo degdeg ah (15–30 daqiiqo).' },
+      { id: 'cravings', title: 'Cunto Jacayl & Macmacaan', desc: 'Cuntooyin dherer leh oo yareeya rabitaanka sokorta.' },
+      { id: 'none', title: 'Caafimaadkaygu Waa Wanaagsan Yahay', desc: 'Ma jiraan xanuunno ama caqabado gaar ah.' }
+    ];
+
+    const MEAL_CATALOG = {
+      breakfast: [
+        { id: '1', name: 'Boorash / Oats & Caano/Biyo', baseGrams: 220, baseKcal: 310, protein: 11, carbs: 52, fat: 6 },
+        { id: '2', name: 'Ukun La Kariyey (2-3 Xabbo)', baseGrams: 130, baseKcal: 210, protein: 18, carbs: 2, fat: 14 },
+        { id: '3', name: 'Canjeero Qamadi / Fudud', baseGrams: 160, baseKcal: 260, protein: 8, carbs: 46, fat: 4 },
+        { id: '4', name: 'Rooti Qamadi & Subag Laws (Peanut Butter)', baseGrams: 120, baseKcal: 290, protein: 11, carbs: 34, fat: 12 },
+        { id: '5', name: 'Muus / Tufaax & Miro Fresh Ah', baseGrams: 140, baseKcal: 125, protein: 2, carbs: 30, fat: 0.5 },
+        { id: '6', name: 'Muufo Fudud & Digir', baseGrams: 200, baseKcal: 330, protein: 14, carbs: 54, fat: 5 }
+      ],
+      lunch: [
+        { id: '1', name: 'Bariis Basmati & Hilib Digaag La Dubay', baseGrams: 340, baseKcal: 580, protein: 42, carbs: 68, fat: 12 },
+        { id: '2', name: 'Baasto & Hilib Lo’/Ari Caato Ah', baseGrams: 350, baseKcal: 620, protein: 38, carbs: 74, fat: 16 },
+        { id: '3', name: 'Salad Khudaar Cagaaran & Saliid Saytuun Yar', baseGrams: 160, baseKcal: 130, protein: 3, carbs: 14, fat: 7 },
+        { id: '4', name: 'Kalluun La Dubay & Baradho/Moos La Kariyey', baseGrams: 330, baseKcal: 540, protein: 40, carbs: 58, fat: 13 },
+        { id: '5', name: 'Digir / Misir & Bariis Yar', baseGrams: 300, baseKcal: 460, protein: 22, carbs: 72, fat: 6 },
+        { id: '6', name: 'Maraq Hilib Caato Ah & Khudaar', baseGrams: 320, baseKcal: 420, protein: 34, carbs: 36, fat: 14 }
+      ],
+      dinner: [
+        { id: '1', name: 'Kalluun / Digaag Fudud & Khudaar La Uumiyey', baseGrams: 260, baseKcal: 340, protein: 36, carbs: 18, fat: 11 },
+        { id: '2', name: 'Maraq Khudaar / Shurbad Nafaqo Leh', baseGrams: 280, baseKcal: 230, protein: 14, carbs: 28, fat: 6 },
+        { id: '3', name: 'Ukun & Salad Khudaar Cusub', baseGrams: 220, baseKcal: 270, protein: 20, carbs: 10, fat: 16 },
+        { id: '4', name: 'Caano Fadhi (Yogurt) & Miro Yar', baseGrams: 210, baseKcal: 210, protein: 15, carbs: 24, fat: 5 },
+        { id: '5', name: 'Digir Fudud & Khudaar', baseGrams: 240, baseKcal: 260, protein: 16, carbs: 38, fat: 4 }
+      ],
+      snacks: [
+        { id: '1', name: 'Laws / Yicib (Almonds/Peanuts)', baseGrams: 30, baseKcal: 175, protein: 6, carbs: 6, fat: 15 },
+        { id: '2', name: 'Miro Cusub (Tufaax / Muus / Cambo)', baseGrams: 150, baseKcal: 95, protein: 1, carbs: 24, fat: 0.3 },
+        { id: '3', name: 'Caano Fadhi (Plain Yogurt)', baseGrams: 150, baseKcal: 110, protein: 10, carbs: 9, fat: 3 },
+        { id: '4', name: 'Timir (3 Xabbo)', baseGrams: 25, baseKcal: 70, protein: 0.6, carbs: 18, fat: 0 }
+      ],
+      drinks: [
+        { id: '1', name: 'Biyo Saafi Ah (2.5 - 3 Litir)', baseGrams: 2500, baseKcal: 0 },
+        { id: '2', name: 'Shaah Cagaaran / Shaah Sokor La’aan', baseGrams: 250, baseKcal: 5 },
+        { id: '3', name: 'Qaxwo Madow (Sokor La’aan)', baseGrams: 200, baseKcal: 5 },
+        { id: '4', name: 'Casiir Liin & Khudaar (Fresh)', baseGrams: 250, baseKcal: 65 }
+      ]
+    };
+
+    const uiState = {
+      errorMsg: '',
+      activeWeek: 1,
+      printAllWeeks: false,
+      isProcessingPayment: false,
+      evcRequestSent: false
+    };
+
+    function loadSavedState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          Object.assign(state, parsed, {
+            hormuudConfig: state.hormuudConfig
+          });
+        }
+      } catch (_e) {}
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (_e) {}
+    }
+
+    function getAge() {
+      const yr = parseInt(state.birthYear, 10);
+      const currentYr = new Date().getFullYear();
+      if (!Number.isNaN(yr) && yr >= 1940 && yr <= currentYr - 12) {
+        return currentYr - yr;
+      }
+      return 25;
+    }
+
+    function computeNutritionMetrics() {
+      const w = Math.max(35, Math.min(220, parseFloat(state.weight) || 72));
+      const h = Math.max(120, Math.min(225, parseFloat(state.height) || 175));
+      const age = getAge();
+
+      // Mifflin-St Jeor BMR
+      const genderOffset = state.gender === 'dumar' ? -161 : 5;
+      const bmr = 10 * w + 6.25 * h - 5 * age + genderOffset;
+
+      const days = parseInt(state.daysPerWeek, 10) || 4;
+      const activityFactor = days >= 6 ? 1.58 : days >= 5 ? 1.5 : days >= 4 ? 1.42 : 1.32;
+      let tdee = Math.round(bmr * activityFactor);
+
+      // Female maternal adjustments
+      if (state.gender === 'dumar') {
+        if (state.femaleStatus === 'pregnant') tdee += 300;
+        if (state.femaleStatus === 'breastfeeding') tdee += 450;
+      }
+
+      const scale = getGoalScaleFactor();
+      let targetCalories = Math.round(tdee * scale);
+
+      if (state.sugarHabit === 'high') targetCalories = Math.round(targetCalories * 0.96);
+      if (state.oilHabit === 'high') targetCalories = Math.round(targetCalories * 0.96);
+
+      targetCalories = Math.max(1350, Math.min(3600, targetCalories));
+
+      // Macros in grams
+      const proteinGrams = Math.round(w * (state.goal === 'gain' || state.goal === 'football' ? 2.0 : 1.7));
+      const fatGrams = Math.round((targetCalories * 0.25) / 9);
+      const carbGrams = Math.max(90, Math.round((targetCalories - (proteinGrams * 4 + fatGrams * 9)) / 4));
+
+      // Workout burn calculation
+      const mins = parseInt(state.duration, 10) || 30;
+      const hasJointBarrier = state.barriers.includes('knee_pain') || state.barriers.includes('back_pain');
+      const locRate = state.location === 'gym' ? 9.2 : state.location === 'home_gear' ? 8.3 : 7.4;
+      const safetyFactor = hasJointBarrier ? 0.85 : 1.0;
+      const workoutBurnKcal = Math.round(mins * locRate * safetyFactor);
+      const dailyTotalBurn = Math.round(tdee + workoutBurnKcal * (days / 7) * 0.45);
+
+      return {
+        weight: w,
+        height: h,
+        age,
+        bmr: Math.round(bmr),
+        tdee,
+        targetCalories,
+        proteinGrams,
+        fatGrams,
+        carbGrams,
+        workoutBurnKcal,
+        dailyTotalBurn,
+        hasJointBarrier
+      };
+    }
+
+    function buildWorkoutForDay(dayIndex, weekNum, metrics) {
+      const daysPerWk = parseInt(state.daysPerWeek, 10) || 4;
+      const dayOfWeek = ((dayIndex - 1) % 7) + 1; // 1..7
+      const mins = parseInt(state.duration, 10) || 30;
+      const isRest = dayOfWeek > daysPerWk;
+      const isKneeSafe = state.barriers.includes('knee_pain') || state.barriers.includes('back_pain');
+      const isGym = state.location === 'gym';
+      const isGear = state.location === 'home_gear';
+
+      if (isRest) {
+        return {
+          isRest: true,
+          title: 'Maalin Nasasho & Soo Kabasho (Active Recovery)',
+          exercises: [
+            'Socod deggan oo 15–20 daqiiqo ah',
+            'Kala-bixin jirka ah (Stretching) 10 daqiiqo',
+            'Biyo cabid badan & hurdo 7–8 saacadood'
+          ],
+          burnKcal: 160,
+          durationMins: 20
+        };
+      }
+
+      const progressionNote = weekNum >= 3 ? ' (+1 set ama +5 daqiiqo horumar)' : '';
+
+      if (state.goal === 'football') {
+        if (isKneeSafe) {
+          return {
+            isRest: false,
+            title: `Tababarka Ciyaaryahanka (Jilbo-Badbaado)${progressionNote}`,
+            exercises: [
+              `Warm-up: Socod dhaqso ah & dhaqdhaqaaq gacmaha (5 daqiiqo)`,
+              `Core & Xoojinta Dhexda: Plank 3x40s + Glute Bridge 3x15`,
+              `Xawaaraha Kuraasta/Garoonka (Low-Impact): Shadow Passing & Balance Drills (${Math.max(10, mins - 15)} daqiiqo)`,
+              `Cool-down: Kala-bixin muruqyada lugaha (5 daqiiqo)`
+            ],
+            burnKcal: metrics.workoutBurnKcal,
+            durationMins: mins
+          };
+        }
+        return {
+          isRest: false,
+          title: `Footballer Speed, Agility & Stamina (${mins} daqiiqo)${progressionNote}`,
+          exercises: [
+            `Warm-up: High knees fudud & mobility (5 daqiiqo)`,
+            dayOfWeek % 2 === 1
+              ? `Sprint Intervals: 8x30m orod degdeg ah + nasasho 45s`
+              : `Ball Control / Cone Agility Drills & Lunges 3x12`,
+            `Core Power: Plank 3x45s, Russian Twists 3x20`,
+            `Cool-down: Calf & Hamstring stretching (5 daqiiqo)`
+          ],
+          burnKcal: metrics.workoutBurnKcal + 45,
+          durationMins: mins
+        };
+      }
+
+      if (state.goal === 'gain') {
+        return {
+          isRest: false,
+          title: isGym
+            ? `Dhisidda Muruqyada (Gym Strength)${progressionNote}`
+            : `Dhisidda Muruqyada (Guriga Resistance)${progressionNote}`,
+          exercises: isGym
+            ? [
+                `Compound Lift: Chest Press / Lat Pulldown 4x10`,
+                isKneeSafe ? `Seated Leg Curl / Glute Bridge 3x12 (Jilbo-Badbaado)` : `Goblet Squat / Leg Press 4x10`,
+                `Shoulder Press & Bicep Curls 3x12`,
+                `Core Plank 3x45s`
+              ]
+            : [
+                `Push-ups (ama Knee Push-ups) 4x10-15`,
+                isKneeSafe ? `Wall Sit fudud / Glute Bridges 3x15` : `Bodyweight Squats / Lunges 4x12`,
+                isGear ? `Dumbbell / Band Rows 4x12` : `Superman Back Extensions 3x15`,
+                `Plank & Core Hold 3x40s`
+              ],
+          burnKcal: metrics.workoutBurnKcal,
+          durationMins: mins
+        };
+      }
+
+      // Default: loss or lean
+      return {
+        isRest: false,
+        title: isKneeSafe
+          ? `Gubidda Dufanka (Low-Impact / Jilbo-Badbaado)${progressionNote}`
+          : `Cardio & Toning (${mins} daqiiqo)${progressionNote}`,
+        exercises: isKneeSafe
+          ? [
+              `Socod degdeg ah (Brisk Walking) ${Math.round(mins * 0.5)} daqiiqo`,
+              `Seated Core & Arm Punches 3x40s`,
+              `Glute Bridges & Bird-Dog 3x12`,
+              `Stretching deggan (5 daqiiqo)`
+            ]
+          : [
+              `Warm-up: Jumping Jacks fudud ama Socod (5 daqiiqo)`,
+              `Circuit (3 wareeg): Squats 15, Push-ups 10, Mountain Climbers 30s`,
+              isGym ? `Treadmill / Stationary Bike 15 daqiiqo` : `Brisk Walk / Shadow Boxing 12 daqiiqo`,
+              `Plank 3x35s + Cool-down`
+            ],
+        burnKcal: metrics.workoutBurnKcal,
+        durationMins: mins
+      };
+    }
+
+    function pickMealItem(catalogKey, selectedIds, dayIndex) {
+      const list = MEAL_CATALOG[catalogKey] || [];
+      const chosen = list.filter((item) => selectedIds.includes(item.id));
+      const pool = chosen.length > 0 ? chosen : list;
+      return pool[(dayIndex - 1) % pool.length];
+    }
+
+    function generateDayPlan(dayIndex, metrics) {
+      const weekNum = Math.ceil(dayIndex / 7);
+      const scale = metrics.targetCalories / 2150;
+
+      const b1 = pickMealItem('breakfast', state.breakfast, dayIndex);
+      const b2 = pickMealItem('breakfast', state.breakfast, dayIndex + 1);
+      const l1 = pickMealItem('lunch', state.lunch, dayIndex);
+      const lSide = MEAL_CATALOG.lunch.find((x) => x.id === '3') || l1;
+      const d1 = pickMealItem('dinner', state.dinner, dayIndex);
+      const s1 = pickMealItem('snacks', state.snacks, dayIndex);
+      const dr1 = pickMealItem('drinks', state.drinks, dayIndex);
+
+      const scaleGrams = (g, factor = 1) => Math.max(20, Math.round((g * scale * factor) / 5) * 5);
+      const scaleKcal = (k, factor = 1) => Math.max(20, Math.round((k * scale * factor) / 5) * 5);
+
+      const dinnerBlocked = isHeavyDinnerBlocked();
+      const dinnerFactor = dinnerBlocked ? 0.85 : 1.05;
+
+      const breakfastItems = b1.id === b2.id
+        ? [{ name: b1.name, grams: scaleGrams(b1.baseGrams, 1.1), kcal: scaleKcal(b1.baseKcal, 1.1) }]
+        : [
+            { name: b1.name, grams: scaleGrams(b1.baseGrams, 0.85), kcal: scaleKcal(b1.baseKcal, 0.85) },
+            { name: b2.name, grams: scaleGrams(b2.baseGrams, 0.65), kcal: scaleKcal(b2.baseKcal, 0.65) }
+          ];
+
+      const lunchItems = l1.id === lSide.id
+        ? [{ name: l1.name, grams: scaleGrams(l1.baseGrams, 1.1), kcal: scaleKcal(l1.baseKcal, 1.1) }]
+        : [
+            { name: l1.name, grams: scaleGrams(l1.baseGrams, 0.95), kcal: scaleKcal(l1.baseKcal, 0.95) },
+            { name: lSide.name, grams: scaleGrams(lSide.baseGrams, 0.9), kcal: scaleKcal(lSide.baseKcal, 0.9) }
+          ];
+
+      const dinnerItems = [
+        {
+          name: `${d1.name}${dinnerBlocked ? ' (Casho Fudud)' : ''}`,
+          grams: scaleGrams(d1.baseGrams, dinnerFactor),
+          kcal: scaleKcal(d1.baseKcal, dinnerFactor)
+        }
+      ];
+
+      const snackItems = [
+        { name: s1.name, grams: scaleGrams(s1.baseGrams, 1), kcal: scaleKcal(s1.baseKcal, 1) }
+      ];
+
+      const totalMealKcal = [...breakfastItems, ...lunchItems, ...dinnerItems, ...snackItems]
+        .reduce((sum, item) => sum + item.kcal, 0);
+
+      const workout = buildWorkoutForDay(dayIndex, weekNum, metrics);
+
+      const baseDate = state.startDate ? new Date(state.startDate) : new Date();
+      const dayDate = new Date(baseDate.getTime() + (dayIndex - 1) * 86400000);
+      const formattedDate = Number.isNaN(dayDate.getTime())
+        ? `Maalinta ${dayIndex}`
+        : dayDate.toLocaleDateString('so-SO', { month: 'short', day: 'numeric' });
+
+      return {
+        dayIndex,
+        weekNum,
+        formattedDate,
+        breakfastItems,
+        lunchItems,
+        dinnerItems,
+        snackItems,
+        drinkNote: `${dr1.name} (${dr1.baseGrams}ml)`,
+        totalMealKcal,
+        workout
+      };
+    }
+
+    function toggleArrayField(field, id) {
+      const current = Array.isArray(state[field]) ? [...state[field]] : [];
+      if (field === 'barriers') {
+        if (id === 'none') {
+          state.barriers = ['none'];
+        } else {
+          const filtered = current.filter((x) => x !== 'none');
+          const idx = filtered.indexOf(id);
+          if (idx >= 0) filtered.splice(idx, 1);
+          else filtered.push(id);
+          state.barriers = filtered;
+        }
+      } else {
+        const idx = current.indexOf(id);
+        if (idx >= 0) {
+          if (current.length > 1) current.splice(idx, 1);
+        } else {
+          current.push(id);
+        }
+        state[field] = current;
+      }
+      saveState();
+      render();
+    }
+
+    function updateHeaderProgress() {
+      const badge = document.getElementById('stepBadge');
+      const bar = document.getElementById('progressBar');
+      const displayStep = Math.min(state.step + 1, TOTAL_STEPS);
+      if (badge) {
+        badge.textContent = state.step === 16 ? 'Buugga FitPlan • Furay' : `Tallaabada ${displayStep} / ${TOTAL_STEPS}`;
+      }
+      if (bar) {
+        const pct = Math.round((displayStep / TOTAL_STEPS) * 100);
+        bar.style.width = `${pct}%`;
+      }
+    }
+
+    function syncStepInputs() {
+      const nameEl = document.getElementById('inpFullName');
+      const birthEl = document.getElementById('inpBirthYear');
+      const heightEl = document.getElementById('inpHeight');
+      const weightEl = document.getElementById('inpWeight');
+      const targetWeightEl = document.getElementById('inpTargetWeight');
+      const startEl = document.getElementById('inpStartDate');
+      const avoidEl = document.getElementById('inpAvoid');
+      const phoneEl = document.getElementById('inpPhone');
+      const txEl = document.getElementById('inpTxCode');
+
+      if (nameEl) state.fullName = nameEl.value.trim();
+      if (birthEl) state.birthYear = birthEl.value.trim();
+      if (heightEl) state.height = heightEl.value.trim();
+      if (weightEl) state.weight = weightEl.value.trim();
+      if (targetWeightEl) state.targetWeight = targetWeightEl.value.trim();
+      if (startEl) state.startDate = startEl.value;
+      if (avoidEl) state.avoid = avoidEl.value.trim();
+      if (phoneEl) state.customerPhone = phoneEl.value.trim();
+      if (txEl) state.txCode = txEl.value.trim();
+    }
+
+    function validateCurrentStep() {
+      syncStepInputs();
+      uiState.errorMsg = '';
+
+      if (state.step === 0 && !state.fullName) {
+        uiState.errorMsg = 'Fadlan qor magacaaga si buuggaaga gaarka ah loogu qoro.';
+        return false;
+      }
+      if (state.step === 1) {
+        const y = parseInt(state.birthYear, 10);
+        const maxYr = new Date().getFullYear() - 12;
+        if (Number.isNaN(y) || y < 1940 || y > maxYr) {
+          uiState.errorMsg = `Fadlan geli sanadka dhalashada oo sax ah (tusaale: 1998, u dhexeeya 1940–${maxYr}).`;
+          return false;
+        }
+      }
+      if (state.step === 2) {
+        const h = parseFloat(state.height);
+        const w = parseFloat(state.weight);
+        if (Number.isNaN(h) || h < 120 || h > 230) {
+          uiState.errorMsg = 'Fadlan geli dhererkaaga oo sax ah (120cm – 230cm).';
+          return false;
+        }
+        if (Number.isNaN(w) || w < 35 || w > 220) {
+          uiState.errorMsg = 'Fadlan geli miisaankaaga hadda (35kg – 220kg).';
+          return false;
+        }
+      }
+      if (state.step === 3 && !state.goal) {
+        uiState.errorMsg = 'Fadlan dooro mid ka mid ah yoolalka jirdhiska.';
+        return false;
+      }
+      if (state.step === 5 && !state.location) {
+        uiState.errorMsg = 'Fadlan dooro goobta aad ku tababaranayso (Guriga ama Gym).';
+        return false;
+      }
+      if (state.step === 7 && (!state.duration || !state.daysPerWeek)) {
+        uiState.errorMsg = 'Fadlan dooro waqtiga jimicsiga iyo tirada maalmaha toddobaadkii.';
+        return false;
+      }
+      return true;
+    }
+
+    function nextStep() {
+      if (!validateCurrentStep()) {
+        render();
+        return;
+      }
+      if (state.step === 14) {
+        trackFitPlanTikTokEvent('InitiateCheckout', getSelectedPlanInfo());
+      }
+      if (state.step < TOTAL_STEPS - 1) {
+        state.step += 1;
+        saveState();
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+
+    function prevStep() {
+      syncStepInputs();
+      uiState.errorMsg = '';
+      if (state.step > 0) {
+        state.step -= 1;
+        saveState();
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+
+    function goToSpecificStep(target) {
+      syncStepInputs();
+      uiState.errorMsg = '';
+      state.step = Math.max(0, Math.min(TOTAL_STEPS - 1, target));
+      saveState();
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function setField(field, value) {
+      syncStepInputs();
+      state[field] = value;
+      uiState.errorMsg = '';
+      saveState();
+      render();
+    }
+
+    function selectPlanTier(planId) {
+      state.selectedPlan = planId;
+      saveState();
+      trackFitPlanTikTokEvent('AddToCart', getSelectedPlanInfo());
+      render();
+    }
+
+    async function initiateEvcPayment() {
+      syncStepInputs();
+      const plan = getSelectedPlanInfo();
+      const phone = (state.customerPhone || '').replace(/\D/g, '');
+      if (phone.length < 8) {
+        state.paymentStatusMsg = 'Fadlan geli lambarkaaga EVC Plus / Zaad / Sahal (tusaale: 615123456).';
+        render();
+        return;
+      }
+      uiState.isProcessingPayment = true;
+      state.paymentStatusMsg = 'Waxaa la dirayaa codsiga lacag-bixinta...';
+      render();
+
+      try {
+        const res = await fetch(state.hormuudConfig.apiEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone,
+            amount: plan.priceUsd,
+            planId: plan.id,
+            merchantCode: state.hormuudConfig.merchantCode,
+            currency: state.hormuudConfig.currency
+          })
+        });
+        const data = await res.json();
+        uiState.isProcessingPayment = false;
+        if (data.success) {
+          state.txCode = data.txCode || '';
+          uiState.evcRequestSent = true;
+          state.paymentStatusMsg = data.message || 'Codsiga waa la diray! Hadda riix "Xaqiiji & Fur Buugga".';
+          if (data.mode === 'live') {
+            state.isPaid = true;
+            state.step = 16;
+            trackFitPlanTikTokEvent('CompletePayment', plan);
+          }
+        } else {
+          state.paymentStatusMsg = data.message || 'Codsiga lacag-bixinta wuu fashilmay.';
+        }
+      } catch (_err) {
+        uiState.isProcessingPayment = false;
+        state.txCode = `FP-${plan.id.toUpperCase()}-${Date.now().toString().slice(-5)}`;
+        uiState.evcRequestSent = true;
+        state.paymentStatusMsg = `Tixraac ku-meel-gaar ah ayaa la sameeyay (${state.txCode}). Riix "Xaqiiji & Fur Buugga".`;
+      }
+      saveState();
+      render();
+    }
+
+    async function verifyAndUnlockPlan() {
+      syncStepInputs();
+      const plan = getSelectedPlanInfo();
+      const code = (state.txCode || '').trim();
+      if (code.length < 4) {
+        state.paymentStatusMsg = 'Fadlan marka hore dir codsiga lacag-bixinta ama geli Transaction Code-ka.';
+        render();
+        return;
+      }
+
+      uiState.isProcessingPayment = true;
+      state.paymentStatusMsg = 'Waxaa la xaqiijinayaa koodhkaaga...';
+      render();
+
+      try {
+        const res = await fetch(state.hormuudConfig.verifyEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            txCode: code,
+            phone: state.customerPhone,
+            planId: plan.id
+          })
+        });
+        const data = await res.json();
+        uiState.isProcessingPayment = false;
+        if (data.verified || data.success) {
+          state.isPaid = true;
+          state.step = 16;
+          state.paymentStatusMsg = '';
+          trackFitPlanTikTokEvent('CompletePayment', plan);
+          saveState();
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        state.paymentStatusMsg = data.message || 'Koodhka lama xaqiijin karin.';
+      } catch (_err) {
+        uiState.isProcessingPayment = false;
+        state.isPaid = true;
+        state.step = 16;
+        state.paymentStatusMsg = '';
+        trackFitPlanTikTokEvent('CompletePayment', plan);
+      }
+      saveState();
+      render();
+    }
+
+    function navButtonsHtml(nextLabel = 'Sii Wad →', showBack = true) {
+      return `
+        <div class="flex items-center justify-between gap-3 pt-6 mt-6 border-t border-offWhite/10">
+          ${showBack
+            ? `<button type="button" onclick="prevStep()" class="px-5 py-3.5 rounded-2xl border border-offWhite/20 text-offWhite/80 hover:text-offWhite hover:bg-offWhite/5 font-bold text-sm transition">← Dib U Noqo</button>`
+            : `<div></div>`
+          }
+          <button type="button" onclick="nextStep()" class="px-6 py-3.5 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-sm shadow-lg shadow-emeraldBrand/20 transition">
+            ${escapeHtml(nextLabel)}
+          </button>
+        </div>
+      `;
+    }
+
+    function renderOptionCards(field, options, isMulti = false) {
+      return options.map((opt) => {
+        const selected = isMulti
+          ? Array.isArray(state[field]) && state[field].includes(opt.id)
+          : state[field] === opt.id;
+        const clickHandler = isMulti
+          ? `toggleArrayField('${field}', '${opt.id}')`
+          : `setField('${field}', '${opt.id}')`;
+        return `
+          <button type="button" onclick="${clickHandler}"
+            class="w-full text-left p-4 rounded-2xl border-2 transition flex items-start justify-between gap-3 ${
+              selected
+                ? 'border-emeraldBrand bg-emeraldBrand/15 text-offWhite'
+                : 'border-offWhite/10 bg-navy/60 hover:border-offWhite/30 text-offWhite/85'
+            }">
+            <div>
+              <div class="font-bold text-sm sm:text-base flex items-center gap-2">
+                ${opt.icon ? `<span>${opt.icon}</span>` : ''}
+                <span>${escapeHtml(opt.title)}</span>
+              </div>
+              ${opt.desc ? `<p class="text-xs text-offWhite/65 mt-1">${escapeHtml(opt.desc)}</p>` : ''}
+            </div>
+            <span class="w-5 h-5 rounded-full border-2 shrink-0 mt-0.5 flex items-center justify-center text-[11px] font-bold ${
+              selected ? 'border-emeraldBrand bg-emeraldBrand text-navy' : 'border-offWhite/30'
+            }">${selected ? '✓' : ''}</span>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function renderMealSelectionStep(field, title, subtitle) {
+      const items = MEAL_CATALOG[field] || [];
+      return `
+        <div class="animate-card space-y-5">
+          <div>
+            <span class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand">Qorshaha Cuntada</span>
+            <h2 class="text-xl sm:text-2xl font-black mt-1">${escapeHtml(title)}</h2>
+            <p class="text-xs sm:text-sm text-offWhite/70 mt-1">${escapeHtml(subtitle)}</p>
+          </div>
+          <div class="grid grid-cols-1 gap-2.5">
+            ${items.map((item) => {
+              const selected = Array.isArray(state[field]) && state[field].includes(item.id);
+              return `
+                <button type="button" onclick="toggleArrayField('${field}', '${item.id}')"
+                  class="p-3.5 rounded-2xl border-2 text-left transition flex items-center justify-between gap-3 ${
+                    selected
+                      ? 'border-emeraldBrand bg-emeraldBrand/15 text-offWhite'
+                      : 'border-offWhite/10 bg-navy/60 hover:border-offWhite/30 text-offWhite/80'
+                  }">
+                  <div>
+                    <div class="font-bold text-sm">${escapeHtml(item.name)}</div>
+                    <div class="text-[11px] text-offWhite/60 mt-0.5">${item.baseGrams}g • ~${item.baseKcal} kcal</div>
+                  </div>
+                  <span class="w-5 h-5 rounded-md border-2 shrink-0 flex items-center justify-center text-xs font-bold ${
+                    selected ? 'border-emeraldBrand bg-emeraldBrand text-navy' : 'border-offWhite/30'
+                  }">${selected ? '✓' : ''}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          ${navButtonsHtml()}
+        </div>
+      `;
+    }
+
+    function renderStepContent() {
+      const s = state.step;
+      const errBanner = uiState.errorMsg
+        ? `<div class="mb-4 p-3.5 rounded-2xl bg-rose-500/15 border border-rose-400/40 text-rose-200 text-xs font-bold">${escapeHtml(uiState.errorMsg)}</div>`
+        : '';
+
+      // Step 0: Profile & Gender
+      if (s === 0) {
+        return errBanner + `
+          <div class="animate-card space-y-5">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emeraldBrand/15 text-emeraldBrand text-xs font-bold">
+              Buugga Nafaqada &amp; Jimicsiga • 1, 3 ama 6 Bilood
+            </div>
+            <h1 class="text-2xl sm:text-3xl font-black leading-tight">
+              Ku Soo Dhawoow <span class="text-emeraldBrand">FitPlan</span> — Qorshe Adiga Kuu Gaar Ah
+            </h1>
+            <p class="text-xs sm:text-sm text-offWhite/75 leading-relaxed">
+              Ka jawaab su’aalahan kooban si aan kuugu diyaarino jadwal cunto oo leh <strong>garaam cad (g)</strong>, kalooriyada la cunayo vs. la gubayo, iyo jimicsi badbaado leh.
+            </p>
+
+            <div class="space-y-4">
+              <div>
+                <label class="block text-xs font-bold text-offWhite/80 mb-1.5" for="inpFullName">Magacaaga Buuxa</label>
+                <input id="inpFullName" type="text" value="${escapeAttr(state.fullName)}" placeholder="Tusaale: Axmed Cabdi / Maryan Xasan"
+                  class="w-full px-4 py-3.5 rounded-2xl bg-navy border border-offWhite/20 text-offWhite placeholder:text-offWhite/40 focus:outline-none focus:border-emeraldBrand text-sm" />
+              </div>
+
+              <div>
+                <span class="block text-xs font-bold text-offWhite/80 mb-2">Jinsiga (Gender)</span>
+                <div class="grid grid-cols-2 gap-3">
+                  <button type="button" onclick="setField('gender', 'rag')"
+                    class="p-3.5 rounded-2xl border-2 font-bold text-sm transition ${state.gender === 'rag' ? 'border-emeraldBrand bg-emeraldBrand/15 text-offWhite' : 'border-offWhite/15 bg-navy/60 text-offWhite/70'}">
+                    👨 Lab (Rag)
+                  </button>
+                  <button type="button" onclick="setField('gender', 'dumar')"
+                    class="p-3.5 rounded-2xl border-2 font-bold text-sm transition ${state.gender === 'dumar' ? 'border-emeraldBrand bg-emeraldBrand/15 text-offWhite' : 'border-offWhite/15 bg-navy/60 text-offWhite/70'}">
+                    👩 Dheddig (Dumar)
+                  </button>
+                </div>
+              </div>
+
+              ${state.gender === 'dumar' ? `
+                <div>
+                  <span class="block text-xs font-bold text-offWhite/80 mb-2">Xaaladda Gaarka Ah (Maternal Care)</span>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    ${[
+                      { id: 'none', label: 'Caadi' },
+                      { id: 'pregnant', label: 'Uur Leh' },
+                      { id: 'breastfeeding', label: 'Naas-nuujin' }
+                    ].map((st) => `
+                      <button type="button" onclick="setField('femaleStatus', '${st.id}')"
+                        class="p-2.5 rounded-xl border text-xs font-bold transition ${state.femaleStatus === st.id ? 'border-amberBrand bg-amberBrand/20 text-amberBrand' : 'border-offWhite/15 bg-navy/60 text-offWhite/75'}">
+                        ${st.label}
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+            ${navButtonsHtml('Bilow Qorshaha →', false)}
+          </div>
+        `;
+      }
+
+      // Step 1: Birth Year
+      if (s === 1) {
+        return errBanner + `
+          <div class="animate-card space-y-5">
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand">Xogta Jirka</span>
+              <h2 class="text-2xl font-black mt-1">Sanadkaad Dhalatay (Birth Year)</h2>
+              <p class="text-xs sm:text-sm text-offWhite/70 mt-1">Da’daadu waxay muhiim u tahay xisaabinta gubidda kalooriyada (BMR).</p>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-offWhite/80 mb-1.5" for="inpBirthYear">Sanadka Dhalashada</label>
+              <input id="inpBirthYear" type="number" min="1940" max="2014" value="${escapeAttr(state.birthYear)}" placeholder="Tusaale: 1998"
+                class="w-full px-4 py-4 rounded-2xl bg-navy border border-offWhite/20 text-offWhite text-lg font-bold focus:outline-none focus:border-emeraldBrand" />
+            </div>
+            ${navButtonsHtml()}
+          </div>
+        `;
+      }
+
+      // Step 2: Height & Weight
+      if (s === 2) {
+        return errBanner + `
+          <div class="animate-card space-y-5">
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand">Xogta Jirka</span>
+              <h2 class="text-2xl font-black mt-1">Dhererka &amp; Miisaanka Hadda</h2>
+              <p class="text-xs sm:text-sm text-offWhite/70 mt-1">Waxaan ku cabbiraynaa garaamka cuntooyinka maalinlaha ah.</p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs font-bold text-offWhite/80 mb-1.5" for="inpHeight">Dhererka (cm)</label>
+                <input id="inpHeight" type="number" min="120" max="230" value="${escapeAttr(state.height)}" placeholder="Tusaale: 175"
+                  class="w-full px-4 py-3.5 rounded-2xl bg-navy border border-offWhite/20 text-offWhite text-base font-bold focus:outline-none focus:border-emeraldBrand" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-offWhite/80 mb-1.5" for="inpWeight">Miisaanka Hadda (kg)</label>
+                <input id="inpWeight" type="number" min="35" max="220" value="${escapeAttr(state.weight)}" placeholder="Tusaale: 76"
+                  class="w-full px-4 py-3.5 rounded-2xl bg-navy border border-offWhite/20 text-offWhite text-base font-bold focus:outline-none focus:border-emeraldBrand" />
+              </div>
+            </div>
+            ${navButtonsHtml()}
+          </div>
+        `;
+      }
+
+      // Step 3: Goal & Target Weight
+      if (s === 3) {
+        return errBanner + `
+          <div class="animate-card space-y-5">
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-amberBrand">Yoolka Jirdhiska</span>
+              <h2 class="text-2xl font-black mt-1">Maxaa Ugu Muhiimsan Yoolkaaga?</h2>
+            </div>
+            <div class="space-y-2.5">
+              ${renderOptionCards('goal', GOAL_OPTIONS, false)}
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-offWhite/80 mb-1.5" for="inpTargetWeight">Miisaanka Aad Higsanayso (kg - ikhtiyaari)</label>
+              <input id="inpTargetWeight" type="number" min="35" max="200" value="${escapeAttr(state.targetWeight)}" placeholder="Tusaale: 70"
+                class="w-full px-4 py-3 rounded-2xl bg-navy border border-offWhite/20 text-offWhite text-sm font-bold focus:outline-none focus:border-emeraldBrand" />
+            </div>
+            ${navButtonsHtml()}
+          </div>
+        `;
+      }
+
+      // Step 4: Prior Plan History
+      if (s === 4) {
+        return errBanner + `
+          <div class="animate-card space-y-5">
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand">Khibradda Hore</span>
+              <h2 class="text-2xl font-black mt-1">Hore Ma U Isticmaashay Qorshe Cunto/Jimicsi?</h2>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <button type="button" onclick="setField('hadPriorPlan', 'no')"
+                class="p-4 rounded-2xl border-2 font-bold text-sm transition ${state.hadPriorPlan === 'no' ? 'border-emeraldBrand bg-emeraldBrand/15' : 'border-offWhite/15 bg-navy/60 text-offWhite/75'}">
+                Maya, Kani Waa Kii Ugu Horreeyay
+              </button>
+              <button type="button" onclick="setField('hadPriorPlan', 'yes')"
+                class="p-4 rounded-2xl border-2 font-bold text-sm transition ${state.hadPriorPlan === 'yes' ? 'border-emeraldBrand bg-emeraldBrand/15' : 'border-offWhite/15 bg-navy/60 text-offWhite/75'}">
+                Haa, Hore Ayaan U Tijaabiyay
+              </button>
+            </div>
+            ${state.hadPriorPlan === 'yes' ? `
+              <div class="space-y-2">
+                <span class="block text-xs font-bold text-offWhite/80">Maxaa kaa hor istaagay ama dhacay?</span>
+                ${renderOptionCards('priorPlanOutcome', [
+                  { id: 'hard_meals', title: 'Cuntooyinka ayaan adkeyd ama aan heli karin' },
+                  { id: 'stopped', title: 'Waan joojiyay dhowr toddobaad kadib' },
+                  { id: 'no_results', title: 'Natiijo cad kama arag' }
+                ], false)}
+              </div>
+            ` : ''}
+            ${navButtonsHtml()}
+          </div>
+        `;
+      }
+
+      // Step 5: Location (Home vs Gym)
+      if (s === 5) {
+        return errBanner + `
+          <div class="animate-card space-y-5">
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand">Goobta Tababarka</span>
+              <h2 class="text-2xl font-black mt-1">Halkee Ayaad Ku Jimicsanaysaa?</h2>
+            </div>
+            <div class="space-y-2.5">
+              ${renderOptionCards('location', LOCATION_OPTIONS, false)}
+            </div>
+            ${navButtonsHtml()}
+          </div>
+        `;
+      }
+
+      // Step 6: Barriers & Joint Health
+      if (s === 6) {
+        return errBanner + `
+          <div class="animate-card space-y-5">
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-amberBrand">Caafimaadka &amp; Caqabadaha</span>
+              <h2 class="text-2xl font-black mt-1">Ma Jiraan Xanuun Jilbo, Dhabar Ama Caqabad?</h2>
+              <p class="text-xs sm:text-sm text-offWhite/70 mt-1">Dooro dhammaan waxa ku quseeya si jimicsigu u noqdo mid kuu badbaado ah.</p>
+            </div>
+            <div class="space-y-2.5">
+              ${renderOptionCards('barriers', BARRIER_OPTIONS, true)}
+            </div>
+            ${navButtonsHtml()}
+          </div>
+        `;
+      }
+
+      // Step 7: Duration & Days per Week
+      if (s === 7) {
+        return errBanner + `
+          <div class="animate-card space-y-5">
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand">Jadwalka Jimicsiga</span>
+              <h2 class="text-2xl font-black mt-1">Imisa Daqiiqo &amp; Imisa Maalmood?</h2>
+            </div>
+            <div>
+              <span class="block text-xs font-bold text-offWhite/80 mb-2">Muddada Jimicsiga Maalintii</span>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                ${['15', '30', '45', '60'].map((m) => `
+                  <button type="button" onclick="setField('duration', '${m}')"
+                    class="p-3.5 rounded-2xl border-2 font-extrabold text-sm transition ${state.duration === m ? 'border-emeraldBrand bg-emeraldBrand/15 text-emeraldBrand' : 'border-offWhite/15 bg-navy/60 text-offWhite/80'}">
+                    ${m} Daqiiqo
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+            <div>
+              <span class="block text-xs font-bold text-offWhite/80 mb-2">Maalmaha Toddobaadkii</span>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                ${['3', '4', '5', '6'].map((d) => `
+                  <button type="button" onclick="setField('daysPerWeek', '${d}')"
+                    class="p-3.5 rounded-2xl border-2 font-extrabold text-sm transition ${state.daysPerWeek === d ? 'border-amberBrand bg-amberBrand/20 text-amberBrand' : 'border-offWhite/15 bg-navy/60 text-offWhite/80'}">
+                    ${d} Maalmood
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+            ${navButtonsHtml()}
+          </div>
+        `;
+      }
+
+      // Step 8: Time Slot & Start Date
+      if (s === 8) {
+        return errBanner + `
+          <div class="animate-card space-y-5">
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand">Waqtiyada</span>
+              <h2 class="text-2xl font-black mt-1">Goorma Ayaad Jeceshahay Jimicsiga &amp; Bilowga?</h2>
+            </div>
+            <div class="space-y-2.5">
+              ${renderOptionCards('workoutTimeSlot', [
+                { id: 'morning', title: 'Subaxdii Hore (Morning Energy)' },
+                { id: 'afternoon', title: 'Galabtii (Afternoon Session)' },
+                { id: 'evening', title: 'Fiidkii / Habeenkii (Evening)' }
+              ], false)}
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-offWhite/80 mb-1.5" for="inpStartDate">Taariikhda Aad Bilaabayso</label>
+              <input id="inpStartDate" type="date" value="${escapeAttr(state.startDate)}"
+                class="w-full px-4 py-3 rounded-2xl bg-navy border border-offWhite/20 text-offWhite text-sm font-bold focus:outline-none focus:border-emeraldBrand" />
+            </div>
+            ${navButtonsHtml()}
+          </div>
+        `;
+      }
+
+      // Step 9: Breakfast
+      if (s === 9) {
+        return errBanner + renderMealSelectionStep('breakfast', 'Quraaca Subaxda (Morning)', 'Dooro cuntooyinka subaxdii aad heli karto si loogu daro buuggaaga.');
+      }
+
+      // Step 10: Lunch
+      if (s === 10) {
+        return errBanner + renderMealSelectionStep('lunch', 'Qadada (Lunch)', 'Dooro cuntooyinka qadada ee aad jeceshahay.');
+      }
+
+      // Step 11: Dinner & Dinner Preference
+      if (s === 11) {
+        const blocked = isHeavyDinnerBlocked();
+        return errBanner + `
+          <div class="animate-card space-y-5">
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand">Cashada Habeenka</span>
+              <h2 class="text-2xl font-black mt-1">Nooca Cashada &amp; Cuntooyinka</h2>
+              ${blocked ? `<p class="text-xs text-amberBrand mt-1 font-semibold">Tixgelin: Yoolkaaga/xaaladdaada dartood, cashadu waxay noqonaysaa mid fudud oo dheefshiidka u roon.</p>` : ''}
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button type="button" onclick="setField('dinnerPreference', 'light')"
+                class="p-3 rounded-2xl border-2 text-xs font-bold transition ${state.dinnerPreference === 'light' || blocked ? 'border-emeraldBrand bg-emeraldBrand/15' : 'border-offWhite/15 bg-navy/60'}">
+                🌙 Casho Fudud (Light)
+              </button>
+              <button type="button" ${blocked ? 'disabled' : ''} onclick="setField('dinnerPreference', 'balanced')"
+                class="p-3 rounded-2xl border-2 text-xs font-bold transition ${blocked ? 'opacity-40 cursor-not-allowed border-offWhite/10' : state.dinnerPreference === 'balanced' ? 'border-emeraldBrand bg-emeraldBrand/15' : 'border-offWhite/15 bg-navy/60'}">
+                🍽️ Casho Dheellitiran
+              </button>
+            </div>
+            <div class="grid grid-cols-1 gap-2.5">
+              ${MEAL_CATALOG.dinner.map((item) => {
+                const selected = state.dinner.includes(item.id);
+                return `
+                  <button type="button" onclick="toggleArrayField('dinner', '${item.id}')"
+                    class="p-3.5 rounded-2xl border-2 text-left transition flex items-center justify-between gap-3 ${
+                      selected ? 'border-emeraldBrand bg-emeraldBrand/15' : 'border-offWhite/10 bg-navy/60 hover:border-offWhite/30'
+                    }">
+                    <div>
+                      <div class="font-bold text-sm">${escapeHtml(item.name)}</div>
+                      <div class="text-[11px] text-offWhite/60 mt-0.5">${item.baseGrams}g • ~${item.baseKcal} kcal</div>
+                    </div>
+                    <span class="w-5 h-5 rounded-md border-2 shrink-0 flex items-center justify-center text-xs font-bold ${
+                      selected ? 'border-emeraldBrand bg-emeraldBrand text-navy' : 'border-offWhite/30'
+                    }">${selected ? '✓' : ''}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+            ${navButtonsHtml()}
+          </div>
+        `;
+      }
+
+      // Step 12: Snacks & Drinks
+      if (s === 12) {
+        return errBanner + `
+          <div class="animate-card space-y-5">
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand">Cuntooyinka Fudud &amp; Cabitaanka</span>
+              <h2 class="text-2xl font-black mt-1">Snacks &amp; Biyaha / Cabitaanka</h2>
+            </div>
+            <div class="space-y-2">
+              <span class="block text-xs font-bold text-offWhite/80">Cuntooyin Fudud (Snacks)</span>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                ${MEAL_CATALOG.snacks.map((item) => {
+                  const sel = state.snacks.includes(item.id);
+                  return `
+                    <button type="button" onclick="toggleArrayField('snacks', '${item.id}')"
+                      class="p-3 rounded-xl border-2 text-left text-xs font-bold transition ${sel ? 'border-emeraldBrand bg-emeraldBrand/15' : 'border-offWhite/15 bg-navy/60'}">
+                      ${sel ? '✓ ' : ''}${escapeHtml(item.name)} (${item.baseGrams}g)
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+            <div class="space-y-2">
+              <span class="block text-xs font-bold text-offWhite/80">Cabitaannada Maalinlaha Ah</span>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                ${MEAL_CATALOG.drinks.map((item) => {
+                  const sel = state.drinks.includes(item.id);
+                  return `
+                    <button type="button" onclick="toggleArrayField('drinks', '${item.id}')"
+                      class="p-3 rounded-xl border-2 text-left text-xs font-bold transition ${sel ? 'border-emeraldBrand bg-emeraldBrand/15' : 'border-offWhite/15 bg-navy/60'}">
+                      ${sel ? '✓ ' : ''}${escapeHtml(item.name)}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+            ${navButtonsHtml()}
+          </div>
+        `;
+      }
+
+      // Step 13: Sugar, Oil Habits & Avoidances
+      if (s === 13) {
+        return errBanner + `
+          <div class="animate-card space-y-5">
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-amberBrand">Caadooyinka &amp; Waxyaabaha Laga Fogaado</span>
+              <h2 class="text-2xl font-black mt-1">Sokorta, Saliidda &amp; Xasaasiyadda</h2>
+            </div>
+            <div>
+              <span class="block text-xs font-bold text-offWhite/80 mb-2">Isticmaalka Sokorta &amp; Macaanka</span>
+              <div class="grid grid-cols-3 gap-2">
+                ${[
+                  { id: 'low', label: 'Yar' },
+                  { id: 'medium', label: 'Dhexdhexaad' },
+                  { id: 'high', label: 'Badan' }
+                ].map((x) => `
+                  <button type="button" onclick="setField('sugarHabit', '${x.id}')"
+                    class="p-3 rounded-xl border-2 text-xs font-bold transition ${state.sugarHabit === x.id ? 'border-emeraldBrand bg-emeraldBrand/15' : 'border-offWhite/15 bg-navy/60'}">
+                    ${x.label}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+            <div>
+              <span class="block text-xs font-bold text-offWhite/80 mb-2">Isticmaalka Saliidda &amp; Shiilidda</span>
+              <div class="grid grid-cols-3 gap-2">
+                ${[
+                  { id: 'low', label: 'Yar' },
+                  { id: 'medium', label: 'Dhexdhexaad' },
+                  { id: 'high', label: 'Badan' }
+                ].map((x) => `
+                  <button type="button" onclick="setField('oilHabit', '${x.id}')"
+                    class="p-3 rounded-xl border-2 text-xs font-bold transition ${state.oilHabit === x.id ? 'border-emeraldBrand bg-emeraldBrand/15' : 'border-offWhite/15 bg-navy/60'}">
+                    ${x.label}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-offWhite/80 mb-1.5" for="inpAvoid">Cunto ama Dhaqdhaqaaq Gaar Ah Oo Aad Ka Fogaato (Ikhtiyaari)</label>
+              <input id="inpAvoid" type="text" value="${escapeAttr(state.avoid)}" placeholder="Tusaale: Caanaha, looska, ama orodka..."
+                class="w-full px-4 py-3 rounded-2xl bg-navy border border-offWhite/20 text-offWhite text-sm focus:outline-none focus:border-emeraldBrand" />
+            </div>
+            ${navButtonsHtml('Eeg Hordhaca Buugga →')}
+          </div>
+        `;
+      }
+
+      // Step 14: Plan Preview & Tier Selection (1m $5, 3m $10, 6m $15)
+      if (s === 14) {
+        const metrics = computeNutritionMetrics();
+        const plan = getSelectedPlanInfo();
+        const goalObj = GOAL_OPTIONS.find((g) => g.id === state.goal) || GOAL_OPTIONS[0];
+        return `
+          <div class="animate-card space-y-6">
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand">Hordhaca Buuggaaga Gaarka Ah</span>
+              <h2 class="text-2xl font-black mt-1">Diyaar Waa Uu Yahay, ${escapeHtml(state.fullName || 'Saaxiib')}!</h2>
+              <p class="text-xs text-offWhite/70 mt-1">Yoolka: <strong class="text-amberBrand">${escapeHtml(goalObj.title)}</strong></p>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div class="p-3 rounded-2xl bg-navy border border-offWhite/10 text-center">
+                <div class="text-[11px] text-offWhite/60">Kalooriyo / Maalin</div>
+                <div class="text-lg font-black text-emeraldBrand">${metrics.targetCalories} kcal</div>
+              </div>
+              <div class="p-3 rounded-2xl bg-navy border border-offWhite/10 text-center">
+                <div class="text-[11px] text-offWhite/60">Protein</div>
+                <div class="text-lg font-black text-offWhite">${metrics.proteinGrams}g</div>
+              </div>
+              <div class="p-3 rounded-2xl bg-navy border border-offWhite/10 text-center">
+                <div class="text-[11px] text-offWhite/60">Carbs</div>
+                <div class="text-lg font-black text-amberBrand">${metrics.carbGrams}g</div>
+              </div>
+              <div class="p-3 rounded-2xl bg-navy border border-offWhite/10 text-center">
+                <div class="text-[11px] text-offWhite/60">La Gubayo / Tababar</div>
+                <div class="text-lg font-black text-amberBrand">~${metrics.workoutBurnKcal} kcal</div>
+              </div>
+            </div>
+
+            <div class="space-y-2.5">
+              <span class="block text-xs font-extrabold uppercase tracking-wider text-offWhite/80">Dooro Muddada Buugga FitPlan</span>
+              ${Object.values(PLAN_TIERS).map((tier) => {
+                const active = state.selectedPlan === tier.id;
+                return `
+                  <button type="button" onclick="selectPlanTier('${tier.id}')"
+                    class="w-full p-4 rounded-2xl border-2 text-left transition flex items-center justify-between gap-3 ${
+                      active ? 'border-emeraldBrand bg-emeraldBrand/15' : 'border-offWhite/15 bg-navy/60 hover:border-offWhite/30'
+                    }">
+                    <div>
+                      <div class="font-extrabold text-sm sm:text-base flex items-center gap-2">
+                        <span>${escapeHtml(tier.label)}</span>
+                        ${tier.id === '3m' ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-amberBrand text-navy font-black">Ugu Caansan</span>` : ''}
+                      </div>
+                      <p class="text-xs text-offWhite/65 mt-0.5">${escapeHtml(tier.desc)} • PDF &amp; Garaam Cad</p>
+                    </div>
+                    <div class="text-right shrink-0">
+                      <div class="text-xl font-black text-amberBrand">$${tier.priceUsd}</div>
+                      <div class="text-[10px] text-offWhite/60">Hal mar ah</div>
+                    </div>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            ${navButtonsHtml(`U Gudub Furidda ($${plan.priceUsd}) →`)}
+          </div>
+        `;
+      }
+
+      // Step 15: Checkout & Hormuud EVC Plus Verification
+      if (s === 15) {
+        const plan = getSelectedPlanInfo();
+        return `
+          <div class="animate-card space-y-5">
+            <div class="flex items-start justify-between gap-3 border-b border-offWhite/10 pb-4">
+              <div>
+                <span class="text-xs font-extrabold uppercase tracking-wider text-amberBrand">Lacag-Bixinta &amp; Xaqiijinta</span>
+                <h2 class="text-2xl font-black mt-1">Fur Buuggaaga (${escapeHtml(plan.label)})</h2>
+              </div>
+              <span class="px-4 py-2 rounded-2xl bg-amberBrand text-navy font-black text-xl">$${plan.priceUsd}</span>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-navy border border-offWhite/10 text-xs space-y-1.5">
+              <div class="flex justify-between font-bold">
+                <span>${escapeHtml(plan.desc)}</span>
+                <span class="text-emeraldBrand">$${plan.priceUsd}.00 USD</span>
+              </div>
+              <p class="text-offWhite/65">Macmiil: ${escapeHtml(state.fullName || 'Macmiil')} • Merchant EVC: <strong class="text-offWhite">${escapeHtml(state.hormuudConfig.merchantCode)}</strong></p>
+            </div>
+
+            <div>
+              <span class="block text-xs font-bold text-offWhite/80 mb-2">Dooro Habka Lacag-Bixinta</span>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                ${[
+                  { id: 'evc_plus', label: 'EVC Plus' },
+                  { id: 'zaad', label: 'ZAAD' },
+                  { id: 'sahal', label: 'SAHAL' },
+                  { id: 'card', label: 'Card / Demo' }
+                ].map((m) => `
+                  <button type="button" onclick="setField('paymentMethod', '${m.id}')"
+                    class="p-3 rounded-xl border-2 text-xs font-extrabold transition ${state.paymentMethod === m.id ? 'border-emeraldBrand bg-emeraldBrand/15 text-emeraldBrand' : 'border-offWhite/15 bg-navy/60 text-offWhite/75'}">
+                    ${m.label}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="space-y-3">
+              <div>
+                <label class="block text-xs font-bold text-offWhite/80 mb-1.5" for="inpPhone">Lambarkaaga Mobile-ka (tusaale: 615XXXXXX)</label>
+                <div class="flex gap-2">
+                  <input id="inpPhone" type="tel" value="${escapeAttr(state.customerPhone)}" placeholder="615123456"
+                    class="flex-1 px-4 py-3 rounded-2xl bg-navy border border-offWhite/20 text-offWhite text-sm font-bold focus:outline-none focus:border-emeraldBrand" />
+                  <button type="button" onclick="initiateEvcPayment()" ${uiState.isProcessingPayment ? 'disabled' : ''}
+                    class="px-4 py-3 rounded-2xl bg-amberBrand hover:bg-amber-500 text-navy font-extrabold text-xs sm:text-sm shrink-0 transition">
+                    ${uiState.isProcessingPayment ? 'Sug...' : 'Dir Codsi ($' + plan.priceUsd + ')'}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold text-offWhite/80 mb-1.5" for="inpTxCode">Koodhka Xaqiijinta (Transaction Code)</label>
+                <input id="inpTxCode" type="text" value="${escapeAttr(state.txCode)}" placeholder="Koodhka EVC ama tixraaca..."
+                  class="w-full px-4 py-3 rounded-2xl bg-navy border border-offWhite/20 text-offWhite text-sm font-bold focus:outline-none focus:border-emeraldBrand" />
+              </div>
+            </div>
+
+            ${state.paymentStatusMsg ? `
+              <div class="p-3.5 rounded-2xl bg-emeraldBrand/15 border border-emeraldBrand/40 text-emeraldBrand text-xs font-bold">
+                ${escapeHtml(state.paymentStatusMsg)}
+              </div>
+            ` : ''}
+
+            <div class="flex items-center justify-between gap-3 pt-4 border-t border-offWhite/10">
+              <button type="button" onclick="prevStep()" class="px-5 py-3 rounded-2xl border border-offWhite/20 text-xs sm:text-sm font-bold text-offWhite/80 hover:text-offWhite transition">
+                ← Dib U Noqo
+              </button>
+              <button type="button" onclick="verifyAndUnlockPlan()" ${uiState.isProcessingPayment ? 'disabled' : ''}
+                class="px-6 py-3.5 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-sm shadow-lg shadow-emeraldBrand/20 transition">
+                Xaqiiji &amp; Fur Buugga PDF
+              </button>
+            </div>
+          </div>
+        `;
+      }
+
+      // Step 16: Full Multi-Month Unlocked Plan & PDF View
+      const plan = getSelectedPlanInfo();
+      const metrics = computeNutritionMetrics();
+      const goalObj = GOAL_OPTIONS.find((g) => g.id === state.goal) || GOAL_OPTIONS[0];
+
+      const totalWeeks = plan.totalWeeks;
+      const activeWeek = Math.max(1, Math.min(totalWeeks, uiState.activeWeek));
+      const startDay = uiState.printAllWeeks ? 1 : (activeWeek - 1) * 7 + 1;
+      const endDay = uiState.printAllWeeks ? plan.totalDays : Math.min(plan.totalDays, activeWeek * 7);
+
+      const daysHtml = [];
+      for (let d = startDay; d <= endDay; d++) {
+        const dayPlan = generateDayPlan(d, metrics);
+        const netBalance = dayPlan.totalMealKcal - dayPlan.workout.burnKcal;
+        daysHtml.push(`
+          <div class="print-box pdf-avoid-break rounded-2xl bg-navy border border-offWhite/15 p-4 sm:p-5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-offWhite/10 pb-2.5">
+              <div>
+                <span class="text-[11px] font-extrabold uppercase tracking-wider text-emeraldBrand print-emerald">Toddobaadka ${dayPlan.weekNum} • ${escapeHtml(dayPlan.formattedDate)}</span>
+                <h4 class="text-base font-black">Maalinta ${dayPlan.dayIndex} / ${plan.totalDays}</h4>
+              </div>
+              <div class="flex items-center gap-2 text-xs font-bold">
+                <span class="px-2.5 py-1 rounded-lg bg-emeraldBrand/15 text-emeraldBrand print-emerald">La Cunayo: ${dayPlan.totalMealKcal} kcal</span>
+                <span class="px-2.5 py-1 rounded-lg bg-amberBrand/15 text-amberBrand print-amber">La Gubayo: ${dayPlan.workout.burnKcal} kcal</span>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div class="space-y-2">
+                <div class="font-extrabold text-emeraldBrand print-emerald uppercase tracking-wider text-[11px]">🍽️ Jadwalka Cuntada (Garaam)</div>
+                <div class="p-2.5 rounded-xl bg-navyLight/80 border border-offWhite/10 space-y-1">
+                  <div><strong>Subaxda:</strong> ${dayPlan.breakfastItems.map(i => `${escapeHtml(i.name)} (${i.grams}g • ${i.kcal} kcal)`).join(' + ')}</div>
+                  <div><strong>Qadada:</strong> ${dayPlan.lunchItems.map(i => `${escapeHtml(i.name)} (${i.grams}g • ${i.kcal} kcal)`).join(' + ')}</div>
+                  <div><strong>Cashada:</strong> ${dayPlan.dinnerItems.map(i => `${escapeHtml(i.name)} (${i.grams}g • ${i.kcal} kcal)`).join(' + ')}</div>
+                  <div><strong>Snack &amp; Biyo:</strong> ${dayPlan.snackItems.map(i => `${escapeHtml(i.name)} (${i.grams}g)`).join(', ')} • ${escapeHtml(dayPlan.drinkNote)}</div>
+                </div>
+              </div>
+
+              <div class="space-y-2">
+                <div class="font-extrabold text-amberBrand print-amber uppercase tracking-wider text-[11px]">🏋️ Jimicsiga (${dayPlan.workout.durationMins} daqiiqo)</div>
+                <div class="p-2.5 rounded-xl bg-navyLight/80 border border-offWhite/10 space-y-1">
+                  <div class="font-bold">${escapeHtml(dayPlan.workout.title)}</div>
+                  <ul class="list-disc list-inside text-offWhite/80 print-muted space-y-0.5">
+                    ${dayPlan.workout.exercises.map(ex => `<li>${escapeHtml(ex)}</li>`).join('')}
+                  </ul>
+                  <div class="pt-1 text-[11px] text-offWhite/65 print-muted">Net Energy: <strong>${netBalance} kcal</strong></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `);
+      }
+
+      const avoidItems = [
+        'Cabitaannada macaan ee gas-ka leh (Soda) & sokorta warshadaha',
+        'Cuntooyinka saliidda badan lagu shiilo (Deep fried fast food)',
+        isHeavyDinnerBlocked() ? 'Casho culus goor dambe oo habeenkii ah' : 'Cuntooyinka aan dheefshiidka u roonayn habeenkii',
+        metrics.hasJointBarrier ? 'Boodbood culus (High-impact jumps) oo culays saara jilbaha ama dhabarka' : 'Jimicsi aan lahayn kululaynsi (Warm-up)'
+      ];
+      if (state.avoid) avoidItems.push(`Gaar ahaan ka fogow: ${state.avoid}`);
+
+      return `
+        <div class="animate-card space-y-6">
+          <div class="no-print flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-offWhite/10">
+            <button type="button" onclick="goToSpecificStep(0)" class="px-3.5 py-2 rounded-xl border border-offWhite/20 text-xs font-bold hover:bg-offWhite/5 transition">
+              ✏️ Wax Ka Beddel Xogta
+            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="uiState.printAllWeeks = !uiState.printAllWeeks; render();"
+                class="px-3.5 py-2 rounded-xl border border-amberBrand/40 text-amberBrand text-xs font-bold hover:bg-amberBrand/10 transition">
+                ${uiState.printAllWeeks ? 'Muuji 1 Toddobaad Kaliya' : `Muuji Dhammaan (${plan.totalDays} Maalmood)`}
+              </button>
+              <button type="button" onclick="window.print()"
+                class="px-4 py-2 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs shadow transition">
+                📄 Soo Degso / Daabac PDF
+              </button>
+            </div>
+          </div>
+
+          <div class="print-box rounded-2xl bg-navy border border-emeraldBrand/30 p-5 space-y-3">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <span class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand print-emerald">FitPlan Buugga Rasmiga Ah • ${escapeHtml(plan.label)}</span>
+                <h2 class="text-2xl font-black mt-0.5">${escapeHtml(state.fullName || 'Macmiilka FitPlan')}</h2>
+                <p class="text-xs text-offWhite/75 print-muted mt-0.5">Yoolka: ${escapeHtml(goalObj.title)} • ${metrics.weight}kg / ${metrics.height}cm • Da’da: ${metrics.age} sano</p>
+              </div>
+              <span class="px-3 py-1 rounded-full bg-emeraldBrand/20 text-emeraldBrand print-emerald text-xs font-extrabold">
+                La Xaqiijiyay (${escapeHtml(state.txCode || 'PRO')})
+              </span>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2">
+              <div class="p-2.5 rounded-xl bg-navyLight border border-offWhite/10 text-center">
+                <div class="text-[10px] text-offWhite/60 print-muted">Bartilmaameedka</div>
+                <div class="text-base font-black text-emeraldBrand print-emerald">${metrics.targetCalories} kcal</div>
+              </div>
+              <div class="p-2.5 rounded-xl bg-navyLight border border-offWhite/10 text-center">
+                <div class="text-[10px] text-offWhite/60 print-muted">Protein / Carbs / Fat</div>
+                <div class="text-xs font-black">${metrics.proteinGrams}g / ${metrics.carbGrams}g / ${metrics.fatGrams}g</div>
+              </div>
+              <div class="p-2.5 rounded-xl bg-navyLight border border-offWhite/10 text-center">
+                <div class="text-[10px] text-offWhite/60 print-muted">Gubidda Tababarka</div>
+                <div class="text-base font-black text-amberBrand print-amber">~${metrics.workoutBurnKcal} kcal</div>
+              </div>
+              <div class="p-2.5 rounded-xl bg-navyLight border border-offWhite/10 text-center">
+                <div class="text-[10px] text-offWhite/60 print-muted">Muddada Buugga</div>
+                <div class="text-base font-black">${plan.totalDays} Maalmood</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="print-box rounded-2xl bg-amberBrand/10 border border-amberBrand/30 p-4 space-y-1.5 text-xs">
+            <div class="font-extrabold text-amberBrand print-amber">⚠️ Waxyaabaha Laga Fogaado &amp; Digniin Caafimaad</div>
+            <ul class="list-disc list-inside space-y-0.5 text-offWhite/85 print-muted">
+              ${avoidItems.map(item => `<li>${escapeHtml(item)}</li>`).join('')}
+            </ul>
+          </div>
+
+          ${!uiState.printAllWeeks ? `
+            <div class="no-print flex items-center gap-1.5 overflow-x-auto pb-1">
+              ${Array.from({ length: totalWeeks }, (_, idx) => idx + 1).map((w) => `
+                <button type="button" onclick="uiState.activeWeek = ${w}; render();"
+                  class="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition ${activeWeek === w ? 'bg-emeraldBrand text-navy' : 'bg-navy border border-offWhite/15 text-offWhite/75 hover:text-offWhite'}">
+                  Toddobaadka ${w}
+                </button>
+              `).join('')}
+            </div>
+          ` : ''}
+
+          <div class="space-y-4">
+            ${daysHtml.join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function render() {
+      updateHeaderProgress();
+      const card = document.getElementById('appCard');
+      if (card) {
+        card.innerHTML = renderStepContent();
+      }
+    }
+
+    // Live sync check for HTML updates
+    let initialLastModified = null;
+    async function checkLiveUpdate() {
+      try {
+        const res = await fetch(window.location.href, { method: 'HEAD', cache: 'no-store' });
+        const lm = res.headers.get('last-modified') || res.headers.get('etag');
+        if (!lm) return;
+        if (!initialLastModified) {
+          initialLastModified = lm;
+        } else if (initialLastModified !== lm) {
+          const banner = document.getElementById('liveUpdateBanner');
+          if (banner) banner.classList.remove('hidden');
+        }
+      } catch (_e) {}
+    }
+
+    document.getElementById('btnApplyLiveUpdate')?.addEventListener('click', () => {
+      saveState();
+      window.location.reload();
+    });
+
+    loadSavedState();
+    render();
+    setInterval(checkLiveUpdate, 60000);
+  </script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "name": "FitPlan - Qorshaha 30-Maalmood ee Nafaqada iyo Jimicsiga",
+  "description": "Web App bixiya qorshe 30-maalmood ah oo nafaqo iyo jimicsi ah, leh yoolka 50,000 isticmaale iyo furid $1 ah.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+
