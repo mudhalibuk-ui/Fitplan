@@ -1335,15 +1335,18 @@
         tag: 'Yoolka Jirdhiska • 4/13',
         title: 'Maxaa ah yoolkaaga ugu weyn?',
         sub: 'Dooro midka ku habboon jirkaaga iyo caafimaadkaaga si aan u jaangoyno kalooriyada, garaamka cuntada, iyo jimicsiga.',
-        render: () => `
-          <div class="space-y-3 mb-5">
-            ${renderSingleOption('goal', 'lean', '1', 'Jir fudud oo caato ah (Lean & Light)', 'Yaraynta baruurta iyadoo murqaha la ilaalinayo', state.goal === 'lean', true)}
-            ${renderSingleOption('goal', 'loss', '2', 'Miisaan dhimis caafimaad leh (Fat Loss)', 'Kalooriyo la dhimay (Calorie Deficit) + Cardio & murqo ilaalinta', state.goal === 'loss', true)}
-            ${renderSingleOption('goal', 'football', '3', 'Ciyaaryahan Kubadda Cagta (Footballer)', 'Xawaare, neef-tuur la’aan (Stamina) & dheellitir', state.goal === 'football', true)}
-            ${renderSingleOption('goal', 'gain', '4', 'Miisaan & Murqo kordhin (Muscle Gain)', 'Borotiin sare + tababar xoog ah oo progressive overload leh', state.goal === 'gain', true)}
-          </div>
-          <button type="button" id="btnBack" class="w-full py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
-        `
+        render: () => {
+          const isFemale = state.gender === 'dumar';
+          return `
+            <div class="space-y-3 mb-5">
+              ${renderSingleOption('goal', 'lean', '1', isFemale ? 'Jir fudud & Toning (Lean & Toned)' : 'Jir fudud oo caato ah (Lean & Light)', isFemale ? 'Qaabaynta jirka, murqaha oo adkaada & baruur yar' : 'Yaraynta baruurta iyadoo murqaha la ilaalinayo', state.goal === 'lean', true)}
+              ${renderSingleOption('goal', 'loss', '2', 'Miisaan dhimis caafimaad leh (Fat Loss)', 'Kalooriyo la dhimay (Calorie Deficit) + Cardio & murqo ilaalinta', state.goal === 'loss', true)}
+              ${isFemale ? renderSingleOption('goal', 'fitness', '3', 'Fayoqab & Jir Firfircoon (Fitness & Energy)', 'Tamarta maalinlaha ah, caafimaadka guud & jimicsi fudud', state.goal === 'fitness', true) : renderSingleOption('goal', 'football', '3', 'Ciyaaryahan Kubadda Cagta (Footballer)', 'Xawaare, neef-tuur la’aan (Stamina) & dheellitir', state.goal === 'football', true)}
+              ${renderSingleOption('goal', 'gain', '4', isFemale ? 'Miisaan kordhin / Caafimaad (Healthy Weight Gain)' : 'Miisaan & Murqo kordhin (Muscle Gain)', isFemale ? 'Kor u qaadista tamarta iyo qaabka jirka' : 'Borotiin sare + tababar xoog ah oo progressive overload leh', state.goal === 'gain', true)}
+            </div>
+            <button type="button" id="btnBack" class="w-full py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
+          `;
+        }
       },
       {
         tag: 'Goobta & Caqabadaha Caafimaadka • 5/13',
@@ -1569,6 +1572,7 @@
       if (state.goal === 'loss') targetCalories = Math.round(tdee - 420);
       else if (state.goal === 'lean') targetCalories = Math.round(tdee - 260);
       else if (state.goal === 'football') targetCalories = Math.round(tdee + 120);
+      else if (state.goal === 'fitness') targetCalories = Math.round(tdee - 150);
       else if (state.goal === 'gain') targetCalories = Math.round(tdee + 320);
 
       if (isFemale && state.femaleStatus === 'pregnant') {
@@ -1763,6 +1767,7 @@
         lean: 'Jir Fudud Oo Caato Ah (Lean & Light)',
         loss: 'Miisaan Dhimis Caafimaad Leh (Fat Loss)',
         football: 'Ciyaaryahan Kubadda Cagta (Footballer)',
+        fitness: 'Fayoqab & Jir Firfircoon (Fitness & Toning)',
         gain: 'Miisaan & Murqo Kordhin (Muscle Gain)'
       }[goalCode] || 'Caafimaad & Fayoqab Guud';
     }
