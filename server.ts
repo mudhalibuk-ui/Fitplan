@@ -963,6 +963,16 @@ Return valid JSON only with structure:
     res.json({ success: true, message: 'Furaha maamulka waa la beddelay.' });
   });
 
+  // Dedicated admin page route
+  app.get('/admin', (_req, res) => {
+    const indexPath = path.resolve(__dirname, 'index.html');
+    if (fs.existsSync(indexPath)) {
+      res.sendFile(indexPath);
+    } else {
+      res.status(404).send('Admin page not found');
+    }
+  });
+
   // Setup Vite middleware in development or serve static files in production
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
