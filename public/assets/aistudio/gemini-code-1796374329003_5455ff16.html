@@ -134,7 +134,7 @@
         </div>
         <div class="flex items-center gap-2">
           <span id="stepBadge" class="text-xs sm:text-sm font-bold text-amberBrand bg-amberBrand/15 border border-amberBrand/30 px-3 py-1.5 rounded-full">
-            Tallaabada 1 / 13
+            Tallaabada 1 / 14
           </span>
         </div>
       </div>
@@ -158,9 +158,6 @@
 
     <footer class="no-print mt-5 flex items-center justify-between px-2 text-[11px] text-offWhite/45">
       <span>FitPlan · Qorshaha Nafaqada &amp; Jimicsiga</span>
-      <button type="button" id="btnOpenAdminPanel" class="hover:text-emeraldBrand underline underline-offset-2 transition font-semibold">
-        Maamulka (Admin)
-      </button>
     </footer>
   </div>
 
@@ -218,6 +215,8 @@
       lunch: ['1', '3'],
       dinner: ['1', '2'],
       snacks: ['1', '3'],
+      needsSupplements: 'no',
+      supplements: [],
       drinks: ['1', '2'],
       sugarHabit: 'low',
       oilHabit: 'low',
@@ -747,6 +746,193 @@
       ]
     };
 
+    const supplementDatabase = [
+      {
+        id: 'supp_whey_iso',
+        title: 'Whey Protein Isolate (Sonkor & Dux Yar)',
+        dailyGrams: 30,
+        portionLabel: '30g / maalin (1 Scoop)',
+        kcal: 110,
+        proteinG: 25,
+        carbsG: 1,
+        fatsG: 0.5,
+        fiberG: 0,
+        goals: ['loss', 'lean'],
+        pregnancySafe: false,
+        desc: 'Borotiin nadiif ah oo murqaha ilaaliya kuna dhergiya inta miisaanka la dhimayo'
+      },
+      {
+        id: 'supp_whey',
+        title: 'Whey Protein Concentrate / Isolate',
+        dailyGrams: 30,
+        portionLabel: '30g / maalin (1 Scoop)',
+        kcal: 120,
+        proteinG: 24,
+        carbsG: 3,
+        fatsG: 1.5,
+        fiberG: 0,
+        goals: ['gain', 'football', 'fitness'],
+        pregnancySafe: false,
+        desc: 'Kaabista borotiinka iyo soo kabashada degdegga ah ee murqaha tababarka ka dib'
+      },
+      {
+        id: 'supp_whey_nat',
+        title: 'Milk / Whey Protein Dabiici Ah (Bilaa Sonkor & Kafeeyin)',
+        dailyGrams: 25,
+        portionLabel: '25g / maalin (1 Scoop yar)',
+        kcal: 100,
+        proteinG: 20,
+        carbsG: 2,
+        fatsG: 1,
+        fiberG: 0,
+        goals: ['loss', 'lean', 'gain', 'fitness', 'football'],
+        pregnancySafe: true,
+        desc: 'Borotiin fudud oo nafaqo leh oo ka caawiya hooyada buuxinta baahida borotiinka'
+      },
+      {
+        id: 'supp_mass',
+        title: 'Mass Gainer (Qiyaas Dheellitiran)',
+        dailyGrams: 75,
+        portionLabel: '75g / maalin (1.5 Scoop)',
+        kcal: 290,
+        proteinG: 20,
+        carbsG: 48,
+        fatsG: 2.5,
+        fiberG: 2,
+        goals: ['gain'],
+        pregnancySafe: false,
+        desc: 'Kalooriyo & karbohaydrayt dheeraad ah dadka miisaanka & murqaha kordhinaya'
+      },
+      {
+        id: 'supp_creatine',
+        title: 'Creatine Monohydrate',
+        dailyGrams: 5,
+        portionLabel: '5g / maalin (1 Qaaddo yar)',
+        kcal: 0,
+        proteinG: 0,
+        carbsG: 0,
+        fatsG: 0,
+        fiberG: 0,
+        goals: ['gain', 'football', 'fitness'],
+        pregnancySafe: false,
+        desc: 'Kordhiya awoodda murqaha, xawaaraha orodka, iyo soo kabashada jimicsiga'
+      },
+      {
+        id: 'supp_fiber',
+        title: 'Psyllium Husk / Natural Fiber',
+        dailyGrams: 10,
+        portionLabel: '10g / maalin (1 Qaaddo weyn)',
+        kcal: 20,
+        proteinG: 0,
+        carbsG: 1,
+        fatsG: 0,
+        fiberG: 8,
+        goals: ['loss', 'lean'],
+        pregnancySafe: true,
+        desc: 'Faybar dabiici ah (+8g Fiber) oo caloosha dhergiya kuna caawiya dheefshiidka'
+      },
+      {
+        id: 'supp_lcarnitine',
+        title: 'L-Carnitine',
+        dailyGrams: 2,
+        portionLabel: '2g / maalin (Tababarka ka hor)',
+        kcal: 0,
+        proteinG: 0,
+        carbsG: 0,
+        fatsG: 0,
+        fiberG: 0,
+        goals: ['loss', 'lean'],
+        pregnancySafe: false,
+        desc: 'Caawiya isticmaalka tamarta iyo baruur gubidda inta jimicsigu socdo'
+      },
+      {
+        id: 'supp_electrolytes',
+        title: 'Electrolytes + Hydration Mix',
+        dailyGrams: 10,
+        portionLabel: '10g / maalin (Biyaha lagu daro)',
+        kcal: 25,
+        proteinG: 0,
+        carbsG: 6,
+        fatsG: 0,
+        fiberG: 0,
+        goals: ['football', 'fitness'],
+        pregnancySafe: false,
+        desc: 'Soo celiya milixda & tamarta luntay dhididka ka dib, kana hortaga murqo-xanuunka'
+      },
+      {
+        id: 'supp_omega3',
+        title: 'Omega-3 Fish Oil (EPA / DHA)',
+        dailyGrams: 2,
+        portionLabel: '2g / maalin (2 Capsules)',
+        kcal: 18,
+        proteinG: 0,
+        carbsG: 0,
+        fatsG: 2,
+        fiberG: 0,
+        goals: ['loss', 'lean', 'gain', 'football', 'fitness'],
+        pregnancySafe: true,
+        desc: 'Ilaaliya caafimaadka wadnaha, kala-goysyada, jilbaha, iyo soo kabashada'
+      },
+      {
+        id: 'supp_prenatal',
+        title: 'Prenatal / Maternal Multivitamin + Iron & Folic Acid',
+        dailyGrams: 2,
+        portionLabel: '2g / maalin (1–2 Kiniini)',
+        kcal: 0,
+        proteinG: 0,
+        carbsG: 0,
+        fatsG: 0,
+        fiberG: 0,
+        goals: ['loss', 'lean', 'gain', 'fitness', 'football'],
+        pregnancySafe: true,
+        desc: 'Taageerada birta (Iron), Folic Acid, iyo fiitamiinnada hooyada & ilmaha'
+      },
+      {
+        id: 'supp_calcium_d3',
+        title: 'Calcium + Vitamin D3',
+        dailyGrams: 3,
+        portionLabel: '3g / maalin (Cuntada la qaato)',
+        kcal: 0,
+        proteinG: 0,
+        carbsG: 0,
+        fatsG: 0,
+        fiberG: 0,
+        goals: ['loss', 'lean', 'gain', 'fitness', 'football'],
+        pregnancySafe: true,
+        desc: 'Xoojiya lafaha iyo ilkaha xilliga uurka ama nuujinta'
+      },
+      {
+        id: 'supp_multivit',
+        title: 'Multivitamin + Zinc & Magnesium',
+        dailyGrams: 2,
+        portionLabel: '2g / maalin (Quraacda/Habeenkii)',
+        kcal: 0,
+        proteinG: 0,
+        carbsG: 0,
+        fatsG: 0,
+        fiberG: 0,
+        goals: ['loss', 'lean', 'gain', 'football', 'fitness'],
+        pregnancySafe: false,
+        desc: 'Buuxiya baahida fiitamiinnada iyo macdanta si hurdada & tamartu u wanaagsanaadaan'
+      }
+    ];
+
+    function getTargetSupplements() {
+      const isFemaleMaternal = state.gender === 'dumar' && (state.femaleStatus === 'pregnant' || state.femaleStatus === 'breastfeeding');
+      const activeGoal = state.goal || 'lean';
+      if (isFemaleMaternal) {
+        return supplementDatabase.filter(item => item.pregnancySafe);
+      }
+      return supplementDatabase.filter(item => !['supp_prenatal', 'supp_calcium_d3', 'supp_whey_nat'].includes(item.id) && item.goals.includes(activeGoal));
+    }
+
+    function getSelectedSupplements() {
+      if (state.needsSupplements !== 'yes') return [];
+      const targetPool = getTargetSupplements();
+      const chosenIds = Array.isArray(state.supplements) ? state.supplements : [];
+      return targetPool.filter(item => chosenIds.includes(item.id));
+    }
+
     function formatHouseholdPortion(unitType, grams) {
       if (unitType === 'canjeero') {
         const pcs = Math.max(1, Math.round(grams / 75));
@@ -770,7 +956,8 @@
         ? { breakfast: 0.25, lunch: 0.35, dinner: 0.25 }
         : { breakfast: 0.28, lunch: 0.42, dinner: 0.30 };
       const slotShare = slotShareMap[mealSlot] || 0.33;
-      const kcalApprox = Math.round(metrics.targetCalories * slotShare);
+      const dailyFoodKcal = (metrics && metrics.foodCaloriesTarget) ? metrics.foodCaloriesTarget : metrics.targetCalories;
+      const kcalApprox = Math.round(dailyFoodKcal * slotShare);
 
       const density = (mealItem && mealItem.kcalPer100g) ? mealItem.kcalPer100g : 145;
       const rawGrams = Math.round(((kcalApprox / density) * 100) / 5) * 5;
@@ -1168,9 +1355,84 @@
       `;
     }
 
+    function renderSupplementsStep() {
+      const targetList = getTargetSupplements();
+      const selectedSupps = getSelectedSupplements();
+      const totalGrams = selectedSupps.reduce((sum, s) => sum + s.dailyGrams, 0);
+      const totalKcal = selectedSupps.reduce((sum, s) => sum + s.kcal, 0);
+      const totalProt = selectedSupps.reduce((sum, s) => sum + s.proteinG, 0);
+      const isFemaleMaternal = state.gender === 'dumar' && (state.femaleStatus === 'pregnant' || state.femaleStatus === 'breastfeeding');
+
+      return `
+        <div class="mb-4 p-3.5 rounded-2xl bg-emeraldBrand/10 border border-emeraldBrand/35 text-xs text-offWhite/90 leading-relaxed">
+          <strong class="text-emeraldBrand">${isFemaleMaternal ? 'Talo Gaar Ah (Hooyada):' : 'Supplements & Yoolkaaga (' + escapeHtmlText(getGoalDisplayTitle(state.goal)) + '):'}</strong>
+          ${isFemaleMaternal
+            ? 'Supplements-ka waxaa laga sifeeyey wax kasta oo kiciya wadnaha ama aan ku habboonayn uurka/nuujinta — kaliya kuwa ammaanka ah ayaa laguu soo bandhigay.'
+            : 'Supplements-ku waa ikhtiyaar (lagama maarmaan ma aha). Haddii aad doorato "Haa", garaamka maalinlaha ah ee aad doorato waxaa lagu dari doonaa xisaabta cuntadaada.'}
+        </div>
+
+        <div class="space-y-2.5 mb-4">
+          ${renderSingleOption('needsSupplements', 'no', '1', 'Maya — Cunto Dabiici Ah Kaliya', 'Supplements uma baahni, 3-da waqti & cunto dabiici ah ayaa igu filan', state.needsSupplements === 'no', false)}
+          ${renderSingleOption('needsSupplements', 'yes', '2', 'Haa — Waxaan Rabaa Supplements', 'Tusi supplements-ka ku fiican yoolkayga si garaamka maalintii loogu daro', state.needsSupplements === 'yes', false)}
+        </div>
+
+        ${state.needsSupplements === 'yes' ? `
+          <div class="pt-4 border-t border-offWhite/15 mb-4">
+            <div class="flex items-center justify-between text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2.5">
+              <span>Supplements-ka Ku Habboon Yoolkaaga</span>
+              <span>${selectedSupps.length} La Doortay</span>
+            </div>
+
+            <div class="space-y-2.5 mb-3">
+              ${targetList.map((item, idx) => {
+                const isChecked = state.supplements.includes(item.id);
+                const cardStyle = isChecked
+                  ? 'bg-emeraldBrand/15 border-emeraldBrand text-offWhite'
+                  : 'bg-navy border-offWhite/15 text-offWhite/90 hover:border-emeraldBrand/60';
+                const checkStyle = isChecked
+                  ? 'bg-emeraldBrand border-emeraldBrand text-navy'
+                  : 'bg-transparent border-offWhite/35 text-transparent';
+                const macroBadges = [
+                  item.portionLabel,
+                  item.kcal > 0 ? `${item.kcal} kcal` : null,
+                  item.proteinG > 0 ? `+${item.proteinG}g Borotiin` : null,
+                  item.carbsG > 0 ? `+${item.carbsG}g Carbs` : null,
+                  item.fiberG > 0 ? `+${item.fiberG}g Fiber` : null
+                ].filter(Boolean).join(' • ');
+                return `
+                  <button type="button" data-supp-id="${escapeAttr(item.id)}"
+                    class="supp-opt-btn w-full text-left p-3.5 rounded-2xl border-2 transition flex items-start gap-3 ${cardStyle}">
+                    <span class="w-6 h-6 rounded-md border-2 flex items-center justify-center font-extrabold text-xs shrink-0 mt-0.5 ${checkStyle}">
+                      ✓
+                    </span>
+                    <span class="block">
+                      <span class="block font-bold text-xs sm:text-sm">${idx + 1}. ${escapeHtmlText(item.title)}</span>
+                      <span class="block text-[11px] font-extrabold text-emeraldBrand mt-0.5">${escapeHtmlText(macroBadges)}</span>
+                      <span class="block text-[11px] text-offWhite/65 mt-0.5">${escapeHtmlText(item.desc)}</span>
+                    </span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            <div class="p-3 rounded-xl bg-navy border border-amberBrand/40 text-xs flex flex-wrap items-center justify-between gap-2">
+              <span class="font-bold text-offWhite/85">Wadarta Garaamka Maalintii Lagu Darayo:</span>
+              <span class="font-extrabold text-amberBrand">${totalGrams}g/maalin ${totalKcal > 0 ? `• ${totalKcal} kcal` : ''} ${totalProt > 0 ? `• +${totalProt}g Borotiin` : ''}</span>
+            </div>
+          </div>
+        ` : ''}
+
+        <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
+        <div class="flex gap-3">
+          <button type="button" id="btnBack" class="w-1/3 py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
+          <button type="button" id="btnNextSupplements" class="w-2/3 py-3.5 px-5 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold transition">Sii wad →</button>
+        </div>
+      `;
+    }
+
     const steps = [
       {
-        tag: 'Bilowga Cilmiyeysan • 1/13',
+        tag: 'Bilowga Cilmiyeysan • 1/14',
         title: 'Geli magacaaga & dooro jinsigaaga si buuggaaga PDF loo diyaariyo',
         sub: 'Xirmooyinka FitPlan: Hal Bil ($5) • 3 Bilood ($10) • 6 Bilood ($15). Magacaaga iyo xogtaadu waxay ka soo muuqan doonaan bogga hore (Cover Page).',
         render: () => `
@@ -1250,7 +1512,7 @@
         `
       },
       {
-        tag: 'Xogta Jirka & BMI • 2/13',
+        tag: 'Xogta Jirka & BMI • 2/14',
         title: 'Geli da’da, dhererka, miisaankaaga hadda & bartilmaameedka',
         sub: 'Xogtan waxay xisaabisaa BMR, BMI, borotiinka saxda ah, iyo waqtiga caafimaad ahaan qaadanaysa yoolkaagu.',
         render: () => `
@@ -1296,7 +1558,7 @@
         `
       },
       {
-        tag: 'Dhaqdhaqaaqa Shaqada & Khibradda • 3/13',
+        tag: 'Dhaqdhaqaaqa Shaqada & Khibradda • 3/14',
         title: 'Sidee buu u eg yahay dhaqdhaqaaqaaga shaqo ee maalinlaha ah?',
         sub: 'Shaqadaada maalintii (NEAT) waxay saamayn weyn ku leedahay kalooriyada aad gubto xitaa maalmaha aadan jimicsan.',
         render: () => `
@@ -1332,7 +1594,7 @@
         `
       },
       {
-        tag: 'Yoolka Jirdhiska • 4/13',
+        tag: 'Yoolka Jirdhiska • 4/14',
         title: 'Maxaa ah yoolkaaga ugu weyn?',
         sub: 'Dooro midka ku habboon jirkaaga iyo caafimaadkaaga si aan u jaangoyno kalooriyada, garaamka cuntada, iyo jimicsiga.',
         render: () => {
@@ -1349,7 +1611,7 @@
         }
       },
       {
-        tag: 'Goobta & Caqabadaha Caafimaadka • 5/13',
+        tag: 'Goobta & Caqabadaha Caafimaadka • 5/14',
         title: 'Intee ku jimicsataa, caqabad caafimaadna ma jirtaa?',
         sub: 'Waxaan ku habaynaynaa jimicsiga qalabka aad haysato, waxaanan ka saaraynaa wixii culays saara jilbaha, dhabarka, ama wadnaha.',
         render: () => {
@@ -1404,7 +1666,7 @@
         }
       },
       {
-        tag: 'Jadwalka & Waqtiga Jimicsiga • 6/13',
+        tag: 'Jadwalka & Waqtiga Jimicsiga • 6/14',
         title: 'Muddada, maalmaha toddobaadka, taariikhda & saacadda jimicsiga',
         sub: 'Jimcaha waa maalin fasax/nasasho ah, tababarkuna wuxuu u sii hormarayaa bil kasta si jirkaagu u dhismo.',
         render: () => `
@@ -1470,19 +1732,19 @@
         `
       },
       {
-        tag: 'Quraac (Breakfast) • 7/13',
+        tag: 'Quraac (Breakfast) • 7/14',
         title: 'Dooro Cuntooyinka Quraacda (Subaxda) Ee Aad Heli Karto',
         sub: 'Canjeero/Rooti qamadi (la doorbido) ama bur, hilib, beer, ukun, digir/fuul maraq, oats, caano, miro.',
         render: () => renderMultiMealStep('breakfast', state.breakfast, mealDatabase.breakfast)
       },
       {
-        tag: 'Qado (Lunch) • 8/13',
+        tag: 'Qado (Lunch) • 8/14',
         title: 'Dooro Cuntooyinka Qadada Ee Aad Heli Karto',
         sub: 'Dooro ugu yaraan 1–5 nooc oo qado ah oo garaamkeeda & koobkeeda lagu jaangooyo baahidaada.',
         render: () => renderMultiMealStep('lunch', state.lunch, mealDatabase.lunch)
       },
       {
-        tag: 'Casho (Dinner) • 9/13',
+        tag: 'Casho (Dinner) • 9/14',
         title: 'Dooro Cuntooyinka Cashada (Habeenka) Ee Aad Heli Karto',
         sub: 'Dooro nooca cashada (fudud ama caadi) iyo cuntooyinka aad jeceshahay habeenkii.',
         render: () => {
@@ -1493,7 +1755,7 @@
         }
       },
       {
-        tag: 'Cuntooyinka Fudud (Snacks) • 10/13',
+        tag: 'Cuntooyinka Fudud (Snacks) • 10/14',
         title: 'Dooro Cuntooyinka Fudud (Snacks — Inta U Dhexeysa Cuntada)',
         sub: 'Haddii aad doorato snacks, 15% kalooriyadaada waxaa loogu talagalaa snacks & cabitaanno caafimaad leh.',
         render: () => {
@@ -1510,13 +1772,19 @@
         }
       },
       {
-        tag: 'Cabitaannada, Shaaha & Caadooyinka • 11/13',
+        tag: 'Supplements (Kaabista Nafaqada) • 11/14',
+        title: 'Supplements (Kaabista Nafaqada) ma u baahan tahay?',
+        sub: 'Haddii aad doorato Haa, waxaan kuu soo bandhigaynaa supplements-ka yoolkaaga ku habboon, garaamkooda maalintiina waan ku daraynaa.',
+        render: () => renderSupplementsStep()
+      },
+      {
+        tag: 'Cabitaannada, Shaaha & Caadooyinka • 12/14',
         title: 'Dooro Cabitaannada, Shaaha, Coffee & Caadooyinka Sonkorta/Saliidda',
         sub: 'Xulo cabitaannadaada iyo qiyaasta sonkorta iyo saliidda ee aad isticmaasho.',
         render: () => renderDrinksAndHabitsStep()
       },
       {
-        tag: 'Xaddidaadda Cuntada • 12/13',
+        tag: 'Xaddidaadda Cuntada • 13/14',
         title: 'Ma jiraan cuntooyin aad ka fogaato ama xasaasiyad kugu keena?',
         sub: 'Qor wixii aadan cunin (tusaale: sonkor, caano, baasto, saliid badan) si aan uga saarno jadwalka.',
         render: () => `
@@ -1532,7 +1800,7 @@
         `
       },
       {
-        tag: 'Natiijada & Xirmooyinka FitPlan (1, 3 ama 6 Bilood) • 13/13',
+        tag: 'Natiijada & Xirmooyinka FitPlan (1, 3 ama 6 Bilood) • 14/14',
         title: 'Qorshahaagu Waa Diyaar — Dooro Xirmadaada!',
         sub: 'Waxaa lagu xisaabiyey BMR, TDEE (NEAT + Jimicsi), BMI, Fiber, iyo cuntooyinka aad dooratay. Dooro 1 Bil ($5), 3 Bilood ($10), ama 6 Bilood ($15).',
         render: () => renderPlanAndPaywall()
@@ -1603,7 +1871,18 @@
       const burnGoal = Math.round(weightKg * (durMins / 60) * metValue);
 
       const hasSnacks = Array.isArray(state.snacks) && state.snacks.length > 0 && !(state.snacks.length === 1 && state.snacks[0] === '6');
-      const snackDrinkCalories = hasSnacks ? Math.round(targetCalories * 0.15) : 0;
+      const selectedSupplements = getSelectedSupplements();
+      const hasSupplements = selectedSupplements.length > 0;
+      const suppTotalGrams = selectedSupplements.reduce((sum, s) => sum + (s.dailyGrams || 0), 0);
+      const suppCalories = selectedSupplements.reduce((sum, s) => sum + (s.kcal || 0), 0);
+      const suppProteinGrams = selectedSupplements.reduce((sum, s) => sum + (s.proteinG || 0), 0);
+      const suppCarbGrams = selectedSupplements.reduce((sum, s) => sum + (s.carbsG || 0), 0);
+      const suppFatGrams = selectedSupplements.reduce((sum, s) => sum + (s.fatsG || 0), 0);
+      const suppFiberGrams = selectedSupplements.reduce((sum, s) => sum + (s.fiberG || 0), 0);
+
+      const finalFiberGrams = fiberGrams + suppFiberGrams;
+      const foodCaloriesTarget = Math.max(1050, targetCalories - suppCalories);
+      const snackDrinkCalories = hasSnacks ? Math.round(foodCaloriesTarget * 0.15) : 0;
 
       let estimatedTimelineText = 'Ilaalinta miisaanka hadda';
       if (Math.abs(weightDiffKg) >= 0.5) {
@@ -1628,13 +1907,22 @@
         bmr: Math.round(bmr),
         tdee: Math.round(tdee),
         targetCalories,
+        foodCaloriesTarget,
         proteinGrams,
         carbGrams,
         fatGrams,
-        fiberGrams,
+        fiberGrams: finalFiberGrams,
         burnGoal,
         hasSnacks,
         snackDrinkCalories,
+        hasSupplements,
+        selectedSupplements,
+        suppTotalGrams,
+        suppCalories,
+        suppProteinGrams,
+        suppCarbGrams,
+        suppFatGrams,
+        suppFiberGrams,
         estimatedTimelineText,
         ironTargetMg,
         waterLiters
@@ -1848,11 +2136,18 @@
                   </div>
                 `).join('')}
               </div>
+
+              ${m.hasSupplements ? `
+                <div style="margin-top:8px;padding:7px 10px;border-radius:7px;background:#ECFDF5;border:1px solid #84CC66;font-size:9.2px;color:#13202E;">
+                  <strong style="color:#065F46;">Supplements Maalinlaha Ah (${m.suppTotalGrams}g/maalin • ${m.suppCalories} kcal • +${m.suppProteinGrams}g P):</strong>
+                  ${escapeHtmlText(m.selectedSupplements.map(s => `${s.title} (${s.dailyGrams}g/maalin)`).join('  •  '))}
+                </div>
+              ` : ''}
             </div>
 
             <div class="canva-footer">
               <span class="footer-brand green-brand">FitPlan</span>
-              <span class="footer-right">Snacks &amp; Cabitaan (~${m.snackDrinkCalories} kcal): ${escapeHtmlText(selectedSnacks.join(', '))} &nbsp;•&nbsp; ${escapeHtmlText(selectedDrinks.join(', '))}</span>
+              <span class="footer-right">Snacks (${m.snackDrinkCalories} kcal)${m.hasSupplements ? ` • Supplements: ${m.suppTotalGrams}g/maalin` : ''}: ${escapeHtmlText(selectedSnacks.join(', '))} &nbsp;•&nbsp; ${escapeHtmlText(selectedDrinks.join(', '))}</span>
             </div>
           </section>
         `;
@@ -1918,6 +2213,7 @@
         ...bPool.slice(0, 2).map(x => x.title),
         ...lPool.slice(0, 2).map(x => x.title),
         ...selectedSnacks.slice(0, 2),
+        ...(m.hasSupplements ? m.selectedSupplements.map(s => `${s.title} (${s.dailyGrams}g/maalin)`) : []),
         ...selectedDrinks.slice(0, 2),
         `Biyo badan (${m.waterLiters} / maalin)`
       ];
@@ -2398,8 +2694,8 @@
             <span class="c-stat-val txt-amber">-${m.burnGoal} kcal/tababar</span>
           </div>
           <div class="c-stat-card left-green">
-            <span class="c-stat-lbl">BIYAHA &amp; SNACKS</span>
-            <span class="c-stat-val">${escapeHtmlText(m.waterLiters)}/maalin • Snacks ${m.snackDrinkCalories} kcal</span>
+            <span class="c-stat-lbl">BIYAHA, SNACKS &amp; SUPP</span>
+            <span class="c-stat-val">${escapeHtmlText(m.waterLiters)}/maalin • Snacks ${m.snackDrinkCalories} kcal${m.hasSupplements ? ` • Supp ${m.suppTotalGrams}g/m` : ''}</span>
           </div>
           <div class="c-stat-card left-amber">
             <span class="c-stat-lbl">JIMCO &amp; MUDDADA</span>
@@ -2470,6 +2766,7 @@
           <li><span class="dot-green">●</span><span><strong>Quraac 07:30 AM</strong> — Qiyaastaada ku cabbir koob/xabbo + biyo</span></li>
           <li><span class="dot-green">●</span><span><strong>Qado 01:00 PM</strong> — Borotiin nadiif ah + khudaar badan (Fiber ${m.fiberGrams}g)</span></li>
           <li><span class="dot-green">●</span><span><strong>Casho 07:00 PM</strong> — Cunto fudud 2–3 saac ka hor hurdada</span></li>
+          ${m.hasSupplements ? `<li><span class="dot-green">●</span><span><strong>Supplements (${m.suppTotalGrams}g/maalin)</strong> — ${escapeHtmlText(m.selectedSupplements.map(s => `${s.title} ${s.dailyGrams}g`).join(', '))}</span></li>` : ''}
           <li><span class="dot-green">●</span><span><strong>Jimicsi ${escapeHtmlText(timeRangeOnly)}</strong> — ${escapeHtmlText(durName)} (${escapeHtmlText(locName)}) • Gubasho ~${m.burnGoal} kcal</span></li>
           <li><span class="dot-green">●</span><span><strong>Nasasho 7–8 saac</strong> — Jimcaha waa fasax buuxa oo soo kabasho ah</span></li>
         </ul>
@@ -2618,6 +2915,7 @@
             <p class="text-offWhite/85">• <strong>Xisaabta Tamarta (Mifflin-St Jeor):</strong> BMR ${m.bmr} kcal • TDEE ${m.tdee} kcal → Yoolkaaga: <strong>${m.targetCalories} kcal/maalin</strong></p>
             <p class="text-offWhite/85">• <strong>Garaamyada &amp; Fiber:</strong> ${m.proteinGrams}g Borotiin • ${m.carbGrams}g Carbs • ${m.fatGrams}g Dufan • <span class="text-emeraldBrand font-bold">${m.fiberGrams}g Fiber</span></p>
             <p class="text-offWhite/85">• <strong>Snacks (${m.snackDrinkCalories} kcal):</strong> ${sPool.map(i => i.title).join(', ')}</p>
+            <p class="text-offWhite/85">• <strong>Supplements Maalintii:</strong> ${m.hasSupplements ? `${m.suppTotalGrams}g/maalin (${m.suppCalories} kcal • +${m.suppProteinGrams}g P) — ${m.selectedSupplements.map(s => `${s.title} (${s.dailyGrams}g)`).join(', ')}` : 'Maya — Cunto dabiici ah oo keliya'}</p>
             <p class="text-offWhite/85">• <strong>Cabitaannada &amp; Caadooyinka:</strong> ${drPool.map(i => i.title).join(', ')} • Biyaha (${m.waterLiters})</p>
             <p class="text-offWhite/85">• <strong>Jimicsiga:</strong> ${locName} • ${durName} (${timeSlotLabel}) • <strong>${daysPerWeekNum} maalin/toddobaad</strong> (<strong>Jimco = Fasax</strong>)</p>
             <p class="text-offWhite/85">• <strong>Bilowga:</strong> ${day1Info.formattedDate} → <strong>Dhammaadka:</strong> ${dayEndInfo.formattedDate}</p>
@@ -2852,6 +3150,12 @@
                   </tbody>
                 </table>
               </div>
+              ${m.hasSupplements ? `
+                <div class="mt-2.5 p-3 rounded-xl bg-emeraldBrand/10 border border-emeraldBrand/35 text-xs text-offWhite/90">
+                  <strong class="text-emeraldBrand">Supplements Maalinlaha Ah (${m.suppTotalGrams}g/maalin • ${m.suppCalories} kcal):</strong>
+                  ${escapeHtmlText(m.selectedSupplements.map(s => `${s.title} (${s.dailyGrams}g/maalin)`).join(' • '))}
+                </div>
+              ` : ''}
             </div>
 
             <div class="mb-4">
@@ -2908,7 +3212,8 @@
       const groceryItems = [
         ...bPool.slice(0, 2).map(x => x.title),
         ...lPool.slice(0, 2).map(x => x.title),
-        ...sPool.slice(0, 2).map(x => x.title)
+        ...sPool.slice(0, 2).map(x => x.title),
+        ...(m.hasSupplements ? m.selectedSupplements.map(s => `${s.title} (${s.dailyGrams}g/maalin)`) : [])
       ];
 
       return `
@@ -3129,10 +3434,22 @@
             } else {
               state.dinnerPreference = 'normal';
             }
+            const allowedSuppIds = getTargetSupplements().map(s => s.id);
+            state.supplements = (state.supplements || []).filter(id => allowedSuppIds.includes(id));
           }
           if (field === 'femaleStatus') {
             if (val === 'pregnant' || val === 'breastfeeding') {
               state.dinnerPreference = 'light';
+            }
+            const allowedSuppIds = getTargetSupplements().map(s => s.id);
+            state.supplements = (state.supplements || []).filter(id => allowedSuppIds.includes(id));
+          }
+          if (field === 'needsSupplements') {
+            if (val === 'no') {
+              state.supplements = [];
+            } else {
+              const allowedSuppIds = getTargetSupplements().map(s => s.id);
+              state.supplements = (state.supplements || []).filter(id => allowedSuppIds.includes(id));
             }
           }
           if (auto) state.step++;
@@ -3219,11 +3536,26 @@
           const id = btn.getAttribute('data-id');
           const list = state[mealKey];
           if (!Array.isArray(list)) return;
-          const idx = list.indexOf(id);
-          if (idx > -1) {
-            list.splice(idx, 1);
+          if (mealKey === 'snacks') {
+            if (id === '6') {
+              state.snacks = ['6'];
+            } else {
+              const without6 = list.filter(item => item !== '6');
+              const idx = without6.indexOf(id);
+              if (idx > -1) {
+                without6.splice(idx, 1);
+              } else {
+                without6.push(id);
+              }
+              state.snacks = without6.length > 0 ? without6 : ['6'];
+            }
           } else {
-            list.push(id);
+            const idx = list.indexOf(id);
+            if (idx > -1) {
+              list.splice(idx, 1);
+            } else {
+              list.push(id);
+            }
           }
           render();
         });
@@ -3241,6 +3573,38 @@
           if (validCount < 1) {
             showInlineError('Fadlan tik-saar ugu yaraan 1 doorasho si aad u sii waddo.');
             return;
+          }
+          hideInlineError();
+          state.step++;
+          render();
+        });
+      }
+
+      document.querySelectorAll('.supp-opt-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const suppId = btn.getAttribute('data-supp-id');
+          if (!suppId) return;
+          if (!Array.isArray(state.supplements)) state.supplements = [];
+          const idx = state.supplements.indexOf(suppId);
+          if (idx > -1) {
+            state.supplements.splice(idx, 1);
+          } else {
+            state.supplements.push(suppId);
+          }
+          state.needsSupplements = 'yes';
+          render();
+        });
+      });
+
+      const btnNextSupplements = document.getElementById('btnNextSupplements');
+      if (btnNextSupplements) {
+        btnNextSupplements.addEventListener('click', () => {
+          if (state.needsSupplements === 'yes' && getSelectedSupplements().length < 1) {
+            showInlineError('Fadlan dooro ugu yaraan 1 supplement ama dooro "Maya — Cunto Dabiici Ah Kaliya".');
+            return;
+          }
+          if (state.needsSupplements !== 'yes') {
+            state.supplements = [];
           }
           hideInlineError();
           state.step++;
