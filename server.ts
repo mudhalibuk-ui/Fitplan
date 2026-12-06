@@ -86,7 +86,9 @@ function initDatabase() {
     INSERT OR IGNORE INTO app_settings (key, value, updated_at)
     VALUES (?, ?, ?)
   `);
-  seedSetting.run('manual_evc_number', '0615000101', now);
+  seedSetting.run('evc_number', '0615000101', now);
+  seedSetting.run('edahab_number', '0650000101', now);
+  seedSetting.run('premier_wallet_number', '0630000101', now);
   seedSetting.run('manual_merchant_name', 'FitPlan Somalia', now);
 
   return db;
@@ -254,12 +256,16 @@ async function startServer() {
 
   // Public payment config (no secrets exposed)
   app.get('/api/public/payment-config', (_req, res) => {
-    const receiverNumber = getSetting('manual_evc_number', '0615000101');
+    const receiverNumber = getSetting('evc_number', getSetting('manual_evc_number', '0615000101'));
+    const edahabNumber = getSetting('edahab_number', '0650000101');
+    const premierWalletNumber = getSetting('premier_wallet_number', '0630000101');
     const merchantName = getSetting('manual_merchant_name', 'FitPlan Somalia');
     const evcConfig = getEvcApiConfig();
     res.json({
       success: true,
       receiverNumber,
+      edahabNumber,
+      premierWalletNumber,
       merchantName,
       evcApiConfigured: evcConfig.configured,
       plans: PLAN_TIERS_SERVER
@@ -841,7 +847,9 @@ Return valid JSON only with structure:
         evcApiRevenueUsd
       },
       settings: {
-        receiverNumber: getSetting('manual_evc_number', '0615000101'),
+        receiverNumber: getSetting('evc_number', getSetting('manual_evc_number', '0615000101')),
+        edahabNumber: getSetting('edahab_number', '0650000101'),
+        premierWalletNumber: getSetting('premier_wallet_number', '0630000101'),
         merchantName: getSetting('manual_merchant_name', 'FitPlan Somalia'),
         evcApiConfigured: evcConfig.configured,
         envAdminControlled: isEnvAdminPasscodeSet()
@@ -915,14 +923,16 @@ Return valid JSON only with structure:
   });
 
   app.put('/api/admin/settings', requireAdmin, (req, res) => {
-    const rawNum = sanitizeText(req.body?.receiverNumber, 24);
-    const cleanDigits = sanitizePhone(rawNum);
+    const rawEvc = sanitizeText(req.body?.receiverNumber, 24);
+    const rawEdahab = sanitizeText(req.body?.edahabNumber, 24);
+    const rawPremier = sanitizeText(req.body?.premierWalletNumber, 24);
     const merchantName = sanitizeText(req.body?.merchantName, 60);
 
-    if (!cleanDigits || cleanDigits.length < 6) {
+    const cleanEvc = sanitizePhone(rawEvc);
+    if (!cleanEvc || cleanEvc.length < 6) {
       return res.status(400).json({
         success: false,
-        message: 'Fadlan geli lambar EVC Plus oo sax ah (ugu yaraan 6 lambar).'
+        message: 'Fadlan geli lambarka EVC Plus oo sax ah (ugu yaraan 6 lambar).'
       });
     }
     if (!merchantName || merchantName.length < 2) {
@@ -932,13 +942,18 @@ Return valid JSON only with structure:
       });
     }
 
-    setSetting('manual_evc_number', rawNum);
+    setSetting('evc_number', rawEvc);
+    setSetting('manual_evc_number', rawEvc);
+    setSetting('edahab_number', rawEdahab);
+    setSetting('premier_wallet_number', rawPremier);
     setSetting('manual_merchant_name', merchantName);
 
     res.json({
       success: true,
       settings: {
-        receiverNumber: rawNum,
+        receiverNumber: rawEvc,
+        edahabNumber: rawEdahab,
+        premierWalletNumber: rawPremier,
         merchantName
       }
     });

@@ -44,6 +44,8 @@ interface AdminStats {
 
 interface AdminSettings {
   receiverNumber: string;
+  edahabNumber: string;
+  premierWalletNumber: string;
   merchantName: string;
   evcApiConfigured: boolean;
   envAdminControlled: boolean;
@@ -116,6 +118,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   });
   const [settings, setSettings] = useState<AdminSettings>({
     receiverNumber: '0615000101',
+    edahabNumber: '0650000101',
+    premierWalletNumber: '0630000101',
     merchantName: 'FitPlan Somalia',
     evcApiConfigured: false,
     envAdminControlled: false,
@@ -129,6 +133,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   const [panelNotice, setPanelNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [receiverNumberDraft, setReceiverNumberDraft] = useState<string>('');
+  const [edahabNumberDraft, setEdahabNumberDraft] = useState<string>('');
+  const [premierNumberDraft, setPremierNumberDraft] = useState<string>('');
   const [merchantNameDraft, setMerchantNameDraft] = useState<string>('');
   const [savingSettings, setSavingSettings] = useState<boolean>(false);
 
@@ -188,6 +194,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
           if (data.settings) {
             setSettings(data.settings);
             setReceiverNumberDraft((prev) => prev || data.settings.receiverNumber);
+            setEdahabNumberDraft((prev) => prev || data.settings.edahabNumber);
+            setPremierNumberDraft((prev) => prev || data.settings.premierWalletNumber);
             setMerchantNameDraft((prev) => prev || data.settings.merchantName);
           }
         }
@@ -376,6 +384,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
         },
         body: JSON.stringify({
           receiverNumber: receiverNumberDraft.trim(),
+          edahabNumber: edahabNumberDraft.trim(),
+          premierWalletNumber: premierNumberDraft.trim(),
           merchantName: merchantNameDraft.trim(),
         }),
       });
@@ -387,9 +397,11 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
       setSettings((prev) => ({
         ...prev,
         receiverNumber: data.settings.receiverNumber,
+        edahabNumber: data.settings.edahabNumber,
+        premierWalletNumber: data.settings.premierWalletNumber,
         merchantName: data.settings.merchantName,
       }));
-      setPanelNotice({ type: 'success', text: 'Lambarka lacag-qabashada iyo magaca ganacsiga waa la cusboonaysiiyey.' });
+      setPanelNotice({ type: 'success', text: 'Lambarada lacag-qabashada iyo magaca ganacsiga waa la cusboonaysiiyey.' });
     } catch {
       setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
     } finally {
@@ -711,16 +723,16 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
               >
                 <div>
                   <h2 className="text-base font-bold text-[#F8FAFC]">
-                    Lambarka Manual Payment &amp; EVC
+                    Lambarada Lacag-qabashada (EVC, eDahab &amp; Premier)
                   </h2>
                   <p className="text-xs text-slate-400 mt-1">
-                    Lambarkan ayaa toos uga muuqanaya bogga bixinta si macaamiishu lacagta ugu soo diraan.
+                    Lambaradan ayaa toos uga muuqanaya bogga bixinta si macaamiishu lacagta ugu soo diraan iyagoo adeegsanaya adeega ay doortaan.
                   </p>
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="receiverNumInput">
-                    Lambarka EVC Plus ee Lacagta Lagu Soo Diro
+                    Hormuud EVC Plus Number
                   </label>
                   <input
                     id="receiverNumInput"
@@ -728,6 +740,34 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                     value={receiverNumberDraft}
                     onChange={(e) => setReceiverNumberDraft(e.target.value)}
                     placeholder="Tusaale: 0615000101"
+                    className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="edahabNumInput">
+                    Somtel eDahab Number
+                  </label>
+                  <input
+                    id="edahabNumInput"
+                    type="text"
+                    value={edahabNumberDraft}
+                    onChange={(e) => setEdahabNumberDraft(e.target.value)}
+                    placeholder="Tusaale: 0650000101"
+                    className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="premierNumInput">
+                    Premier Wallet Number
+                  </label>
+                  <input
+                    id="premierNumInput"
+                    type="text"
+                    value={premierNumberDraft}
+                    onChange={(e) => setPremierNumberDraft(e.target.value)}
+                    placeholder="Tusaale: 0630000101"
                     className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
                   />
                 </div>

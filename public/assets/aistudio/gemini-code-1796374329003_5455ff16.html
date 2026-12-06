@@ -237,6 +237,8 @@
         apiEndpoint: '/api/payments/hormuud/evc-pay',
         verifyEndpoint: '/api/payments/hormuud/verify',
         merchantCode: '0615000101',
+        edahabNumber: '0650000101',
+        premierWalletNumber: '0630000101',
         merchantName: 'FitPlan Somalia',
         evcApiConfigured: false,
         currency: 'USD'
@@ -2994,15 +2996,29 @@
               </div>
             ` : state.paymentMethod === 'manual' ? `
               <div class="bg-navy border border-emeraldBrand/40 rounded-xl p-4 mb-3.5 text-xs space-y-3">
-                <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-offWhite/10">
-                  <div>
-                    <div class="text-[11px] text-offWhite/65">1. U dir $${activePlan.priceUsd}.00 lambarkan (${escapeHtmlText(state.hormuudConfig.merchantName || 'FitPlan')}):</div>
-                    <div id="evcNumberText" class="text-lg font-extrabold text-emeraldBrand tracking-wide mt-0.5">${escapeAttr(state.hormuudConfig.merchantCode || '0615000101')}</div>
-                    <div class="text-[10px] text-offWhite/55 mt-0.5">USSD: *712*${escapeHtmlText((state.hormuudConfig.merchantCode || '0615000101').replace(/\D/g, ''))}*${activePlan.priceUsd}#</div>
+                <div class="text-[11px] font-bold text-amberBrand mb-1">1. U dir $${activePlan.priceUsd}.00 mid ka mid ah lambaradan (${escapeHtmlText(state.hormuudConfig.merchantName || 'FitPlan')}):</div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div class="p-2.5 rounded-lg bg-navyLight border border-offWhite/10 flex items-center justify-between">
+                    <div>
+                      <div class="text-[10px] text-offWhite/60 font-semibold">Hormuud EVC Plus</div>
+                      <div class="font-mono font-extrabold text-emeraldBrand text-xs mt-0.5">${escapeAttr(state.hormuudConfig.merchantCode || '0615000101')}</div>
+                    </div>
+                    <button type="button" class="btnCopyProvider px-2 py-1 rounded bg-emeraldBrand/20 text-emeraldBrand font-bold text-[10px] hover:bg-emeraldBrand hover:text-navy transition shrink-0" data-copy-num="${escapeAttr(state.hormuudConfig.merchantCode || '0615000101')}">Koobiyee</button>
                   </div>
-                  <button type="button" id="btnCopyEvc" class="px-3 py-2 rounded-lg bg-emeraldBrand/20 border border-emeraldBrand text-emeraldBrand font-bold text-[11px] hover:bg-emeraldBrand hover:text-navy transition shrink-0">
-                    Koobiyee Lambarka
-                  </button>
+                  <div class="p-2.5 rounded-lg bg-navyLight border border-offWhite/10 flex items-center justify-between">
+                    <div>
+                      <div class="text-[10px] text-offWhite/60 font-semibold">Somtel eDahab</div>
+                      <div class="font-mono font-extrabold text-emeraldBrand text-xs mt-0.5">${escapeAttr(state.hormuudConfig.edahabNumber || '0650000101')}</div>
+                    </div>
+                    <button type="button" class="btnCopyProvider px-2 py-1 rounded bg-emeraldBrand/20 text-emeraldBrand font-bold text-[10px] hover:bg-emeraldBrand hover:text-navy transition shrink-0" data-copy-num="${escapeAttr(state.hormuudConfig.edahabNumber || '0650000101')}">Koobiyee</button>
+                  </div>
+                  <div class="p-2.5 rounded-lg bg-navyLight border border-offWhite/10 flex items-center justify-between">
+                    <div>
+                      <div class="text-[10px] text-offWhite/60 font-semibold">Premier Wallet</div>
+                      <div class="font-mono font-extrabold text-emeraldBrand text-xs mt-0.5">${escapeAttr(state.hormuudConfig.premierWalletNumber || '0630000101')}</div>
+                    </div>
+                    <button type="button" class="btnCopyProvider px-2 py-1 rounded bg-emeraldBrand/20 text-emeraldBrand font-bold text-[10px] hover:bg-emeraldBrand hover:text-navy transition shrink-0" data-copy-num="${escapeAttr(state.hormuudConfig.premierWalletNumber || '0630000101')}">Koobiyee</button>
+                  </div>
                 </div>
                 <div id="evcCopyNotice" class="hidden text-[11px] font-bold text-emeraldBrand"></div>
 
@@ -3656,16 +3672,14 @@
         });
       });
 
-      const btnCopyEvc = document.getElementById('btnCopyEvc');
-      if (btnCopyEvc) {
-        btnCopyEvc.addEventListener('click', () => {
-          const numEl = document.getElementById('evcNumberText');
+      document.querySelectorAll('.btnCopyProvider').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const num = btn.getAttribute('data-copy-num') || '0615000101';
           const noticeEl = document.getElementById('evcCopyNotice');
-          const rawNum = numEl ? numEl.textContent.trim() : '0615000101';
           let copied = false;
           try {
             const tempInput = document.createElement('input');
-            tempInput.value = rawNum;
+            tempInput.value = num;
             document.body.appendChild(tempInput);
             tempInput.select();
             copied = document.execCommand('copy');
@@ -3675,12 +3689,12 @@
           }
           if (noticeEl) {
             noticeEl.textContent = copied
-              ? `Waa la koobiyeeyey: ${rawNum}`
-              : `Lambarka EVC Plus waa: ${rawNum}`;
+              ? `Waa la koobiyeeyey: ${num}`
+              : `Lambarka waa: ${num}`;
             noticeEl.classList.remove('hidden');
           }
         });
-      }
+      });
 
       const btnSubmitManualPay = document.getElementById('btnSubmitManualPay');
       if (btnSubmitManualPay) {
@@ -4000,6 +4014,8 @@
         const data = await res.json();
         if (data && data.receiverNumber) {
           state.hormuudConfig.merchantCode = data.receiverNumber;
+          state.hormuudConfig.edahabNumber = data.edahabNumber || '0650000101';
+          state.hormuudConfig.premierWalletNumber = data.premierWalletNumber || '0630000101';
           state.hormuudConfig.merchantName = data.merchantName || 'FitPlan Somalia';
           state.hormuudConfig.evcApiConfigured = Boolean(data.evcApiConfigured);
           if (state.step === steps.length - 1 && !state.isPaid) {
