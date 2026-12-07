@@ -243,8 +243,59 @@
         evcApiConfigured: false,
         currency: 'USD'
       },
+      passInfo: null,
       paymentStatusMsg: ''
     };
+
+    function buildProfileSnapshot() {
+      return {
+        fullName: state.fullName || '',
+        gender: state.gender || 'rag',
+        femaleStatus: state.femaleStatus || 'none',
+        birthYear: Number(state.birthYear) || 1995,
+        height: Number(state.height) || 175,
+        weight: Number(state.weight) || 75,
+        targetWeight: Number(state.targetWeight) || Number(state.weight) || 75,
+        goal: state.goal || 'loss',
+        location: state.location || 'home',
+        barriers: Array.isArray(state.barriers) ? state.barriers : ['none'],
+        supplements: Array.isArray(state.supplements) ? state.supplements : [],
+        startDate: state.startDate || ''
+      };
+    }
+
+    function formatPassExpiryDate(isoStr) {
+      if (!isoStr) return '—';
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return isoStr;
+      return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+
+    async function syncPassProfileSnapshot(passObj, referenceId) {
+      if (!passObj || !passObj.passCode || !referenceId) return;
+      try {
+        await fetch('/api/passes/attach-profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            passCode: passObj.passCode,
+            referenceId,
+            profileSnapshot: buildProfileSnapshot()
+          })
+        });
+      } catch (_e) {}
+    }
+
+    function openAiCheckinView(passCode) {
+      const cleanCode = String(passCode || (state.passInfo && state.passInfo.passCode) || '').trim();
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: 'FITPLAN_OPEN_CHECKIN', passCode: cleanCode }, window.location.origin);
+          return;
+        }
+      } catch (_e) {}
+      window.location.href = cleanCode ? `/checkin/${encodeURIComponent(cleanCode)}` : '/checkin';
+    }
 
     function escapeAttr(val) {
       return String(val || '')
@@ -2628,6 +2679,61 @@
       color: #13202E;
     }
 
+    .qr-book-card {
+      margin-top: 12px;
+      background: #13202E;
+      color: #FFFFFF;
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      border: 1.5px solid #84CC66;
+    }
+    .qr-book-info { flex: 1; }
+    .qr-book-tag {
+      display: inline-block;
+      background: #84CC66;
+      color: #13202E;
+      font-size: 9px;
+      font-weight: 900;
+      padding: 2px 7px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 4px;
+    }
+    .qr-book-title {
+      font-size: 12.5px;
+      font-weight: 900;
+      color: #F5B041;
+      margin: 0 0 4px 0;
+    }
+    .qr-book-desc {
+      font-size: 9.8px;
+      line-height: 1.4;
+      color: #E2E8F0;
+      margin: 0 0 5px 0;
+    }
+    .qr-book-meta {
+      font-size: 9.5px;
+      font-weight: 800;
+      color: #84CC66;
+    }
+    .qr-book-img-wrap {
+      background: #FFFFFF;
+      padding: 5px;
+      border-radius: 8px;
+      flex-shrink: 0;
+      text-align: center;
+    }
+    .qr-book-img {
+      width: 82px;
+      height: 82px;
+      display: block;
+    }
+
     .canva-footer {
       background: #13202E;
       color: #94A3B8;
@@ -2708,7 +2814,7 @@
 
       <div class="cover-footer-strip">
         <span>FitPlan</span>
-        <span>Eat &nbsp;•&nbsp; Train &nbsp;•&nbsp; Achieve</span>
+        <span>${state.passInfo && state.passInfo.passCode ? `AI QR Pass: ${escapeHtmlText(state.passInfo.passCode)} • Dhacaya: ${escapeHtmlText(formatPassExpiryDate(state.passInfo.expiresAt))}` : 'Eat &nbsp;•&nbsp; Train &nbsp;•&nbsp; Achieve'}</span>
       </div>
     </div>
   </section>
@@ -2773,6 +2879,24 @@
           <li><span class="dot-green">●</span><span><strong>Nasasho 7–8 saac</strong> — Jimcaha waa fasax buuxa oo soo kabasho ah</span></li>
         </ul>
       </div>
+
+      ${state.passInfo && state.passInfo.qrDataUrl ? `
+        <div class="qr-book-card">
+          <div class="qr-book-info">
+            <span class="qr-book-tag">AI Check-in QR Pass (${activePlan.totalDays} Maalmood)</span>
+            <h4 class="qr-book-title">Scan Karee Haddii Jadwalku Kuu Shaqayn Waayo</h4>
+            <p class="qr-book-desc">
+              Haddii aad arki waydo natiijada aad rabtay ama cuntadu/tababarku kugu adkaado, sawir QR Code-kan. AI-ga FitPlan ayaa xisaabin doona maalmaha kuu haray, ku weydiin doona meesha wax ka qaldameen, kuuna soo saari doona jadwal cusub!
+            </p>
+            <div class="qr-book-meta">
+              Pass Code: ${escapeHtmlText(state.passInfo.passCode)} &nbsp;•&nbsp; Wuxuu Dhacayaa: ${escapeHtmlText(formatPassExpiryDate(state.passInfo.expiresAt))}
+            </div>
+          </div>
+          <div class="qr-book-img-wrap">
+            <img class="qr-book-img" src="${escapeAttr(state.passInfo.qrDataUrl)}" alt="FitPlan AI Check-in QR" />
+          </div>
+        </div>
+      ` : ''}
     </div>
 
     <div class="canva-footer">
@@ -3249,6 +3373,37 @@
           </button>
         </div>
 
+        ${state.passInfo && state.passInfo.passCode ? `
+          <div class="no-print bg-navy border-2 border-emeraldBrand/50 rounded-2xl p-4 sm:p-5 mb-5 flex flex-col sm:flex-row items-center gap-4">
+            ${state.passInfo.qrDataUrl ? `
+              <div class="bg-white p-2 rounded-xl shrink-0">
+                <img src="${escapeAttr(state.passInfo.qrDataUrl)}" alt="AI Check-in QR Code" class="w-24 h-24 sm:w-28 sm:h-28 block" />
+              </div>
+            ` : ''}
+            <div class="flex-1 text-center sm:text-left space-y-1.5">
+              <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                <span class="px-2 py-0.5 rounded bg-emeraldBrand text-navy text-[10px] font-black uppercase tracking-wider">AI Check-in QR Pass</span>
+                <span class="font-mono text-xs font-bold text-amberBrand">${escapeHtmlText(state.passInfo.passCode)}</span>
+              </div>
+              <h4 class="text-sm sm:text-base font-extrabold text-offWhite">
+                Haddii Jadwalku Kugu Adkaado — AI-ga Dib U Habee!
+              </h4>
+              <p class="text-xs text-offWhite/80 leading-relaxed">
+                QR Code-kan wuxuu shaqaynayaa <strong>${state.passInfo.totalDays} maalmood</strong> (wuxuu dhacayaa <strong>${escapeHtmlText(formatPassExpiryDate(state.passInfo.expiresAt))}</strong>). Scan garee ama guji badhanka si AI-gu kuugu xisaabiyo maalmaha haray.
+              </p>
+              <div class="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                <button type="button" id="btnOpenAiCheckin" data-pass-code="${escapeAttr(state.passInfo.passCode)}"
+                  class="px-4 py-2 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs transition">
+                  ✨ Fur AI Check-in (${state.passInfo.remainingDays} Maalmood Haray) →
+                </button>
+                <span class="text-[11px] text-offWhite/65">
+                  ${state.passInfo.recalibrationsRemaining}/${state.passInfo.maxRecalibrations} fursadood
+                </span>
+              </div>
+            </div>
+          </div>
+        ` : ''}
+
         <div class="print-banner pdf-avoid-break relative overflow-hidden bg-navy border-2 border-emeraldBrand/50 rounded-3xl p-5 sm:p-6 mb-5">
           <img src="${REAL_FOOD_PHOTOS.cover_bg}" alt="Cover" class="absolute inset-0 w-full h-full object-cover opacity-28 pointer-events-none" />
           <div class="absolute inset-0 pointer-events-none" style="background: linear-gradient(180deg, rgba(15, 30, 46, 0.86) 0%, rgba(15, 30, 46, 0.78) 50%, rgba(15, 30, 46, 0.96) 100%);"></div>
@@ -3337,12 +3492,14 @@
               body: JSON.stringify({
                 txCode: code,
                 phone: state.customerPhone,
-                planId: activePlan.id
+                planId: activePlan.id,
+                profileSnapshot: buildProfileSnapshot()
               })
             });
             const data = await res.json().catch(() => ({}));
             if (res.ok && data.approved) {
               state.txCode = data.transactionId || code;
+              state.passInfo = data.pass || null;
               state.isPaid = true;
               trackFitPlanTikTokEvent('Purchase', activePlan);
               render();
@@ -3725,7 +3882,8 @@
                 senderPhone: senderVal,
                 customerName: state.fullName || 'Macmiilka FitPlan',
                 customerNote: noteVal,
-                goal: state.goal || ''
+                goal: state.goal || '',
+                profileSnapshot: buildProfileSnapshot()
               })
             });
             const data = await res.json().catch(() => ({}));
@@ -3798,12 +3956,14 @@
                 planId: activePlan.id,
                 phone: phoneVal,
                 customerName: state.fullName || 'Macmiilka FitPlan',
-                goal: state.goal || ''
+                goal: state.goal || '',
+                profileSnapshot: buildProfileSnapshot()
               })
             });
             const data = await res.json().catch(() => ({}));
             if (res.ok && data.approved) {
               state.txCode = data.transactionId || data.referenceId || '';
+              state.passInfo = data.pass || null;
               state.paymentStatusMsg = `Bixinta $${activePlan.priceUsd} (${activePlan.label}) waa la xaqiijiyey (${state.txCode}).`;
               state.isPaid = true;
               trackFitPlanTikTokEvent('Purchase', activePlan);
@@ -3908,12 +4068,21 @@
         });
       }
 
+      const btnOpenAiCheckin = document.getElementById('btnOpenAiCheckin');
+      if (btnOpenAiCheckin) {
+        btnOpenAiCheckin.addEventListener('click', () => {
+          const pCode = btnOpenAiCheckin.getAttribute('data-pass-code') || '';
+          openAiCheckinView(pCode);
+        });
+      }
+
       const btnRestart = document.getElementById('btnRestart');
       if (btnRestart) {
         btnRestart.addEventListener('click', () => {
           state.step = 0;
           state.isPaid = false;
           state.txCode = '';
+          state.passInfo = null;
           render();
         });
       }
@@ -4036,6 +4205,10 @@
           state.isPaid = true;
           state.pendingOrderStatus = 'APPROVED';
           state.txCode = data.referenceId || state.pendingOrderRef;
+          state.passInfo = data.pass || null;
+          if (state.passInfo) {
+            syncPassProfileSnapshot(state.passInfo, state.txCode);
+          }
           trackFitPlanTikTokEvent('Purchase', activePlan);
           render();
           return;

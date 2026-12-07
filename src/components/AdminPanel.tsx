@@ -31,6 +31,11 @@ interface PaymentOrder {
   verified_by: string;
   created_at: string;
   updated_at: string;
+  pass_code?: string;
+  pass_expires_at?: string;
+  pass_remaining_days?: number;
+  pass_recalibrations_used?: number;
+  pass_max_recalibrations?: number;
 }
 
 interface AdminStats {
@@ -992,7 +997,14 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
 
                               <td className="py-3 px-4 align-middle whitespace-nowrap">
                                 {order.status === 'APPROVED' ? (
-                                  <span className="text-xs font-bold text-[#10B981]">La Fasaxay</span>
+                                  <div>
+                                    <span className="text-xs font-bold text-[#10B981]">La Fasaxay</span>
+                                    {order.pass_code && (
+                                      <div className="font-mono-tabular text-[11px] text-slate-300 mt-0.5">
+                                        QR: <span className="text-[#F59E0B] font-bold">{order.pass_code}</span> · {order.pass_remaining_days ?? 0}d ({order.pass_recalibrations_used ?? 0}/{order.pass_max_recalibrations ?? 6} AI)
+                                      </div>
+                                    )}
+                                  </div>
                                 ) : order.status === 'REJECTED' ? (
                                   <div>
                                     <span className="text-xs font-bold text-red-400">La Diiday</span>
