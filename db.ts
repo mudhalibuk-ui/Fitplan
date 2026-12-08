@@ -89,46 +89,33 @@ async function connectMysqlPool(): Promise<Pool> {
   const database = (process.env.DB_NAME || '').trim();
   const user = (process.env.DB_USER || '').trim();
   const password = process.env.DB_PASSWORD || '';
-  const sslPref = (process.env.DB_SSL || '').trim().toLowerCase();
-  const forceSsl = sslPref === 'true' || sslPref === '1' || sslPref === 'required';
 
-  const makePool = (useSsl: boolean) =>
-    mysql.createPool({
-      host,
-      port,
-      database,
-      user,
-      password,
-      waitForConnections: true,
-      connectionLimit: 10,
-      charset: 'utf8mb4',
-      ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
-    });
-
-  let pool = makePool(forceSsl);
-  let lastError: unknown = null;
+  const pool = mysql.createPool({
+    host,
+    port,
+    database,
+    user,
+    password,
+    waitForConnections: true,
+    connectionLimit: 10,
+    charset: 'utf8mb4',
+    allowPublicKeyRetrieval: true,
+  });
 
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       await pool.query('SELECT 1');
       return pool;
     } catch (err: any) {
-      lastError = err;
-      const msg = String(err?.message || '').toLowerCase();
-      if (!forceSsl && (err?.code === 'ER_SECURE_TRANSPORT_REQUIRED' || msg.includes('secure transport'))) {
+      if (attempt === 2) {
         await pool.end().catch(() => {});
-        pool = makePool(true);
-        await pool.query('SELECT 1');
-        return pool;
+        throw err;
       }
-      if (attempt < 2) {
-        await new Promise((r) => setTimeout(r, 800));
-      }
+      await new Promise((r) => setTimeout(r, 800));
     }
   }
 
-  await pool.end().catch(() => {});
-  throw lastError;
+  return pool;
 }
 
 async function initMysqlSchema(pool: Pool): Promise<void> {
