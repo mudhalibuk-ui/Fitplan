@@ -4,12 +4,14 @@ import {
   Check,
   Clock,
   CreditCard,
+  Download,
   LogOut,
   RefreshCw,
   Search,
   Settings,
   ShieldCheck,
   Trash2,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
@@ -146,6 +148,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   const [currentPassDraft, setCurrentPassDraft] = useState<string>('');
   const [newPassDraft, setNewPassDraft] = useState<string>('');
   const [savingPass, setSavingPass] = useState<boolean>(false);
+  const [backupBusy, setBackupBusy] = useState<boolean>(false);
 
   const fetchAuthStatus = useCallback(async (bearer?: string) => {
     setAuthLoading(true);
@@ -442,6 +445,79 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
       setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
     } finally {
       setSavingPass(false);
+    }
+  }
+
+  async function handleDownloadBackup() {
+    setBackupBusy(true);
+    setPanelNotice(null);
+    try {
+      const res = await fetch('/api/admin/backup', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.backup) {
+        setPanelNotice({ type: 'error', text: data.message || 'Soo dejinta kaydka way fashilantay.' });
+        return;
+      }
+      const blob = new Blob([JSON.stringify(data.backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `fitplan-backup-${stamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setPanelNotice({
+        type: 'success',
+        text: 'Kaydka xogta (Orders, QR Passes, Settings & Furaha) waa la soo dejiyey (.json).',
+      });
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Cilad ayaa ka dhacday soo dejinta kaydka.' });
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleRestoreBackupFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setBackupBusy(true);
+    setPanelNotice(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await fetch('/api/admin/restore', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ backup: parsed }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setPanelNotice({ type: 'error', text: data.message || 'Soo celinta kaydka way fashilantay.' });
+        return;
+      }
+      const r = data.restored || {};
+      setPanelNotice({
+        type: 'success',
+        text: `Xogta waa la soo celiyey (${r.ordersRestored || 0} dalab, ${r.passesRestored || 0} QR pass, ${r.settingsRestored || 0} dejin).`,
+      });
+      setReceiverNumberDraft('');
+      setEdahabNumberDraft('');
+      setPremierNumberDraft('');
+      setMerchantNameDraft('');
+      await fetchOverview(token);
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Faylka kaydka ma saxna ama waa khalad.' });
+    } finally {
+      setBackupBusy(false);
     }
   }
 
@@ -855,6 +931,51 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                     </button>
                   </form>
                 )}
+
+                <div className="bg-[#152639] border border-emerald-500/30 rounded-xl p-6 space-y-3.5">
+                  <div>
+                    <h2 className="text-base font-bold text-[#F8FAFC]">
+                      Kaydinta &amp; Soo Celinta Xogta (Server Update Backup)
+                    </h2>
+                    <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                      Ka hor inta aadan code cusub ku shubin server-ka (GoDaddy), soo degso faylka kaydka (.json) ama ku kaydi xogta meel ka baxsan galka code-ka adigoo adeegsanaya <span className="font-mono text-[#10B981]">FITPLAN_DATA_DIR</span> iyo <span className="font-mono text-[#10B981]">ADMIN_PASSCODE</span>.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={backupBusy}
+                      onClick={handleDownloadBackup}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] disabled:opacity-60 text-[#0F1E2E] font-bold text-xs transition"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{backupBusy ? 'Sug...' : 'Soo Degso Kaydka (.json)'}</span>
+                    </button>
+
+                    <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-600 hover:border-[#F59E0B] text-slate-200 hover:text-[#F59E0B] font-bold text-xs cursor-pointer transition">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Soo Celi Kayd (.json)</span>
+                      <input
+                        type="file"
+                        accept="application/json,.json"
+                        disabled={backupBusy}
+                        onChange={handleRestoreBackupFile}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="bg-[#0F1E2E] border border-slate-700/70 rounded-xl p-3 text-[11px] text-slate-300 leading-relaxed space-y-1">
+                    <div className="font-bold text-[#F59E0B]">Dejinta Joogtada ah ee GoDaddy / VPS:</div>
+                    <div>
+                      1. Samee folder ka baxsan code-ka (tusaale: <span className="font-mono text-[#10B981]">/home/user/fitplan-data</span>).
+                    </div>
+                    <div>
+                      2. Qaybta Environment Variables ku dar <span className="font-mono text-[#10B981]">FITPLAN_DATA_DIR</span> iyo <span className="font-mono text-[#10B981]">ADMIN_PASSCODE</span> si xogta &amp; furahaaga aysan waligood u lumin marka code-ka la update gareeyo.
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           ) : (
@@ -1001,7 +1122,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                                     <span className="text-xs font-bold text-[#10B981]">La Fasaxay</span>
                                     {order.pass_code && (
                                       <div className="font-mono-tabular text-[11px] text-slate-300 mt-0.5">
-                                        QR: <span className="text-[#F59E0B] font-bold">{order.pass_code}</span> · {order.pass_remaining_days ?? 0}d ({order.pass_recalibrations_used ?? 0}/{order.pass_max_recalibrations ?? 6} AI)
+                                        QR: <span className="text-[#F59E0B] font-bold">{order.pass_code}</span> · {order.pass_remaining_days ?? 0}d ({order.pass_recalibrations_used ?? 0}/{order.pass_max_recalibrations ?? 6} FitPlan)
                                       </div>
                                     )}
                                   </div>

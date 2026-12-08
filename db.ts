@@ -1,0 +1,651 @@
+import fs from 'fs';
+import path from 'path';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import mysql, { type Pool, type PoolConnection, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
+
+export interface DbRunner {
+  readonly dialect: 'mysql' | 'sqlite';
+  get<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T | undefined>;
+  all<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
+  run(sql: string, params?: unknown[]): Promise<{ changes: number }>;
+}
+
+export interface OrderUpsertInput {
+  id: string;
+  reference_id: string;
+  plan_id: string;
+  amount_usd: number;
+  payment_method: string;
+  customer_name: string;
+  sender_phone: string;
+  receiver_number: string;
+  customer_note: string;
+  goal: string;
+  external_tx_id: string;
+  status: string;
+  rejection_reason: string;
+  verified_by: string;
+  profile_snapshot: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PassUpsertInput {
+  pass_code: string;
+  order_reference_id: string;
+  plan_id: string;
+  total_days: number;
+  customer_name: string;
+  goal: string;
+  profile_json: string;
+  started_at: string;
+  expires_at: string;
+  recalibrations_used: number;
+  max_recalibrations: number;
+  last_recalibrated_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecalUpsertInput {
+  id: string;
+  pass_code: string;
+  remaining_days: number;
+  current_weight_kg: number;
+  adherence_level: string;
+  main_struggle: string;
+  energy_sleep: string;
+  notes: string;
+  ai_diagnosis_json: string;
+  created_at: string;
+}
+
+export interface FitPlanDb extends DbRunner {
+  transaction<T>(fn: (tx: DbRunner) => Promise<T>): Promise<T>;
+  upsertSetting(key: string, value: string, updatedAt: string, runner?: DbRunner): Promise<void>;
+  upsertOrder(order: OrderUpsertInput, runner?: DbRunner): Promise<void>;
+  upsertPass(pass: PassUpsertInput, runner?: DbRunner): Promise<void>;
+  upsertRecalibration(recal: RecalUpsertInput, runner?: DbRunner): Promise<void>;
+}
+
+function toSqliteParams(params: unknown[] = []): SQLInputValue[] {
+  return params.map((p) => {
+    if (p === undefined || p === null) return null;
+    if (typeof p === 'boolean') return p ? 1 : 0;
+    if (typeof p === 'string' || typeof p === 'number' || typeof p === 'bigint' || p instanceof Uint8Array) {
+      return p;
+    }
+    return String(p);
+  });
+}
+
+function toMysqlParams(params: unknown[] = []): unknown[] {
+  return params.map((p) => (p === undefined ? null : p));
+}
+
+async function connectMysqlPool(): Promise<Pool> {
+  const host = (process.env.DB_HOST || '').trim();
+  const port = Number(process.env.DB_PORT) || 3306;
+  const database = (process.env.DB_NAME || '').trim();
+  const user = (process.env.DB_USER || '').trim();
+  const password = process.env.DB_PASSWORD || '';
+  const sslPref = (process.env.DB_SSL || '').trim().toLowerCase();
+  const forceSsl = sslPref === 'true' || sslPref === '1' || sslPref === 'required';
+
+  const makePool = (useSsl: boolean) =>
+    mysql.createPool({
+      host,
+      port,
+      database,
+      user,
+      password,
+      waitForConnections: true,
+      connectionLimit: 10,
+      charset: 'utf8mb4',
+      ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+    });
+
+  let pool = makePool(forceSsl);
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await pool.query('SELECT 1');
+      return pool;
+    } catch (err: any) {
+      lastError = err;
+      const msg = String(err?.message || '').toLowerCase();
+      if (!forceSsl && (err?.code === 'ER_SECURE_TRANSPORT_REQUIRED' || msg.includes('secure transport'))) {
+        await pool.end().catch(() => {});
+        pool = makePool(true);
+        await pool.query('SELECT 1');
+        return pool;
+      }
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 800));
+      }
+    }
+  }
+
+  await pool.end().catch(() => {});
+  throw lastError;
+}
+
+async function initMysqlSchema(pool: Pool): Promise<void> {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS app_settings (
+      \`key\` VARCHAR(191) PRIMARY KEY,
+      \`value\` LONGTEXT NOT NULL,
+      updated_at VARCHAR(64) NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS payment_orders (
+      id VARCHAR(100) PRIMARY KEY,
+      reference_id VARCHAR(100) UNIQUE NOT NULL,
+      plan_id VARCHAR(32) NOT NULL,
+      amount_usd INT NOT NULL,
+      payment_method VARCHAR(32) NOT NULL,
+      customer_name VARCHAR(191) NOT NULL,
+      sender_phone VARCHAR(40) NOT NULL,
+      receiver_number VARCHAR(40) NOT NULL,
+      customer_note VARCHAR(512) NOT NULL DEFAULT '',
+      goal VARCHAR(64) NOT NULL DEFAULT '',
+      external_tx_id VARCHAR(120) NOT NULL DEFAULT '',
+      status VARCHAR(40) NOT NULL,
+      rejection_reason VARCHAR(512) NOT NULL DEFAULT '',
+      verified_by VARCHAR(100) NOT NULL DEFAULT '',
+      profile_snapshot LONGTEXT NOT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL,
+      INDEX idx_payment_orders_status (status),
+      INDEX idx_payment_orders_created_at (created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      token_hash VARCHAR(128) PRIMARY KEY,
+      expires_at BIGINT NOT NULL,
+      created_at VARCHAR(64) NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS plan_passes (
+      pass_code VARCHAR(80) PRIMARY KEY,
+      order_reference_id VARCHAR(100) UNIQUE NOT NULL,
+      plan_id VARCHAR(32) NOT NULL,
+      total_days INT NOT NULL,
+      customer_name VARCHAR(191) NOT NULL,
+      goal VARCHAR(64) NOT NULL DEFAULT '',
+      profile_json LONGTEXT NOT NULL,
+      started_at VARCHAR(64) NOT NULL,
+      expires_at VARCHAR(64) NOT NULL,
+      recalibrations_used INT NOT NULL DEFAULT 0,
+      max_recalibrations INT NOT NULL DEFAULT 6,
+      last_recalibrated_at VARCHAR(64) NOT NULL DEFAULT '',
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL,
+      INDEX idx_plan_passes_order_ref (order_reference_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS plan_recalibrations (
+      id VARCHAR(100) PRIMARY KEY,
+      pass_code VARCHAR(80) NOT NULL,
+      remaining_days INT NOT NULL,
+      current_weight_kg DOUBLE NOT NULL,
+      adherence_level VARCHAR(64) NOT NULL,
+      main_struggle VARCHAR(80) NOT NULL,
+      energy_sleep VARCHAR(64) NOT NULL,
+      notes VARCHAR(1000) NOT NULL DEFAULT '',
+      ai_diagnosis_json LONGTEXT NOT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      INDEX idx_plan_recalibrations_pass (pass_code)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  const [cols] = await pool.query<RowDataPacket[]>(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_orders' AND COLUMN_NAME = 'profile_snapshot'`
+  );
+  if (!cols || cols.length === 0) {
+    await pool.query(`ALTER TABLE payment_orders ADD COLUMN profile_snapshot LONGTEXT NULL`);
+  }
+
+  const now = new Date().toISOString();
+  const seeds: Array<[string, string]> = [
+    ['evc_number', '0615000101'],
+    ['edahab_number', '0650000101'],
+    ['premier_wallet_number', '0630000101'],
+    ['manual_merchant_name', 'FitPlan Somalia'],
+  ];
+  for (const [k, v] of seeds) {
+    await pool.query(
+      'INSERT IGNORE INTO app_settings (`key`, `value`, updated_at) VALUES (?, ?, ?)',
+      [k, v, now]
+    );
+  }
+}
+
+function makeMysqlRunner(executor: Pool | PoolConnection): DbRunner {
+  return {
+    dialect: 'mysql',
+    async get<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T | undefined> {
+      const [rows] = await executor.query<RowDataPacket[]>(sql, toMysqlParams(params));
+      return (rows && rows[0] ? (rows[0] as unknown as T) : undefined);
+    },
+    async all<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+      const [rows] = await executor.query<RowDataPacket[]>(sql, toMysqlParams(params));
+      return (Array.isArray(rows) ? (rows as unknown as T[]) : []);
+    },
+    async run(sql: string, params: unknown[] = []): Promise<{ changes: number }> {
+      const [result] = await executor.query<ResultSetHeader>(sql, toMysqlParams(params));
+      return { changes: Number(result?.affectedRows) || 0 };
+    },
+  };
+}
+
+function initSqliteDatabase(baseDir: string): DatabaseSync {
+  const configuredDataDir = (process.env.FITPLAN_DATA_DIR || '').trim();
+  const dataDir = configuredDataDir ? path.resolve(configuredDataDir) : path.resolve(baseDir, '.data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const dbPath = path.join(dataDir, 'fitplan.db');
+  const db = new DatabaseSync(dbPath);
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_orders (
+      id TEXT PRIMARY KEY,
+      reference_id TEXT UNIQUE NOT NULL,
+      plan_id TEXT NOT NULL,
+      amount_usd INTEGER NOT NULL,
+      payment_method TEXT NOT NULL,
+      customer_name TEXT NOT NULL,
+      sender_phone TEXT NOT NULL,
+      receiver_number TEXT NOT NULL,
+      customer_note TEXT NOT NULL DEFAULT '',
+      goal TEXT NOT NULL DEFAULT '',
+      external_tx_id TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL,
+      rejection_reason TEXT NOT NULL DEFAULT '',
+      verified_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_payment_orders_status ON payment_orders(status);
+    CREATE INDEX IF NOT EXISTS idx_payment_orders_created_at ON payment_orders(created_at);
+
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      token_hash TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS plan_passes (
+      pass_code TEXT PRIMARY KEY,
+      order_reference_id TEXT UNIQUE NOT NULL,
+      plan_id TEXT NOT NULL,
+      total_days INTEGER NOT NULL,
+      customer_name TEXT NOT NULL,
+      goal TEXT NOT NULL DEFAULT '',
+      profile_json TEXT NOT NULL DEFAULT '{}',
+      started_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      recalibrations_used INTEGER NOT NULL DEFAULT 0,
+      max_recalibrations INTEGER NOT NULL DEFAULT 6,
+      last_recalibrated_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_plan_passes_order_ref ON plan_passes(order_reference_id);
+
+    CREATE TABLE IF NOT EXISTS plan_recalibrations (
+      id TEXT PRIMARY KEY,
+      pass_code TEXT NOT NULL,
+      remaining_days INTEGER NOT NULL,
+      current_weight_kg REAL NOT NULL,
+      adherence_level TEXT NOT NULL,
+      main_struggle TEXT NOT NULL,
+      energy_sleep TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      ai_diagnosis_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_plan_recalibrations_pass ON plan_recalibrations(pass_code);
+  `);
+
+  try {
+    db.exec(`ALTER TABLE payment_orders ADD COLUMN profile_snapshot TEXT NOT NULL DEFAULT '{}'`);
+  } catch {
+    // Column already exists
+  }
+
+  const now = new Date().toISOString();
+  const seedSetting = db.prepare(`
+    INSERT OR IGNORE INTO app_settings (key, value, updated_at)
+    VALUES (?, ?, ?)
+  `);
+  seedSetting.run('evc_number', '0615000101', now);
+  seedSetting.run('edahab_number', '0650000101', now);
+  seedSetting.run('premier_wallet_number', '0630000101', now);
+  seedSetting.run('manual_merchant_name', 'FitPlan Somalia', now);
+
+  return db;
+}
+
+export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
+  const hasMysqlEnv = Boolean(
+    (process.env.DB_HOST || '').trim() &&
+      (process.env.DB_NAME || '').trim() &&
+      (process.env.DB_USER || '').trim()
+  );
+
+  if (hasMysqlEnv) {
+    const pool = await connectMysqlPool();
+    await initMysqlSchema(pool);
+    console.log(`FitPlan database connected: MySQL (${process.env.DB_HOST}/${process.env.DB_NAME})`);
+    const rootRunner = makeMysqlRunner(pool);
+
+    const dbApi: FitPlanDb = {
+      ...rootRunner,
+      async transaction<T>(fn: (tx: DbRunner) => Promise<T>): Promise<T> {
+        const conn = await pool.getConnection();
+        try {
+          await conn.beginTransaction();
+          const result = await fn(makeMysqlRunner(conn));
+          await conn.commit();
+          return result;
+        } catch (err) {
+          await conn.rollback().catch(() => {});
+          throw err;
+        } finally {
+          conn.release();
+        }
+      },
+      async upsertSetting(key, value, updatedAt, runner = rootRunner) {
+        await runner.run(
+          `INSERT INTO app_settings (\`key\`, \`value\`, updated_at)
+           VALUES (?, ?, ?)
+           ON DUPLICATE KEY UPDATE \`value\` = VALUES(\`value\`), updated_at = VALUES(updated_at)`,
+          [key, value, updatedAt]
+        );
+      },
+      async upsertOrder(o, runner = rootRunner) {
+        await runner.run(
+          `INSERT INTO payment_orders (
+            id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+            sender_phone, receiver_number, customer_note, goal, external_tx_id,
+            status, rejection_reason, verified_by, profile_snapshot, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE
+            plan_id = VALUES(plan_id),
+            amount_usd = VALUES(amount_usd),
+            payment_method = VALUES(payment_method),
+            customer_name = VALUES(customer_name),
+            sender_phone = VALUES(sender_phone),
+            receiver_number = VALUES(receiver_number),
+            customer_note = VALUES(customer_note),
+            goal = VALUES(goal),
+            external_tx_id = VALUES(external_tx_id),
+            status = VALUES(status),
+            rejection_reason = VALUES(rejection_reason),
+            verified_by = VALUES(verified_by),
+            profile_snapshot = VALUES(profile_snapshot),
+            updated_at = VALUES(updated_at)`,
+          [
+            o.id,
+            o.reference_id,
+            o.plan_id,
+            o.amount_usd,
+            o.payment_method,
+            o.customer_name,
+            o.sender_phone,
+            o.receiver_number,
+            o.customer_note,
+            o.goal,
+            o.external_tx_id,
+            o.status,
+            o.rejection_reason,
+            o.verified_by,
+            o.profile_snapshot,
+            o.created_at,
+            o.updated_at,
+          ]
+        );
+      },
+      async upsertPass(p, runner = rootRunner) {
+        await runner.run(
+          `INSERT INTO plan_passes (
+            pass_code, order_reference_id, plan_id, total_days, customer_name, goal,
+            profile_json, started_at, expires_at, recalibrations_used, max_recalibrations,
+            last_recalibrated_at, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE
+            order_reference_id = VALUES(order_reference_id),
+            plan_id = VALUES(plan_id),
+            total_days = VALUES(total_days),
+            customer_name = VALUES(customer_name),
+            goal = VALUES(goal),
+            profile_json = VALUES(profile_json),
+            started_at = VALUES(started_at),
+            expires_at = VALUES(expires_at),
+            recalibrations_used = VALUES(recalibrations_used),
+            max_recalibrations = VALUES(max_recalibrations),
+            last_recalibrated_at = VALUES(last_recalibrated_at),
+            updated_at = VALUES(updated_at)`,
+          [
+            p.pass_code,
+            p.order_reference_id,
+            p.plan_id,
+            p.total_days,
+            p.customer_name,
+            p.goal,
+            p.profile_json,
+            p.started_at,
+            p.expires_at,
+            p.recalibrations_used,
+            p.max_recalibrations,
+            p.last_recalibrated_at,
+            p.created_at,
+            p.updated_at,
+          ]
+        );
+      },
+      async upsertRecalibration(r, runner = rootRunner) {
+        await runner.run(
+          `INSERT INTO plan_recalibrations (
+            id, pass_code, remaining_days, current_weight_kg, adherence_level,
+            main_struggle, energy_sleep, notes, ai_diagnosis_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE
+            remaining_days = VALUES(remaining_days),
+            current_weight_kg = VALUES(current_weight_kg),
+            adherence_level = VALUES(adherence_level),
+            main_struggle = VALUES(main_struggle),
+            energy_sleep = VALUES(energy_sleep),
+            notes = VALUES(notes),
+            ai_diagnosis_json = VALUES(ai_diagnosis_json)`,
+          [
+            r.id,
+            r.pass_code,
+            r.remaining_days,
+            r.current_weight_kg,
+            r.adherence_level,
+            r.main_struggle,
+            r.energy_sleep,
+            r.notes,
+            r.ai_diagnosis_json,
+            r.created_at,
+          ]
+        );
+      },
+    };
+    return dbApi;
+  }
+
+  const sqlite = initSqliteDatabase(baseDir);
+  console.log('FitPlan database connected: SQLite local storage');
+
+  const sqliteRunner: DbRunner = {
+    dialect: 'sqlite',
+    async get<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T | undefined> {
+      const row = sqlite.prepare(sql).get(...toSqliteParams(params));
+      return row ? (row as unknown as T) : undefined;
+    },
+    async all<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+      const rows = sqlite.prepare(sql).all(...toSqliteParams(params));
+      return (Array.isArray(rows) ? (rows as unknown as T[]) : []);
+    },
+    async run(sql: string, params: unknown[] = []): Promise<{ changes: number }> {
+      const info = sqlite.prepare(sql).run(...toSqliteParams(params));
+      return { changes: Number(info?.changes) || 0 };
+    },
+  };
+
+  return {
+    ...sqliteRunner,
+    async transaction<T>(fn: (tx: DbRunner) => Promise<T>): Promise<T> {
+      sqlite.exec('BEGIN IMMEDIATE TRANSACTION');
+      try {
+        const result = await fn(sqliteRunner);
+        sqlite.exec('COMMIT');
+        return result;
+      } catch (err) {
+        try {
+          sqlite.exec('ROLLBACK');
+        } catch {
+          // ignore rollback errors
+        }
+        throw err;
+      }
+    },
+    async upsertSetting(key, value, updatedAt, runner = sqliteRunner) {
+      await runner.run(
+        `INSERT INTO app_settings (\`key\`, \`value\`, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(\`key\`) DO UPDATE SET \`value\` = excluded.\`value\`, updated_at = excluded.updated_at`,
+        [key, value, updatedAt]
+      );
+    },
+    async upsertOrder(o, runner = sqliteRunner) {
+      await runner.run(
+        `INSERT INTO payment_orders (
+          id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+          sender_phone, receiver_number, customer_note, goal, external_tx_id,
+          status, rejection_reason, verified_by, profile_snapshot, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(reference_id) DO UPDATE SET
+          plan_id = excluded.plan_id,
+          amount_usd = excluded.amount_usd,
+          payment_method = excluded.payment_method,
+          customer_name = excluded.customer_name,
+          sender_phone = excluded.sender_phone,
+          receiver_number = excluded.receiver_number,
+          customer_note = excluded.customer_note,
+          goal = excluded.goal,
+          external_tx_id = excluded.external_tx_id,
+          status = excluded.status,
+          rejection_reason = excluded.rejection_reason,
+          verified_by = excluded.verified_by,
+          profile_snapshot = excluded.profile_snapshot,
+          updated_at = excluded.updated_at`,
+        [
+          o.id,
+          o.reference_id,
+          o.plan_id,
+          o.amount_usd,
+          o.payment_method,
+          o.customer_name,
+          o.sender_phone,
+          o.receiver_number,
+          o.customer_note,
+          o.goal,
+          o.external_tx_id,
+          o.status,
+          o.rejection_reason,
+          o.verified_by,
+          o.profile_snapshot,
+          o.created_at,
+          o.updated_at,
+        ]
+      );
+    },
+    async upsertPass(p, runner = sqliteRunner) {
+      await runner.run(
+        `INSERT INTO plan_passes (
+          pass_code, order_reference_id, plan_id, total_days, customer_name, goal,
+          profile_json, started_at, expires_at, recalibrations_used, max_recalibrations,
+          last_recalibrated_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(pass_code) DO UPDATE SET
+          order_reference_id = excluded.order_reference_id,
+          plan_id = excluded.plan_id,
+          total_days = excluded.total_days,
+          customer_name = excluded.customer_name,
+          goal = excluded.goal,
+          profile_json = excluded.profile_json,
+          started_at = excluded.started_at,
+          expires_at = excluded.expires_at,
+          recalibrations_used = excluded.recalibrations_used,
+          max_recalibrations = excluded.max_recalibrations,
+          last_recalibrated_at = excluded.last_recalibrated_at,
+          updated_at = excluded.updated_at`,
+        [
+          p.pass_code,
+          p.order_reference_id,
+          p.plan_id,
+          p.total_days,
+          p.customer_name,
+          p.goal,
+          p.profile_json,
+          p.started_at,
+          p.expires_at,
+          p.recalibrations_used,
+          p.max_recalibrations,
+          p.last_recalibrated_at,
+          p.created_at,
+          p.updated_at,
+        ]
+      );
+    },
+    async upsertRecalibration(r, runner = sqliteRunner) {
+      await runner.run(
+        `INSERT INTO plan_recalibrations (
+          id, pass_code, remaining_days, current_weight_kg, adherence_level,
+          main_struggle, energy_sleep, notes, ai_diagnosis_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          remaining_days = excluded.remaining_days,
+          current_weight_kg = excluded.current_weight_kg,
+          adherence_level = excluded.adherence_level,
+          main_struggle = excluded.main_struggle,
+          energy_sleep = excluded.energy_sleep,
+          notes = excluded.notes,
+          ai_diagnosis_json = excluded.ai_diagnosis_json`,
+        [
+          r.id,
+          r.pass_code,
+          r.remaining_days,
+          r.current_weight_kg,
+          r.adherence_level,
+          r.main_struggle,
+          r.energy_sleep,
+          r.notes,
+          r.ai_diagnosis_json,
+          r.created_at,
+        ]
+      );
+    },
+  };
+}

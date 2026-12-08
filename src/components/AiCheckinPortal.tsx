@@ -228,7 +228,7 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiChe
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
-        setSubmitError(data.message || 'Dib-u-habaynta AI-ga way fashilantay.');
+        setSubmitError(data.message || 'Dib-u-habaynta FitPlan way fashilantay.');
         return;
       }
       if (data.pass) setPassInfo(data.pass);
@@ -259,10 +259,10 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiChe
             </span>
             <div>
               <h1 className="text-sm sm:text-base font-extrabold text-[#F8FAFC]">
-                AI Check-in &amp; Dib-u-Habaynta Jadwalka
+                FitPlan Check-in &amp; Dib-u-Habaynta Jadwalka
               </h1>
               <p className="text-[11px] text-slate-400">
-                Scan QR Pass • Xisaabinta Maalmaha Haray
+                FitPlan QR Pass • Xisaabinta Maalmaha Haray
               </p>
             </div>
           </div>
@@ -303,7 +303,7 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiChe
                   Geli Koodhka Buuggaaga (Scan / Pass Code)
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-300 mt-1 leading-relaxed">
-                  Haddii aadan toos u soo scan-garayn QR Code-ka ku yaalla buuggaaga PDF, geli Pass Code-ka (tusaale: <span className="font-mono text-[#10B981]">FP-XXXXXXXX</span>) ama Reference ID-gaaga si AI-gu kuu xisaabiyo maalmaha kuu haray.
+                  Haddii aadan toos u soo scan-garayn QR Code-ka ku yaalla buuggaaga PDF, geli Pass Code-ka (tusaale: <span className="font-mono text-[#10B981]">FP-XXXXXXXX</span>) ama Reference ID-gaaga si nidaamka FitPlan kuugu xisaabiyo maalmaha kuu haray.
                 </p>
               </div>
             </div>
@@ -397,7 +397,7 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiChe
                 </div>
                 <div className="bg-[#0F1E2E]/80 border border-slate-700/60 rounded-xl p-3 print:bg-white print:border-slate-300">
                   <div className="text-slate-400 flex items-center gap-1.5 print:text-slate-600">
-                    <Sparkles className="w-3.5 h-3.5 text-[#10B981]" /> Fursadaha AI Haray
+                    <Sparkles className="w-3.5 h-3.5 text-[#10B981]" /> Fursadaha Dib-u-Habaynta
                   </div>
                   <div className="font-bold text-[#F8FAFC] mt-1 print:text-slate-900">
                     {passInfo.recalibrationsRemaining} / {passInfo.maxRecalibrations} jeer
@@ -422,7 +422,7 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiChe
                   Muddadii Xirmadaada Way Dhammaatay
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-300 max-w-lg mx-auto leading-relaxed">
-                  QR Code-kan wuxuu shaqaynayey muddo {passInfo.totalDays} maalmood ah (ilaa {formatDateSo(passInfo.expiresAt)}). Si aad u hesho jadwal cusub iyo AI Check-in cusub, fadlan ka bilow xirmo cusub bogga hore.
+                  QR Code-kan wuxuu shaqaynayey muddo {passInfo.totalDays} maalmood ah (ilaa {formatDateSo(passInfo.expiresAt)}). Si aad u hesho jadwal cusub iyo FitPlan Check-in cusub, fadlan ka bilow xirmo cusub bogga hore.
                 </p>
                 <button
                   type="button"
@@ -434,7 +434,7 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiChe
               </section>
             ) : passInfo.recalibrationsRemaining <= 0 ? (
               <section className="bg-amber-500/10 border border-[#F59E0B]/40 rounded-2xl p-5 text-xs sm:text-sm text-slate-200 print:hidden">
-                <strong>Fiiro Gaar Ah:</strong> Waxaad adeegsatay dhammaan {passInfo.maxRecalibrations} fursadood ee dib-u-habaynta AI ee xirmadaan. Hoos ka arag jadwaladaadii hore.
+                <strong>Fiiro Gaar Ah:</strong> Waxaad adeegsatay dhammaan {passInfo.maxRecalibrations} fursadood ee dib-u-habaynta FitPlan ee xirmadaan. Hoos ka arag jadwaladaadii hore.
               </section>
             ) : (
               /* Follow-up Diagnostic Questionnaire */
@@ -444,13 +444,13 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiChe
               >
                 <div>
                   <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#10B981]">
-                    Su'aalaha Dib-u-Eegista AI
+                    Su'aalaha Dib-u-Eegista FitPlan
                   </span>
                   <h3 className="text-lg font-extrabold text-[#F8FAFC] mt-0.5">
                     Maxaa Isbeddelay? Ugu Habee {passInfo.remainingDays} Maalmood ee Kuu Haray
                   </h3>
                   <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                    U jawaab si sax ah si AI-ga FitPlan u ogaado meesha wax ka qaldameen, una soo saaro jadwal cunto &amp; jimicsi oo ku jaan-go'an {passInfo.remainingDays}-da maalmood ee kuu haray.
+                    U jawaab si sax ah si nidaamka FitPlan u ogaado meesha wax ka qaldameen, una soo saaro jadwal cunto &amp; jimicsi oo ku jaan-go'an {passInfo.remainingDays}-da maalmood ee kuu haray.
                   </p>
                 </div>
 
@@ -573,7 +573,7 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiChe
                   {submitting ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>AI-gu wuxuu diyaarinayaa jadwalkaaga cusub ({passInfo.remainingDays} maalmood)...</span>
+                      <span>FitPlan waxay diyaarinaysaa jadwalkaaga cusub ({passInfo.remainingDays} maalmood)...</span>
                     </>
                   ) : (
                     <>
@@ -612,7 +612,7 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiChe
                 <div className="bg-[#152639] border-2 border-[#10B981]/50 rounded-2xl p-5 sm:p-6 space-y-4 print:bg-white print:border-slate-300">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="px-2.5 py-1 rounded-md bg-[#10B981] text-[#0F1E2E] font-black text-[11px] uppercase tracking-wider">
-                      Jadwalka Cusub ee AI • {selectedRecal.remainingDays} Maalmood
+                      Jadwalka Cusub ee FitPlan • {selectedRecal.remainingDays} Maalmood
                     </span>
                     <span className="text-xs text-slate-400 print:text-slate-600">
                       La cusboonaysiiyey: {formatDateSo(selectedRecal.createdAt)} • Miisaanka: {selectedRecal.currentWeightKg} kg
@@ -645,22 +645,22 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiChe
                   {/* Updated Macros & Calorie Targets */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <div className="bg-[#0F1E2E] border border-slate-700/70 rounded-xl p-3 text-center print:bg-slate-50 print:border-slate-300">
-                      <div className="text-lg font-black text-[#10B981]">{activeDiagnosis.updatedMetrics.targetCalories} kcal</div>
+                      <div className="text-lg font-black text-[#10B981]">{activeDiagnosis.updatedMetrics?.targetCalories ?? '—'} kcal</div>
                       <div className="text-[11px] text-slate-400 print:text-slate-600">Kaloorka Cusub / Maalin</div>
                     </div>
                     <div className="bg-[#0F1E2E] border border-slate-700/70 rounded-xl p-3 text-center print:bg-slate-50 print:border-slate-300">
-                      <div className="text-lg font-black text-[#F59E0B]">-{activeDiagnosis.updatedMetrics.burnGoal} kcal</div>
+                      <div className="text-lg font-black text-[#F59E0B]">-{activeDiagnosis.updatedMetrics?.burnGoal ?? 0} kcal</div>
                       <div className="text-[11px] text-slate-400 print:text-slate-600">Gubashada Tababarka</div>
                     </div>
                     <div className="bg-[#0F1E2E] border border-slate-700/70 rounded-xl p-3 text-center print:bg-slate-50 print:border-slate-300">
                       <div className="text-sm font-extrabold text-[#F8FAFC] print:text-slate-900">
-                        {activeDiagnosis.updatedMetrics.proteinGrams}g P • {activeDiagnosis.updatedMetrics.carbGrams}g C • {activeDiagnosis.updatedMetrics.fatGrams}g F
+                        {activeDiagnosis.updatedMetrics?.proteinGrams ?? 0}g P • {activeDiagnosis.updatedMetrics?.carbGrams ?? 0}g C • {activeDiagnosis.updatedMetrics?.fatGrams ?? 0}g F
                       </div>
                       <div className="text-[11px] text-slate-400 mt-0.5 print:text-slate-600">Macros-ka Cusub</div>
                     </div>
                     <div className="bg-[#0F1E2E] border border-slate-700/70 rounded-xl p-3 text-center print:bg-slate-50 print:border-slate-300">
                       <div className="text-sm font-extrabold text-[#10B981]">
-                        {activeDiagnosis.updatedMetrics.fiberGrams}g Fiber • {activeDiagnosis.updatedMetrics.waterLiters}
+                        {activeDiagnosis.updatedMetrics?.fiberGrams ?? 0}g Fiber • {activeDiagnosis.updatedMetrics?.waterLiters ?? '2.5 L'}
                       </div>
                       <div className="text-[11px] text-slate-400 mt-0.5 print:text-slate-600">Fiber &amp; Biyo</div>
                     </div>

@@ -4,11 +4,11 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
-import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
 import QRCode from 'qrcode';
+import { createFitPlanDb } from './db';
 
 dotenv.config();
 
@@ -38,101 +38,6 @@ interface PaymentOrderRow {
   verified_by: string;
   created_at: string;
   updated_at: string;
-}
-
-function initDatabase() {
-  const dataDir = path.resolve(__dirname, '.data');
-  fs.mkdirSync(dataDir, { recursive: true });
-  const dbPath = path.join(dataDir, 'fitplan.db');
-  const db = new DatabaseSync(dbPath);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS app_settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS payment_orders (
-      id TEXT PRIMARY KEY,
-      reference_id TEXT UNIQUE NOT NULL,
-      plan_id TEXT NOT NULL,
-      amount_usd INTEGER NOT NULL,
-      payment_method TEXT NOT NULL,
-      customer_name TEXT NOT NULL,
-      sender_phone TEXT NOT NULL,
-      receiver_number TEXT NOT NULL,
-      customer_note TEXT NOT NULL DEFAULT '',
-      goal TEXT NOT NULL DEFAULT '',
-      external_tx_id TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL,
-      rejection_reason TEXT NOT NULL DEFAULT '',
-      verified_by TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_payment_orders_status ON payment_orders(status);
-    CREATE INDEX IF NOT EXISTS idx_payment_orders_created_at ON payment_orders(created_at);
-
-    CREATE TABLE IF NOT EXISTS admin_sessions (
-      token_hash TEXT PRIMARY KEY,
-      expires_at INTEGER NOT NULL,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS plan_passes (
-      pass_code TEXT PRIMARY KEY,
-      order_reference_id TEXT UNIQUE NOT NULL,
-      plan_id TEXT NOT NULL,
-      total_days INTEGER NOT NULL,
-      customer_name TEXT NOT NULL,
-      goal TEXT NOT NULL DEFAULT '',
-      profile_json TEXT NOT NULL DEFAULT '{}',
-      started_at TEXT NOT NULL,
-      expires_at TEXT NOT NULL,
-      recalibrations_used INTEGER NOT NULL DEFAULT 0,
-      max_recalibrations INTEGER NOT NULL DEFAULT 6,
-      last_recalibrated_at TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_plan_passes_order_ref ON plan_passes(order_reference_id);
-
-    CREATE TABLE IF NOT EXISTS plan_recalibrations (
-      id TEXT PRIMARY KEY,
-      pass_code TEXT NOT NULL,
-      remaining_days INTEGER NOT NULL,
-      current_weight_kg REAL NOT NULL,
-      adherence_level TEXT NOT NULL,
-      main_struggle TEXT NOT NULL,
-      energy_sleep TEXT NOT NULL,
-      notes TEXT NOT NULL DEFAULT '',
-      ai_diagnosis_json TEXT NOT NULL,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_plan_recalibrations_pass ON plan_recalibrations(pass_code);
-  `);
-
-  try {
-    db.exec(`ALTER TABLE payment_orders ADD COLUMN profile_snapshot TEXT NOT NULL DEFAULT '{}'`);
-  } catch {
-    // Column already exists
-  }
-
-  const now = new Date().toISOString();
-  const seedSetting = db.prepare(`
-    INSERT OR IGNORE INTO app_settings (key, value, updated_at)
-    VALUES (?, ?, ?)
-  `);
-  seedSetting.run('evc_number', '0615000101', now);
-  seedSetting.run('edahab_number', '0650000101', now);
-  seedSetting.run('premier_wallet_number', '0630000101', now);
-  seedSetting.run('manual_merchant_name', 'FitPlan Somalia', now);
-
-  return db;
 }
 
 function isSafeExternalApiUrl(rawUrl: string): boolean {
@@ -201,7 +106,7 @@ function sanitizeText(raw: unknown, maxLen: number): string {
 async function startServer() {
   const app = express();
   const PORT = process.env.PORT || 3000;
-  const db = initDatabase();
+  const db = await createFitPlanDb(__dirname);
 
   app.use(express.json({ limit: '256kb' }));
 
@@ -234,7 +139,7 @@ async function startServer() {
     updated_at: string;
   }
 
-  function generateUniquePassCode(): string {
+  async function generateUniquePassCode(): Promise<string> {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     for (let attempt = 0; attempt < 10; attempt++) {
       const bytes = crypto.randomBytes(8);
@@ -242,7 +147,7 @@ async function startServer() {
       for (let i = 0; i < 8; i++) {
         code += alphabet[bytes[i] % alphabet.length];
       }
-      const existing = db.prepare('SELECT pass_code FROM plan_passes WHERE pass_code = ?').get(code);
+      const existing = await db.get('SELECT pass_code FROM plan_passes WHERE pass_code = ?', [code]);
       if (!existing) return code;
     }
     return `FP-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
@@ -262,8 +167,19 @@ async function startServer() {
   function getPublicOrigin(req: Request): string {
     const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
     const proto = rawProto === 'http' ? 'http' : 'https';
-    const rawHost = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000').split(',')[0].trim();
+    const rawHost = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
     const safeHost = rawHost.replace(/[^a-zA-Z0-9.:-]/g, '');
+    const envAppUrl = (process.env.APP_URL || '').trim();
+    if ((!safeHost || safeHost.startsWith('localhost') || safeHost.startsWith('127.0.0.1')) && envAppUrl && envAppUrl !== 'MY_APP_URL') {
+      try {
+        const parsed = new URL(envAppUrl);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          return parsed.origin;
+        }
+      } catch {
+        // Fallback to host header below
+      }
+    }
     return `${proto}://${safeHost || 'localhost:3000'}`;
   }
 
@@ -275,29 +191,34 @@ async function startServer() {
     return Math.min(totalDays, Math.max(1, Math.ceil(diffMs / 86400000)));
   }
 
-  function ensurePlanPassForOrder(order: PaymentOrderRow & { profile_snapshot?: string }, incomingProfile?: Record<string, unknown> | null): PlanPassRow | null {
+  async function ensurePlanPassForOrder(
+    order: PaymentOrderRow & { profile_snapshot?: string },
+    incomingProfile?: Record<string, unknown> | null
+  ): Promise<PlanPassRow | null> {
     if (!order || order.status !== 'APPROVED') return null;
-    const existing = db
-      .prepare('SELECT * FROM plan_passes WHERE order_reference_id = ?')
-      .get(order.reference_id) as PlanPassRow | undefined;
+    const existing = await db.get<PlanPassRow>(
+      'SELECT * FROM plan_passes WHERE order_reference_id = ?',
+      [order.reference_id]
+    );
 
     const now = new Date().toISOString();
 
     if (existing) {
       if (incomingProfile && Object.keys(incomingProfile).length > 0) {
-        db.prepare('UPDATE plan_passes SET profile_json = ?, updated_at = ? WHERE pass_code = ?').run(
-          JSON.stringify(incomingProfile),
+        const serialized = JSON.stringify(incomingProfile);
+        await db.run('UPDATE plan_passes SET profile_json = ?, updated_at = ? WHERE pass_code = ?', [
+          serialized,
           now,
-          existing.pass_code
-        );
-        existing.profile_json = JSON.stringify(incomingProfile);
+          existing.pass_code,
+        ]);
+        existing.profile_json = serialized;
         existing.updated_at = now;
       }
       return existing;
     }
 
     const tier = PLAN_TIERS_SERVER[order.plan_id] || PLAN_TIERS_SERVER['3m'];
-    const passCode = generateUniquePassCode();
+    const passCode = await generateUniquePassCode();
     const startDate = order.updated_at && Number.isFinite(Date.parse(order.updated_at)) ? new Date(order.updated_at) : new Date();
     const expiresDate = new Date(startDate.getTime() + tier.totalDays * 86400000);
     const maxRecalibrations = Math.max(2, tier.months * 2);
@@ -309,28 +230,29 @@ async function startServer() {
       profileJson = order.profile_snapshot;
     }
 
-    db.prepare(`
-      INSERT INTO plan_passes (
+    await db.run(
+      `INSERT INTO plan_passes (
         pass_code, order_reference_id, plan_id, total_days, customer_name, goal,
         profile_json, started_at, expires_at, recalibrations_used, max_recalibrations,
         last_recalibrated_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, '', ?, ?)
-    `).run(
-      passCode,
-      order.reference_id,
-      order.plan_id,
-      tier.totalDays,
-      order.customer_name,
-      order.goal || '',
-      profileJson,
-      startDate.toISOString(),
-      expiresDate.toISOString(),
-      maxRecalibrations,
-      now,
-      now
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, '', ?, ?)`,
+      [
+        passCode,
+        order.reference_id,
+        order.plan_id,
+        tier.totalDays,
+        order.customer_name,
+        order.goal || '',
+        profileJson,
+        startDate.toISOString(),
+        expiresDate.toISOString(),
+        maxRecalibrations,
+        now,
+        now,
+      ]
     );
 
-    return db.prepare('SELECT * FROM plan_passes WHERE pass_code = ?').get(passCode) as unknown as PlanPassRow;
+    return (await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [passCode])) || null;
   }
 
   async function buildPassPayload(req: Request, pass: PlanPassRow) {
@@ -368,18 +290,13 @@ async function startServer() {
     };
   }
 
-  function getSetting(key: string, fallback = ''): string {
-    const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(key) as { value: string } | undefined;
+  async function getSetting(key: string, fallback = ''): Promise<string> {
+    const row = await db.get<{ value: string }>('SELECT `value` FROM app_settings WHERE `key` = ?', [key]);
     return row ? row.value : fallback;
   }
 
-  function setSetting(key: string, value: string): void {
-    const now = new Date().toISOString();
-    db.prepare(`
-      INSERT INTO app_settings (key, value, updated_at)
-      VALUES (?, ?, ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-    `).run(key, value, now);
+  async function setSetting(key: string, value: string): Promise<void> {
+    await db.upsertSetting(key, value, new Date().toISOString());
   }
 
   function getEvcApiConfig() {
@@ -395,32 +312,32 @@ async function startServer() {
     return Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length >= 4);
   }
 
-  function isAdminPasscodeConfigured(): boolean {
+  async function isAdminPasscodeConfigured(): Promise<boolean> {
     if (isEnvAdminPasscodeSet()) return true;
-    const storedHash = getSetting('admin_passcode_hash', '');
+    const storedHash = await getSetting('admin_passcode_hash', '');
     return storedHash.includes(':');
   }
 
-  function verifyAdminCredentials(candidate: string): boolean {
+  async function verifyAdminCredentials(candidate: string): Promise<boolean> {
     if (isEnvAdminPasscodeSet()) {
       return timingSafeComparePlaintext(candidate, process.env.ADMIN_PASSCODE!.trim());
     }
-    const storedHash = getSetting('admin_passcode_hash', '');
+    const storedHash = await getSetting('admin_passcode_hash', '');
     if (!storedHash) return false;
     return verifyScryptPasscode(candidate, storedHash);
   }
 
-  function issueAdminSessionToken(): string {
+  async function issueAdminSessionToken(): Promise<string> {
     const nowMs = Date.now();
-    db.prepare('DELETE FROM admin_sessions WHERE expires_at <= ?').run(nowMs);
+    await db.run('DELETE FROM admin_sessions WHERE expires_at <= ?', [nowMs]);
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = sha256Hex(rawToken);
     const expiresAt = nowMs + 12 * 60 * 60 * 1000;
-    db.prepare('INSERT INTO admin_sessions (token_hash, expires_at, created_at) VALUES (?, ?, ?)').run(
+    await db.run('INSERT INTO admin_sessions (token_hash, expires_at, created_at) VALUES (?, ?, ?)', [
       tokenHash,
       expiresAt,
-      new Date(nowMs).toISOString()
-    );
+      new Date(nowMs).toISOString(),
+    ]);
     return rawToken;
   }
 
@@ -430,47 +347,58 @@ async function startServer() {
     return header.slice(7).trim();
   }
 
-  function isBearerTokenValid(token: string): boolean {
+  async function isBearerTokenValid(token: string): Promise<boolean> {
     if (!token || token.length < 16) return false;
     const tokenHash = sha256Hex(token);
-    const row = db
-      .prepare('SELECT expires_at FROM admin_sessions WHERE token_hash = ?')
-      .get(tokenHash) as { expires_at: number } | undefined;
+    const row = await db.get<{ expires_at: number }>(
+      'SELECT expires_at FROM admin_sessions WHERE token_hash = ?',
+      [tokenHash]
+    );
     if (!row) return false;
-    if (row.expires_at <= Date.now()) {
-      db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(tokenHash);
+    if (Number(row.expires_at) <= Date.now()) {
+      await db.run('DELETE FROM admin_sessions WHERE token_hash = ?', [tokenHash]);
       return false;
     }
     return true;
   }
 
-  function requireAdmin(req: Request, res: Response, next: NextFunction) {
-    const token = extractBearerToken(req);
-    if (!isBearerTokenValid(token)) {
-      return res.status(401).json({
-        success: false,
-        message: 'Fadlan gal maamulka (Admin login waa loo baahan yahay).'
-      });
+  async function requireAdmin(req: Request, res: Response, next: NextFunction) {
+    try {
+      const token = extractBearerToken(req);
+      if (!(await isBearerTokenValid(token))) {
+        return res.status(401).json({
+          success: false,
+          message: 'Fadlan gal maamulka (Admin login waa loo baahan yahay).'
+        });
+      }
+      next();
+    } catch (err) {
+      console.error('Admin auth check error:', err);
+      res.status(500).json({ success: false, message: 'Cilad xaqiijin ah ayaa dhacday.' });
     }
-    next();
   }
 
   // Public payment config (no secrets exposed)
-  app.get('/api/public/payment-config', (_req, res) => {
-    const receiverNumber = getSetting('evc_number', getSetting('manual_evc_number', '0615000101'));
-    const edahabNumber = getSetting('edahab_number', '0650000101');
-    const premierWalletNumber = getSetting('premier_wallet_number', '0630000101');
-    const merchantName = getSetting('manual_merchant_name', 'FitPlan Somalia');
-    const evcConfig = getEvcApiConfig();
-    res.json({
-      success: true,
-      receiverNumber,
-      edahabNumber,
-      premierWalletNumber,
-      merchantName,
-      evcApiConfigured: evcConfig.configured,
-      plans: PLAN_TIERS_SERVER
-    });
+  app.get('/api/public/payment-config', async (_req, res) => {
+    try {
+      const receiverNumber = await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'));
+      const edahabNumber = await getSetting('edahab_number', '0650000101');
+      const premierWalletNumber = await getSetting('premier_wallet_number', '0630000101');
+      const merchantName = await getSetting('manual_merchant_name', 'FitPlan Somalia');
+      const evcConfig = getEvcApiConfig();
+      res.json({
+        success: true,
+        receiverNumber,
+        edahabNumber,
+        premierWalletNumber,
+        merchantName,
+        evcApiConfigured: evcConfig.configured,
+        plans: PLAN_TIERS_SERVER
+      });
+    } catch (err) {
+      console.error('Payment config error:', err);
+      res.status(500).json({ success: false, message: 'Soo dejinta xogta bixinta way fashilantay.' });
+    }
   });
 
   // AI Plan Generation
@@ -594,7 +522,7 @@ Return valid JSON only with structure:
       const cleanProfile = sanitizeProfileSnapshot(profileSnapshot);
       const profileJsonStr = cleanProfile ? JSON.stringify(cleanProfile) : '{}';
       const numericAmount = canonicalTier.priceUsd;
-      const receiverNumber = getSetting('evc_number', getSetting('manual_evc_number', '0615000101'));
+      const receiverNumber = await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'));
       const referenceId = `EVC-${canonicalTier.months}M-${Date.now().toString().slice(-6)}${crypto.randomInt(10, 99)}`;
       const orderId = crypto.randomUUID();
       const now = new Date().toISOString();
@@ -636,36 +564,42 @@ Return valid JSON only with structure:
         const txId = sanitizeText(evcData?.params?.transactionId || evcData?.transactionId || referenceId, 80);
         const orderStatus: PaymentOrderRow['status'] = approved ? 'APPROVED' : 'PENDING_VERIFICATION';
 
-        db.prepare(`
-          INSERT INTO payment_orders (
+        await db.run(
+          `INSERT INTO payment_orders (
             id, reference_id, plan_id, amount_usd, payment_method, customer_name,
             sender_phone, receiver_number, customer_note, goal, external_tx_id,
-            status, verified_by, profile_snapshot, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          orderId,
-          referenceId,
-          planKey,
-          numericAmount,
-          safeName,
-          cleanPhone,
-          receiverNumber,
-          'Hormuud EVC API Checkout',
-          safeGoal,
-          txId,
-          orderStatus,
-          approved ? 'EVC API' : '',
-          profileJsonStr,
-          now,
-          now
+            status, rejection_reason, verified_by, profile_snapshot, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`,
+          [
+            orderId,
+            referenceId,
+            planKey,
+            numericAmount,
+            safeName,
+            cleanPhone,
+            receiverNumber,
+            'Hormuud EVC API Checkout',
+            safeGoal,
+            txId,
+            orderStatus,
+            approved ? 'EVC API' : '',
+            profileJsonStr,
+            now,
+            now,
+          ]
         );
 
         let passPayload = null;
         if (approved) {
-          const insertedOrder = db.prepare('SELECT * FROM payment_orders WHERE reference_id = ?').get(referenceId) as unknown as (PaymentOrderRow & { profile_snapshot?: string });
-          const passRow = ensurePlanPassForOrder(insertedOrder, cleanProfile);
-          if (passRow) {
-            passPayload = await buildPassPayload(req, passRow);
+          const insertedOrder = await db.get<PaymentOrderRow & { profile_snapshot?: string }>(
+            'SELECT * FROM payment_orders WHERE reference_id = ?',
+            [referenceId]
+          );
+          if (insertedOrder) {
+            const passRow = await ensurePlanPassForOrder(insertedOrder, cleanProfile);
+            if (passRow) {
+              passPayload = await buildPassPayload(req, passRow);
+            }
           }
         }
 
@@ -687,26 +621,27 @@ Return valid JSON only with structure:
       }
 
       // When live EVC API credentials are not configured, register a tracked order awaiting verification
-      db.prepare(`
-        INSERT INTO payment_orders (
+      await db.run(
+        `INSERT INTO payment_orders (
           id, reference_id, plan_id, amount_usd, payment_method, customer_name,
           sender_phone, receiver_number, customer_note, goal, external_tx_id,
-          status, verified_by, profile_snapshot, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, ?, 'PENDING_VERIFICATION', '', ?, ?, ?)
-      `).run(
-        orderId,
-        referenceId,
-        planKey,
-        numericAmount,
-        safeName,
-        cleanPhone,
-        receiverNumber,
-        'EVC API Request (Pending Admin/Gateway Confirmation)',
-        safeGoal,
-        referenceId,
-        profileJsonStr,
-        now,
-        now
+          status, rejection_reason, verified_by, profile_snapshot, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, ?, 'PENDING_VERIFICATION', '', '', ?, ?, ?)`,
+        [
+          orderId,
+          referenceId,
+          planKey,
+          numericAmount,
+          safeName,
+          cleanPhone,
+          receiverNumber,
+          'EVC API Request (Pending Admin/Gateway Confirmation)',
+          safeGoal,
+          referenceId,
+          profileJsonStr,
+          now,
+          now,
+        ]
       );
 
       return res.json({
@@ -730,7 +665,7 @@ Return valid JSON only with structure:
   });
 
   // Manual Payment Submission Endpoint (Customer sends money to merchant number, then reports sender phone)
-  app.post('/api/payments/manual/submit', (req, res) => {
+  app.post('/api/payments/manual/submit', async (req, res) => {
     try {
       const { planId, senderPhone, customerName, customerNote, externalTxId, goal, profileSnapshot } = req.body || {};
       const planKey = String(planId || '3m');
@@ -757,31 +692,32 @@ Return valid JSON only with structure:
       const safeGoal = sanitizeText(goal, 40);
       const cleanProfile = sanitizeProfileSnapshot(profileSnapshot);
       const profileJsonStr = cleanProfile ? JSON.stringify(cleanProfile) : '{}';
-      const receiverNumber = getSetting('evc_number', getSetting('manual_evc_number', '0615000101'));
+      const receiverNumber = await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'));
       const referenceId = `MAN-${canonicalTier.months}M-${Date.now().toString().slice(-6)}${crypto.randomInt(10, 99)}`;
       const orderId = crypto.randomUUID();
       const now = new Date().toISOString();
 
-      db.prepare(`
-        INSERT INTO payment_orders (
+      await db.run(
+        `INSERT INTO payment_orders (
           id, reference_id, plan_id, amount_usd, payment_method, customer_name,
           sender_phone, receiver_number, customer_note, goal, external_tx_id,
-          status, verified_by, profile_snapshot, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, 'PENDING_VERIFICATION', '', ?, ?, ?)
-      `).run(
-        orderId,
-        referenceId,
-        planKey,
-        canonicalTier.priceUsd,
-        safeName,
-        cleanSenderPhone,
-        receiverNumber,
-        safeNote,
-        safeGoal,
-        safeExternalTx,
-        profileJsonStr,
-        now,
-        now
+          status, rejection_reason, verified_by, profile_snapshot, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, 'PENDING_VERIFICATION', '', '', ?, ?, ?)`,
+        [
+          orderId,
+          referenceId,
+          planKey,
+          canonicalTier.priceUsd,
+          safeName,
+          cleanSenderPhone,
+          receiverNumber,
+          safeNote,
+          safeGoal,
+          safeExternalTx,
+          profileJsonStr,
+          now,
+          now,
+        ]
       );
 
       res.json({
@@ -806,51 +742,57 @@ Return valid JSON only with structure:
 
   // Live Status Check Endpoint for Customer Waiting on Manual/EVC Verification
   app.get('/api/payments/status/:referenceId', async (req, res) => {
-    const cleanRef = sanitizeText(req.params.referenceId, 80);
-    if (!cleanRef) {
-      return res.status(400).json({ found: false, message: 'Tixraac sax ah soo geli.' });
-    }
-
-    const row = db.prepare(`
-      SELECT *
-      FROM payment_orders
-      WHERE reference_id = ? OR external_tx_id = ?
-      ORDER BY created_at DESC
-      LIMIT 1
-    `).get(cleanRef, cleanRef) as (PaymentOrderRow & { profile_snapshot?: string }) | undefined;
-
-    if (!row) {
-      return res.status(404).json({
-        found: false,
-        approved: false,
-        message: 'Tixraaca lacag-bixinta lama helin.'
-      });
-    }
-
-    let passPayload = null;
-    if (row.status === 'APPROVED') {
-      const passRow = ensurePlanPassForOrder(row);
-      if (passRow) {
-        passPayload = await buildPassPayload(req, passRow);
+    try {
+      const cleanRef = sanitizeText(req.params.referenceId, 80);
+      if (!cleanRef) {
+        return res.status(400).json({ found: false, message: 'Tixraac sax ah soo geli.' });
       }
-    }
 
-    res.json({
-      found: true,
-      referenceId: row.reference_id,
-      planId: row.plan_id,
-      amountUsd: row.amount_usd,
-      paymentMethod: row.payment_method,
-      senderPhone: row.sender_phone,
-      receiverNumber: row.receiver_number,
-      status: row.status,
-      approved: row.status === 'APPROVED',
-      pending: row.status === 'PENDING_VERIFICATION',
-      rejected: row.status === 'REJECTED',
-      rejectionReason: row.rejection_reason || '',
-      updatedAt: row.updated_at,
-      pass: passPayload
-    });
+      const row = await db.get<PaymentOrderRow & { profile_snapshot?: string }>(
+        `SELECT *
+         FROM payment_orders
+         WHERE reference_id = ? OR external_tx_id = ?
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [cleanRef, cleanRef]
+      );
+
+      if (!row) {
+        return res.status(404).json({
+          found: false,
+          approved: false,
+          message: 'Tixraaca lacag-bixinta lama helin.'
+        });
+      }
+
+      let passPayload = null;
+      if (row.status === 'APPROVED') {
+        const passRow = await ensurePlanPassForOrder(row);
+        if (passRow) {
+          passPayload = await buildPassPayload(req, passRow);
+        }
+      }
+
+      res.json({
+        found: true,
+        referenceId: row.reference_id,
+        planId: row.plan_id,
+        amountUsd: row.amount_usd,
+        paymentMethod: row.payment_method,
+        senderPhone: row.sender_phone,
+        receiverNumber: row.receiver_number,
+        status: row.status,
+        approved: row.status === 'APPROVED',
+        pending: row.status === 'PENDING_VERIFICATION',
+        rejected: row.status === 'REJECTED',
+        rejectionReason: row.rejection_reason || '',
+        updatedAt: row.updated_at,
+        pass: passPayload
+      });
+    } catch (err) {
+      console.error('Payment status lookup error:', err);
+      res.status(500).json({ found: false, message: 'Hubinta lacag-bixinta way fashilantay.' });
+    }
   });
 
   // Verify Reference/Transaction ID Endpoint (only unlocks APPROVED orders matching plan)
@@ -879,12 +821,13 @@ Return valid JSON only with structure:
         });
       }
 
-      const order = db.prepare(`
-        SELECT * FROM payment_orders
-        WHERE reference_id = ? OR external_tx_id = ?
-        ORDER BY created_at DESC
-        LIMIT 1
-      `).get(cleanTx, cleanTx) as (PaymentOrderRow & { profile_snapshot?: string }) | undefined;
+      const order = await db.get<PaymentOrderRow & { profile_snapshot?: string }>(
+        `SELECT * FROM payment_orders
+         WHERE reference_id = ? OR external_tx_id = ?
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [cleanTx, cleanTx]
+      );
 
       if (!order) {
         return res.status(402).json({
@@ -906,7 +849,7 @@ Return valid JSON only with structure:
 
       if (order.status === 'APPROVED') {
         const cleanProfile = sanitizeProfileSnapshot(profileSnapshot);
-        const passRow = ensurePlanPassForOrder(order, cleanProfile);
+        const passRow = await ensurePlanPassForOrder(order, cleanProfile);
         const passPayload = passRow ? await buildPassPayload(req, passRow) : null;
         return res.json({
           success: true,
@@ -951,22 +894,28 @@ Return valid JSON only with structure:
   });
 
   // Attach/sync user baseline profile onto an active pass
-  app.post('/api/passes/attach-profile', (req, res) => {
-    const passCode = sanitizeText(req.body?.passCode, 40).toUpperCase();
-    const referenceId = sanitizeText(req.body?.referenceId, 80);
-    const cleanProfile = sanitizeProfileSnapshot(req.body?.profileSnapshot);
-    if (!passCode || !referenceId || !cleanProfile) {
-      return res.status(400).json({ success: false, message: 'Xogta pass-ka ma dhammaystirna.' });
+  app.post('/api/passes/attach-profile', async (req, res) => {
+    try {
+      const passCode = sanitizeText(req.body?.passCode, 40).toUpperCase();
+      const referenceId = sanitizeText(req.body?.referenceId, 80);
+      const cleanProfile = sanitizeProfileSnapshot(req.body?.profileSnapshot);
+      if (!passCode || !referenceId || !cleanProfile) {
+        return res.status(400).json({ success: false, message: 'Xogta pass-ka ma dhammaystirna.' });
+      }
+      const now = new Date().toISOString();
+      const info = await db.run(
+        'UPDATE plan_passes SET profile_json = ?, updated_at = ? WHERE pass_code = ? AND order_reference_id = ?',
+        [JSON.stringify(cleanProfile), now, passCode, referenceId]
+      );
+      res.json({ success: Number(info.changes) > 0 });
+    } catch (err) {
+      console.error('Attach profile error:', err);
+      res.status(500).json({ success: false, message: 'Cusboonaysiinta xogta pass-ka way fashilantay.' });
     }
-    const now = new Date().toISOString();
-    const info = db
-      .prepare('UPDATE plan_passes SET profile_json = ?, updated_at = ? WHERE pass_code = ? AND order_reference_id = ?')
-      .run(JSON.stringify(cleanProfile), now, passCode, referenceId);
-    res.json({ success: Number(info.changes) > 0 });
   });
 
   // ========================
-  // QR CHECK-IN & AI RECALIBRATION API
+  // FITPLAN CHECK-IN & RECALIBRATION API
   // ========================
   app.get('/api/checkin/:code', async (req, res) => {
     try {
@@ -975,10 +924,10 @@ Return valid JSON only with structure:
         return res.status(400).json({ found: false, message: 'Fadlan geli koodhkaaga Check-in (tusaale: FP-...).' });
       }
 
-      let pass = db.prepare('SELECT * FROM plan_passes WHERE pass_code = ?').get(rawCode) as PlanPassRow | undefined;
+      let pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [rawCode]);
       if (!pass) {
         // Also support lookup if customer enters their approved Order Reference ID
-        pass = db.prepare('SELECT * FROM plan_passes WHERE UPPER(order_reference_id) = ?').get(rawCode) as PlanPassRow | undefined;
+        pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE UPPER(order_reference_id) = ?', [rawCode]);
       }
 
       if (!pass) {
@@ -996,9 +945,7 @@ Return valid JSON only with structure:
         parsedProfile = {};
       }
 
-      const historyRows = db
-        .prepare('SELECT * FROM plan_recalibrations WHERE pass_code = ? ORDER BY created_at DESC LIMIT 20')
-        .all(pass.pass_code) as Array<{
+      const historyRows = await db.all<{
         id: string;
         pass_code: string;
         remaining_days: number;
@@ -1009,7 +956,7 @@ Return valid JSON only with structure:
         notes: string;
         ai_diagnosis_json: string;
         created_at: string;
-      }>;
+      }>('SELECT * FROM plan_recalibrations WHERE pass_code = ? ORDER BY created_at DESC LIMIT 20', [pass.pass_code]);
 
       const history = historyRows.map((row) => {
         let diagnosis = null;
@@ -1052,7 +999,7 @@ Return valid JSON only with structure:
         return res.status(400).json({ success: false, message: 'Koodhka Check-in ma saxna.' });
       }
 
-      const pass = db.prepare('SELECT * FROM plan_passes WHERE pass_code = ?').get(rawCode) as PlanPassRow | undefined;
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [rawCode]);
       if (!pass) {
         return res.status(404).json({ success: false, message: 'Koodhkan Check-in lama helin.' });
       }
@@ -1072,7 +1019,7 @@ Return valid JSON only with structure:
         return res.status(429).json({
           success: false,
           limitReached: true,
-          message: `Waxaad dhammaysatay dhammaan ${maxRecal} fursadood ee dib-u-habaynta AI ee xirmadaan.`
+          message: `Waxaad dhammaysatay dhammaan ${maxRecal} fursadood ee dib-u-habaynta FitPlan ee xirmadaan.`
         });
       }
 
@@ -1092,7 +1039,7 @@ Return valid JSON only with structure:
       if (!ai) {
         return res.status(503).json({
           success: false,
-          message: 'Adeegga AI-ga (GEMINI_API_KEY) weli laguma xirin server-ka. Fadlan ku dar GEMINI_API_KEY qaybta Settings > Secrets.'
+          message: 'Adeegga dib-u-habaynta FitPlan weli laguma xirin server-ka.'
         });
       }
 
@@ -1224,7 +1171,7 @@ CLINICAL RULES:
       if (!rawText) {
         return res.status(502).json({
           success: false,
-          message: 'AI-ga jawaab sax ah kama soo bixin. Fadlan mar kale isku day.'
+          message: 'Nidaamka FitPlan jawaab sax ah kama soo saarin. Fadlan mar kale isku day.'
         });
       }
 
@@ -1232,34 +1179,36 @@ CLINICAL RULES:
       const recalId = crypto.randomUUID();
       const now = new Date().toISOString();
 
-      db.prepare(`
-        INSERT INTO plan_recalibrations (
+      await db.run(
+        `INSERT INTO plan_recalibrations (
           id, pass_code, remaining_days, current_weight_kg, adherence_level,
           main_struggle, energy_sleep, notes, ai_diagnosis_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        recalId,
-        pass.pass_code,
-        remainingDays,
-        currentWeightKg,
-        adherenceLevel,
-        mainStruggle,
-        energySleep,
-        notes,
-        JSON.stringify(diagnosis),
-        now
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          recalId,
+          pass.pass_code,
+          remainingDays,
+          currentWeightKg,
+          adherenceLevel,
+          mainStruggle,
+          energySleep,
+          notes,
+          JSON.stringify(diagnosis),
+          now,
+        ]
       );
 
-      db.prepare(`
-        UPDATE plan_passes
-        SET recalibrations_used = recalibrations_used + 1,
-            last_recalibrated_at = ?,
-            updated_at = ?
-        WHERE pass_code = ?
-      `).run(now, now, pass.pass_code);
+      await db.run(
+        `UPDATE plan_passes
+         SET recalibrations_used = recalibrations_used + 1,
+             last_recalibrated_at = ?,
+             updated_at = ?
+         WHERE pass_code = ?`,
+        [now, now, pass.pass_code]
+      );
 
-      const updatedPass = db.prepare('SELECT * FROM plan_passes WHERE pass_code = ?').get(pass.pass_code) as unknown as PlanPassRow;
-      const passPayload = await buildPassPayload(req, updatedPass);
+      const updatedPass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [pass.pass_code]);
+      const passPayload = updatedPass ? await buildPassPayload(req, updatedPass) : null;
 
       res.json({
         success: true,
@@ -1277,10 +1226,10 @@ CLINICAL RULES:
         },
       });
     } catch (err: any) {
-      console.error('AI Check-in recalibration error:', err);
+      console.error('FitPlan Check-in recalibration error:', err);
       res.status(500).json({
         success: false,
-        message: err?.message || 'Dib-u-habaynta AI-ga way fashilantay. Fadlan hubi Settings > Secrets ama mar kale isku day.'
+        message: 'Dib-u-habaynta FitPlan way fashilantay. Fadlan mar kale isku day.'
       });
     }
   });
@@ -1288,292 +1237,478 @@ CLINICAL RULES:
   // ========================
   // ADMIN AUTH & PANEL API
   // ========================
-  app.get('/api/admin/auth-status', (req, res) => {
-    const token = extractBearerToken(req);
-    res.json({
-      configured: isAdminPasscodeConfigured(),
-      envControlled: isEnvAdminPasscodeSet(),
-      authenticated: isBearerTokenValid(token)
-    });
+  app.get('/api/admin/auth-status', async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      res.json({
+        configured: await isAdminPasscodeConfigured(),
+        envControlled: isEnvAdminPasscodeSet(),
+        authenticated: await isBearerTokenValid(token)
+      });
+    } catch (err) {
+      console.error('Admin auth-status error:', err);
+      res.status(500).json({ configured: false, envControlled: isEnvAdminPasscodeSet(), authenticated: false });
+    }
   });
 
   // First-run admin setup when ADMIN_PASSCODE env var is unset & no hash exists yet
-  app.post('/api/admin/setup', (req, res) => {
-    if (isAdminPasscodeConfigured()) {
-      return res.status(403).json({
-        success: false,
-        message: 'Furaha maamulka hore ayaa loo dejiyey. Fadlan ku gal Login.'
-      });
-    }
-    const passcode = String(req.body?.passcode || '').trim();
-    if (passcode.length < 6 || passcode.length > 128) {
-      return res.status(400).json({
-        success: false,
-        message: 'Furaha sirta ah waa inuu ahaadaa ugu yaraan 6 xaraf/lambar.'
-      });
-    }
-    const hashed = hashScryptPasscode(passcode);
-    setSetting('admin_passcode_hash', hashed);
-    const token = issueAdminSessionToken();
-    res.json({ success: true, token });
-  });
-
-  app.post('/api/admin/login', (req, res) => {
-    if (!isAdminPasscodeConfigured()) {
-      return res.status(400).json({
-        success: false,
-        needsSetup: true,
-        message: 'Marka hore deji furaha maamulka.'
-      });
-    }
-    const passcode = String(req.body?.passcode || '').trim();
-    if (!passcode || !verifyAdminCredentials(passcode)) {
-      return res.status(401).json({
-        success: false,
-        message: 'Furaha sirta ah waa khalad.'
-      });
-    }
-    const token = issueAdminSessionToken();
-    res.json({ success: true, token });
-  });
-
-  app.post('/api/admin/logout', (req, res) => {
-    const token = extractBearerToken(req);
-    if (token) {
-      db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(sha256Hex(token));
-    }
-    res.json({ success: true });
-  });
-
-  app.get('/api/admin/overview', requireAdmin, (req, res) => {
-    const statusFilter = sanitizeText(req.query.status, 30);
-    const methodFilter = sanitizeText(req.query.method, 20);
-    const searchQ = sanitizeText(req.query.q, 80);
-
-    const conditions: string[] = [];
-    const params: any[] = [];
-
-    if (statusFilter && ['PENDING_VERIFICATION', 'APPROVED', 'REJECTED'].includes(statusFilter)) {
-      conditions.push('status = ?');
-      params.push(statusFilter);
-    }
-    if (methodFilter && ['manual', 'evc_api'].includes(methodFilter)) {
-      conditions.push('payment_method = ?');
-      params.push(methodFilter);
-    }
-    if (searchQ) {
-      conditions.push('(sender_phone LIKE ? OR customer_name LIKE ? OR reference_id LIKE ? OR external_tx_id LIKE ?)');
-      const likeTerm = `%${searchQ}%`;
-      params.push(likeTerm, likeTerm, likeTerm, likeTerm);
-    }
-
-    const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-    const ordersRaw = db
-      .prepare(`SELECT * FROM payment_orders ${whereClause} ORDER BY created_at DESC LIMIT 200`)
-      .all(...params) as unknown as PaymentOrderRow[];
-
-    const passRows = db
-      .prepare('SELECT pass_code, order_reference_id, expires_at, total_days, recalibrations_used, max_recalibrations FROM plan_passes')
-      .all() as Array<{
-      pass_code: string;
-      order_reference_id: string;
-      expires_at: string;
-      total_days: number;
-      recalibrations_used: number;
-      max_recalibrations: number;
-    }>;
-    const passByRef = new Map(passRows.map((p) => [p.order_reference_id, p]));
-    const orders = ordersRaw.map((o) => {
-      const p = passByRef.get(o.reference_id);
-      return {
-        ...o,
-        pass_code: p?.pass_code || '',
-        pass_expires_at: p?.expires_at || '',
-        pass_remaining_days: p ? computeRemainingDays(p.expires_at, p.total_days) : 0,
-        pass_recalibrations_used: p?.recalibrations_used || 0,
-        pass_max_recalibrations: p?.max_recalibrations || 0,
-      };
-    });
-
-    const summaryRows = db
-      .prepare(`
-        SELECT status, payment_method, COUNT(*) as cnt, COALESCE(SUM(amount_usd), 0) as total_usd
-        FROM payment_orders
-        GROUP BY status, payment_method
-      `)
-      .all() as Array<{ status: string; payment_method: string; cnt: number; total_usd: number }>;
-
-    let pendingCount = 0;
-    let approvedCount = 0;
-    let rejectedCount = 0;
-    let totalRevenueUsd = 0;
-    let manualRevenueUsd = 0;
-    let evcApiRevenueUsd = 0;
-
-    for (const r of summaryRows) {
-      const cnt = Number(r.cnt) || 0;
-      const usd = Number(r.total_usd) || 0;
-      if (r.status === 'PENDING_VERIFICATION') pendingCount += cnt;
-      if (r.status === 'REJECTED') rejectedCount += cnt;
-      if (r.status === 'APPROVED') {
-        approvedCount += cnt;
-        totalRevenueUsd += usd;
-        if (r.payment_method === 'manual') manualRevenueUsd += usd;
-        if (r.payment_method === 'evc_api') evcApiRevenueUsd += usd;
+  app.post('/api/admin/setup', async (req, res) => {
+    try {
+      if (await isAdminPasscodeConfigured()) {
+        return res.status(403).json({
+          success: false,
+          message: 'Furaha maamulka hore ayaa loo dejiyey. Fadlan ku gal Login.'
+        });
       }
-    }
-
-    const evcConfig = getEvcApiConfig();
-    res.json({
-      success: true,
-      stats: {
-        pendingCount,
-        approvedCount,
-        rejectedCount,
-        totalRevenueUsd,
-        manualRevenueUsd,
-        evcApiRevenueUsd
-      },
-      settings: {
-        receiverNumber: getSetting('evc_number', getSetting('manual_evc_number', '0615000101')),
-        edahabNumber: getSetting('edahab_number', '0650000101'),
-        premierWalletNumber: getSetting('premier_wallet_number', '0630000101'),
-        merchantName: getSetting('manual_merchant_name', 'FitPlan Somalia'),
-        evcApiConfigured: evcConfig.configured,
-        envAdminControlled: isEnvAdminPasscodeSet()
-      },
-      orders
-    });
-  });
-
-  app.post('/api/admin/orders/:referenceId/approve', requireAdmin, (req, res) => {
-    const ref = sanitizeText(req.params.referenceId, 80);
-    const now = new Date().toISOString();
-    const info = db
-      .prepare(`
-        UPDATE payment_orders
-        SET status = 'APPROVED', rejection_reason = '', verified_by = 'Admin', updated_at = ?
-        WHERE reference_id = ?
-      `)
-      .run(now, ref);
-
-    if (Number(info.changes) === 0) {
-      return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
-    }
-    const updated = db.prepare('SELECT * FROM payment_orders WHERE reference_id = ?').get(ref) as unknown as (PaymentOrderRow & { profile_snapshot?: string });
-    const passRow = ensurePlanPassForOrder(updated);
-    res.json({ success: true, order: updated, passCode: passRow?.pass_code || '' });
-  });
-
-  app.post('/api/admin/orders/:referenceId/reject', requireAdmin, (req, res) => {
-    const ref = sanitizeText(req.params.referenceId, 80);
-    const reason = sanitizeText(req.body?.reason, 220) || 'Lacagta lagama helin lambarkan.';
-    const now = new Date().toISOString();
-    const info = db
-      .prepare(`
-        UPDATE payment_orders
-        SET status = 'REJECTED', rejection_reason = ?, verified_by = 'Admin', updated_at = ?
-        WHERE reference_id = ?
-      `)
-      .run(reason, now, ref);
-
-    if (Number(info.changes) === 0) {
-      return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
-    }
-    const updated = db.prepare('SELECT * FROM payment_orders WHERE reference_id = ?').get(ref);
-    res.json({ success: true, order: updated });
-  });
-
-  app.post('/api/admin/orders/:referenceId/pending', requireAdmin, (req, res) => {
-    const ref = sanitizeText(req.params.referenceId, 80);
-    const now = new Date().toISOString();
-    const info = db
-      .prepare(`
-        UPDATE payment_orders
-        SET status = 'PENDING_VERIFICATION', rejection_reason = '', verified_by = '', updated_at = ?
-        WHERE reference_id = ?
-      `)
-      .run(now, ref);
-
-    if (Number(info.changes) === 0) {
-      return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
-    }
-    const updated = db.prepare('SELECT * FROM payment_orders WHERE reference_id = ?').get(ref);
-    res.json({ success: true, order: updated });
-  });
-
-  app.delete('/api/admin/orders/:referenceId', requireAdmin, (req, res) => {
-    const ref = sanitizeText(req.params.referenceId, 80);
-    const info = db.prepare('DELETE FROM payment_orders WHERE reference_id = ?').run(ref);
-    if (Number(info.changes) === 0) {
-      return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
-    }
-    res.json({ success: true });
-  });
-
-  app.put('/api/admin/settings', requireAdmin, (req, res) => {
-    const rawEvc = sanitizeText(req.body?.receiverNumber, 24);
-    const rawEdahab = sanitizeText(req.body?.edahabNumber, 24);
-    const rawPremier = sanitizeText(req.body?.premierWalletNumber, 24);
-    const merchantName = sanitizeText(req.body?.merchantName, 60);
-
-    const cleanEvc = sanitizePhone(rawEvc);
-    if (!cleanEvc || cleanEvc.length < 6) {
-      return res.status(400).json({
-        success: false,
-        message: 'Fadlan geli lambarka EVC Plus oo sax ah (ugu yaraan 6 lambar).'
-      });
-    }
-    if (!merchantName || merchantName.length < 2) {
-      return res.status(400).json({
-        success: false,
-        message: 'Fadlan geli magaca ganacsiga/qaataha.'
-      });
-    }
-
-    setSetting('evc_number', rawEvc);
-    setSetting('manual_evc_number', rawEvc);
-    setSetting('edahab_number', rawEdahab);
-    setSetting('premier_wallet_number', rawPremier);
-    setSetting('manual_merchant_name', merchantName);
-
-    res.json({
-      success: true,
-      settings: {
-        receiverNumber: rawEvc,
-        edahabNumber: rawEdahab,
-        premierWalletNumber: rawPremier,
-        merchantName
+      const passcode = String(req.body?.passcode || '').trim();
+      if (passcode.length < 6 || passcode.length > 128) {
+        return res.status(400).json({
+          success: false,
+          message: 'Furaha sirta ah waa inuu ahaadaa ugu yaraan 6 xaraf/lambar.'
+        });
       }
-    });
+      const hashed = hashScryptPasscode(passcode);
+      await setSetting('admin_passcode_hash', hashed);
+      const token = await issueAdminSessionToken();
+      res.json({ success: true, token });
+    } catch (err) {
+      console.error('Admin setup error:', err);
+      res.status(500).json({ success: false, message: 'Dejinta furaha way fashilantay.' });
+    }
   });
 
-  app.post('/api/admin/change-passcode', requireAdmin, (req, res) => {
-    if (isEnvAdminPasscodeSet()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Furaha maamulka waxaa lagu maamulaa ADMIN_PASSCODE ee server secrets.'
+  app.post('/api/admin/login', async (req, res) => {
+    try {
+      if (!(await isAdminPasscodeConfigured())) {
+        return res.status(400).json({
+          success: false,
+          needsSetup: true,
+          message: 'Marka hore deji furaha maamulka.'
+        });
+      }
+      const passcode = String(req.body?.passcode || '').trim();
+      if (!passcode || !(await verifyAdminCredentials(passcode))) {
+        return res.status(401).json({
+          success: false,
+          message: 'Furaha sirta ah waa khalad.'
+        });
+      }
+      const token = await issueAdminSessionToken();
+      res.json({ success: true, token });
+    } catch (err) {
+      console.error('Admin login error:', err);
+      res.status(500).json({ success: false, message: 'Galitaanka maamulka wuu fashilmay.' });
+    }
+  });
+
+  app.post('/api/admin/logout', async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      if (token) {
+        await db.run('DELETE FROM admin_sessions WHERE token_hash = ?', [sha256Hex(token)]);
+      }
+      res.json({ success: true });
+    } catch {
+      res.json({ success: true });
+    }
+  });
+
+  app.get('/api/admin/overview', requireAdmin, async (req, res) => {
+    try {
+      const statusFilter = sanitizeText(req.query.status, 30);
+      const methodFilter = sanitizeText(req.query.method, 20);
+      const searchQ = sanitizeText(req.query.q, 80);
+
+      const conditions: string[] = [];
+      const params: unknown[] = [];
+
+      if (statusFilter && ['PENDING_VERIFICATION', 'APPROVED', 'REJECTED'].includes(statusFilter)) {
+        conditions.push('status = ?');
+        params.push(statusFilter);
+      }
+      if (methodFilter && ['manual', 'evc_api'].includes(methodFilter)) {
+        conditions.push('payment_method = ?');
+        params.push(methodFilter);
+      }
+      if (searchQ) {
+        conditions.push('(sender_phone LIKE ? OR customer_name LIKE ? OR reference_id LIKE ? OR external_tx_id LIKE ?)');
+        const likeTerm = `%${searchQ}%`;
+        params.push(likeTerm, likeTerm, likeTerm, likeTerm);
+      }
+
+      const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+      const ordersRaw = await db.all<PaymentOrderRow>(
+        `SELECT * FROM payment_orders ${whereClause} ORDER BY created_at DESC LIMIT 200`,
+        params
+      );
+
+      const passRows = await db.all<{
+        pass_code: string;
+        order_reference_id: string;
+        expires_at: string;
+        total_days: number;
+        recalibrations_used: number;
+        max_recalibrations: number;
+      }>('SELECT pass_code, order_reference_id, expires_at, total_days, recalibrations_used, max_recalibrations FROM plan_passes');
+
+      const passByRef = new Map(passRows.map((p) => [p.order_reference_id, p]));
+      const orders = ordersRaw.map((o) => {
+        const p = passByRef.get(o.reference_id);
+        return {
+          ...o,
+          pass_code: p?.pass_code || '',
+          pass_expires_at: p?.expires_at || '',
+          pass_remaining_days: p ? computeRemainingDays(p.expires_at, p.total_days) : 0,
+          pass_recalibrations_used: p?.recalibrations_used || 0,
+          pass_max_recalibrations: p?.max_recalibrations || 0,
+        };
       });
+
+      const summaryRows = await db.all<{ status: string; payment_method: string; cnt: number; total_usd: number }>(
+        `SELECT status, payment_method, COUNT(*) as cnt, COALESCE(SUM(amount_usd), 0) as total_usd
+         FROM payment_orders
+         GROUP BY status, payment_method`
+      );
+
+      let pendingCount = 0;
+      let approvedCount = 0;
+      let rejectedCount = 0;
+      let totalRevenueUsd = 0;
+      let manualRevenueUsd = 0;
+      let evcApiRevenueUsd = 0;
+
+      for (const r of summaryRows) {
+        const cnt = Number(r.cnt) || 0;
+        const usd = Number(r.total_usd) || 0;
+        if (r.status === 'PENDING_VERIFICATION') pendingCount += cnt;
+        if (r.status === 'REJECTED') rejectedCount += cnt;
+        if (r.status === 'APPROVED') {
+          approvedCount += cnt;
+          totalRevenueUsd += usd;
+          if (r.payment_method === 'manual') manualRevenueUsd += usd;
+          if (r.payment_method === 'evc_api') evcApiRevenueUsd += usd;
+        }
+      }
+
+      const evcConfig = getEvcApiConfig();
+      res.json({
+        success: true,
+        stats: {
+          pendingCount,
+          approvedCount,
+          rejectedCount,
+          totalRevenueUsd,
+          manualRevenueUsd,
+          evcApiRevenueUsd
+        },
+        settings: {
+          receiverNumber: await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101')),
+          edahabNumber: await getSetting('edahab_number', '0650000101'),
+          premierWalletNumber: await getSetting('premier_wallet_number', '0630000101'),
+          merchantName: await getSetting('manual_merchant_name', 'FitPlan Somalia'),
+          evcApiConfigured: evcConfig.configured,
+          envAdminControlled: isEnvAdminPasscodeSet()
+        },
+        orders
+      });
+    } catch (err) {
+      console.error('Admin overview error:', err);
+      res.status(500).json({ success: false, message: 'Soo dejinta xogta maamulka way fashilantay.' });
     }
-    const currentPasscode = String(req.body?.currentPasscode || '').trim();
-    const newPasscode = String(req.body?.newPasscode || '').trim();
-    if (!verifyAdminCredentials(currentPasscode)) {
-      return res.status(401).json({ success: false, message: 'Furaha hadda jira waa khalad.' });
-    }
-    if (newPasscode.length < 6 || newPasscode.length > 128) {
-      return res.status(400).json({ success: false, message: 'Furaha cusub waa inuu ahaadaa ugu yaraan 6 xaraf.' });
-    }
-    setSetting('admin_passcode_hash', hashScryptPasscode(newPasscode));
-    res.json({ success: true, message: 'Furaha maamulka waa la beddelay.' });
   });
 
-  // Dedicated admin & QR check-in page routes
-  app.get(['/admin', '/checkin', '/checkin/:code'], (_req, res) => {
-    const indexPath = path.resolve(__dirname, 'index.html');
-    if (fs.existsSync(indexPath)) {
-      res.sendFile(indexPath);
-    } else {
-      res.status(404).send('Page not found');
+  app.post('/api/admin/orders/:referenceId/approve', requireAdmin, async (req, res) => {
+    try {
+      const ref = sanitizeText(req.params.referenceId, 80);
+      const now = new Date().toISOString();
+      const info = await db.run(
+        `UPDATE payment_orders
+         SET status = 'APPROVED', rejection_reason = '', verified_by = 'Admin', updated_at = ?
+         WHERE reference_id = ?`,
+        [now, ref]
+      );
+
+      if (Number(info.changes) === 0) {
+        return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
+      }
+      const updated = await db.get<PaymentOrderRow & { profile_snapshot?: string }>(
+        'SELECT * FROM payment_orders WHERE reference_id = ?',
+        [ref]
+      );
+      const passRow = updated ? await ensurePlanPassForOrder(updated) : null;
+      res.json({ success: true, order: updated, passCode: passRow?.pass_code || '' });
+    } catch (err) {
+      console.error('Admin approve order error:', err);
+      res.status(500).json({ success: false, message: 'Fasaxidda dalabka way fashilantay.' });
+    }
+  });
+
+  app.post('/api/admin/orders/:referenceId/reject', requireAdmin, async (req, res) => {
+    try {
+      const ref = sanitizeText(req.params.referenceId, 80);
+      const reason = sanitizeText(req.body?.reason, 220) || 'Lacagta lagama helin lambarkan.';
+      const now = new Date().toISOString();
+      const info = await db.run(
+        `UPDATE payment_orders
+         SET status = 'REJECTED', rejection_reason = ?, verified_by = 'Admin', updated_at = ?
+         WHERE reference_id = ?`,
+        [reason, now, ref]
+      );
+
+      if (Number(info.changes) === 0) {
+        return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
+      }
+      const updated = await db.get('SELECT * FROM payment_orders WHERE reference_id = ?', [ref]);
+      res.json({ success: true, order: updated });
+    } catch (err) {
+      console.error('Admin reject order error:', err);
+      res.status(500).json({ success: false, message: 'Diidmada dalabka way fashilantay.' });
+    }
+  });
+
+  app.post('/api/admin/orders/:referenceId/pending', requireAdmin, async (req, res) => {
+    try {
+      const ref = sanitizeText(req.params.referenceId, 80);
+      const now = new Date().toISOString();
+      const info = await db.run(
+        `UPDATE payment_orders
+         SET status = 'PENDING_VERIFICATION', rejection_reason = '', verified_by = '', updated_at = ?
+         WHERE reference_id = ?`,
+        [now, ref]
+      );
+
+      if (Number(info.changes) === 0) {
+        return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
+      }
+      const updated = await db.get('SELECT * FROM payment_orders WHERE reference_id = ?', [ref]);
+      res.json({ success: true, order: updated });
+    } catch (err) {
+      console.error('Admin pending order error:', err);
+      res.status(500).json({ success: false, message: 'Cusboonaysiinta dalabka way fashilantay.' });
+    }
+  });
+
+  app.delete('/api/admin/orders/:referenceId', requireAdmin, async (req, res) => {
+    try {
+      const ref = sanitizeText(req.params.referenceId, 80);
+      const info = await db.run('DELETE FROM payment_orders WHERE reference_id = ?', [ref]);
+      if (Number(info.changes) === 0) {
+        return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
+      }
+      res.json({ success: true });
+    } catch (err) {
+      console.error('Admin delete order error:', err);
+      res.status(500).json({ success: false, message: 'Tirtiridda dalabka way fashilantay.' });
+    }
+  });
+
+  app.put('/api/admin/settings', requireAdmin, async (req, res) => {
+    try {
+      const rawEvc = sanitizeText(req.body?.receiverNumber, 24);
+      const rawEdahab = sanitizeText(req.body?.edahabNumber, 24);
+      const rawPremier = sanitizeText(req.body?.premierWalletNumber, 24);
+      const merchantName = sanitizeText(req.body?.merchantName, 60);
+
+      const cleanEvc = sanitizePhone(rawEvc);
+      if (!cleanEvc || cleanEvc.length < 6) {
+        return res.status(400).json({
+          success: false,
+          message: 'Fadlan geli lambarka EVC Plus oo sax ah (ugu yaraan 6 lambar).'
+        });
+      }
+      if (!merchantName || merchantName.length < 2) {
+        return res.status(400).json({
+          success: false,
+          message: 'Fadlan geli magaca ganacsiga/qaataha.'
+        });
+      }
+
+      await setSetting('evc_number', rawEvc);
+      await setSetting('manual_evc_number', rawEvc);
+      await setSetting('edahab_number', rawEdahab);
+      await setSetting('premier_wallet_number', rawPremier);
+      await setSetting('manual_merchant_name', merchantName);
+
+      res.json({
+        success: true,
+        settings: {
+          receiverNumber: rawEvc,
+          edahabNumber: rawEdahab,
+          premierWalletNumber: rawPremier,
+          merchantName
+        }
+      });
+    } catch (err) {
+      console.error('Admin update settings error:', err);
+      res.status(500).json({ success: false, message: 'Kaydinta dejinta way fashilantay.' });
+    }
+  });
+
+  app.post('/api/admin/change-passcode', requireAdmin, async (req, res) => {
+    try {
+      if (isEnvAdminPasscodeSet()) {
+        return res.status(400).json({
+          success: false,
+          message: 'Furaha maamulka waxaa lagu maamulaa ADMIN_PASSCODE ee server secrets.'
+        });
+      }
+      const currentPasscode = String(req.body?.currentPasscode || '').trim();
+      const newPasscode = String(req.body?.newPasscode || '').trim();
+      if (!(await verifyAdminCredentials(currentPasscode))) {
+        return res.status(401).json({ success: false, message: 'Furaha hadda jira waa khalad.' });
+      }
+      if (newPasscode.length < 6 || newPasscode.length > 128) {
+        return res.status(400).json({ success: false, message: 'Furaha cusub waa inuu ahaadaa ugu yaraan 6 xaraf.' });
+      }
+      await setSetting('admin_passcode_hash', hashScryptPasscode(newPasscode));
+      res.json({ success: true, message: 'Furaha maamulka waa la beddelay.' });
+    } catch (err) {
+      console.error('Admin change passcode error:', err);
+      res.status(500).json({ success: false, message: 'Beddelidda furaha way fashilantay.' });
+    }
+  });
+
+  app.get('/api/admin/backup', requireAdmin, async (_req, res) => {
+    try {
+      const appSettings = await db.all('SELECT `key`, `value`, updated_at FROM app_settings');
+      const paymentOrders = await db.all('SELECT * FROM payment_orders ORDER BY created_at ASC');
+      const planPasses = await db.all('SELECT * FROM plan_passes ORDER BY created_at ASC');
+      const planRecalibrations = await db.all('SELECT * FROM plan_recalibrations ORDER BY created_at ASC');
+
+      res.json({
+        success: true,
+        backup: {
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          appSettings,
+          paymentOrders,
+          planPasses,
+          planRecalibrations,
+        },
+      });
+    } catch (err: any) {
+      console.error('Admin backup export error:', err);
+      res.status(500).json({ success: false, message: 'Soo dejinta kaydka xogta way fashilantay.' });
+    }
+  });
+
+  app.post('/api/admin/restore', requireAdmin, express.json({ limit: '5mb' }), async (req, res) => {
+    const payload = req.body?.backup || req.body;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return res.status(400).json({ success: false, message: 'Faylka kaydka ma saxna.' });
+    }
+
+    const appSettings = Array.isArray(payload.appSettings) ? payload.appSettings : [];
+    const paymentOrders = Array.isArray(payload.paymentOrders) ? payload.paymentOrders : [];
+    const planPasses = Array.isArray(payload.planPasses) ? payload.planPasses : [];
+    const planRecalibrations = Array.isArray(payload.planRecalibrations) ? payload.planRecalibrations : [];
+
+    let settingsRestored = 0;
+    let ordersRestored = 0;
+    let passesRestored = 0;
+    let recalibrationsRestored = 0;
+    const now = new Date().toISOString();
+
+    try {
+      await db.transaction(async (tx) => {
+        for (const row of appSettings) {
+          if (!row || typeof row.key !== 'string' || typeof row.value !== 'string') continue;
+          await db.upsertSetting(
+            sanitizeText(row.key, 120),
+            row.value.slice(0, 10000),
+            sanitizeText(row.updated_at, 64) || now,
+            tx
+          );
+          settingsRestored++;
+        }
+
+        for (const o of paymentOrders) {
+          if (!o || typeof o.reference_id !== 'string' || !o.reference_id.trim()) continue;
+          const safeStatus = ['PENDING_VERIFICATION', 'APPROVED', 'REJECTED'].includes(o.status)
+            ? o.status
+            : 'PENDING_VERIFICATION';
+          await db.upsertOrder(
+            {
+              id: sanitizeText(o.id, 100) || crypto.randomUUID(),
+              reference_id: sanitizeText(o.reference_id, 80),
+              plan_id: sanitizeText(o.plan_id, 20) || '3m',
+              amount_usd: Number(o.amount_usd) || 10,
+              payment_method: sanitizeText(o.payment_method, 30) || 'manual',
+              customer_name: sanitizeText(o.customer_name, 100) || 'Macmiil',
+              sender_phone: sanitizeText(o.sender_phone, 30),
+              receiver_number: sanitizeText(o.receiver_number, 30),
+              customer_note: sanitizeText(o.customer_note, 300),
+              goal: sanitizeText(o.goal, 40),
+              external_tx_id: sanitizeText(o.external_tx_id, 100),
+              status: safeStatus,
+              rejection_reason: sanitizeText(o.rejection_reason, 220),
+              verified_by: sanitizeText(o.verified_by, 80),
+              profile_snapshot: typeof o.profile_snapshot === 'string' ? o.profile_snapshot.slice(0, 16000) : '{}',
+              created_at: sanitizeText(o.created_at, 64) || now,
+              updated_at: sanitizeText(o.updated_at, 64) || now,
+            },
+            tx
+          );
+          ordersRestored++;
+        }
+
+        for (const p of planPasses) {
+          if (!p || typeof p.pass_code !== 'string' || typeof p.order_reference_id !== 'string') continue;
+          await db.upsertPass(
+            {
+              pass_code: sanitizeText(p.pass_code, 80),
+              order_reference_id: sanitizeText(p.order_reference_id, 80),
+              plan_id: sanitizeText(p.plan_id, 20) || '3m',
+              total_days: Math.max(1, Number(p.total_days) || 90),
+              customer_name: sanitizeText(p.customer_name, 100) || 'Macmiil',
+              goal: sanitizeText(p.goal, 40),
+              profile_json: typeof p.profile_json === 'string' ? p.profile_json.slice(0, 16000) : '{}',
+              started_at: sanitizeText(p.started_at, 64) || now,
+              expires_at: sanitizeText(p.expires_at, 64) || now,
+              recalibrations_used: Math.max(0, Number(p.recalibrations_used) || 0),
+              max_recalibrations: Math.max(1, Number(p.max_recalibrations) || 6),
+              last_recalibrated_at: sanitizeText(p.last_recalibrated_at, 64),
+              created_at: sanitizeText(p.created_at, 64) || now,
+              updated_at: sanitizeText(p.updated_at, 64) || now,
+            },
+            tx
+          );
+          passesRestored++;
+        }
+
+        for (const r of planRecalibrations) {
+          if (!r || typeof r.id !== 'string' || typeof r.pass_code !== 'string') continue;
+          await db.upsertRecalibration(
+            {
+              id: sanitizeText(r.id, 100),
+              pass_code: sanitizeText(r.pass_code, 80),
+              remaining_days: Math.max(0, Number(r.remaining_days) || 0),
+              current_weight_kg: Number(r.current_weight_kg) || 70,
+              adherence_level: sanitizeText(r.adherence_level, 40) || 'medium',
+              main_struggle: sanitizeText(r.main_struggle, 60) || 'weight_stalled',
+              energy_sleep: sanitizeText(r.energy_sleep, 40) || 'moderate',
+              notes: sanitizeText(r.notes, 400),
+              ai_diagnosis_json: typeof r.ai_diagnosis_json === 'string' ? r.ai_diagnosis_json.slice(0, 60000) : '{}',
+              created_at: sanitizeText(r.created_at, 64) || now,
+            },
+            tx
+          );
+          recalibrationsRestored++;
+        }
+      });
+
+      res.json({
+        success: true,
+        restored: {
+          settingsRestored,
+          ordersRestored,
+          passesRestored,
+          recalibrationsRestored,
+        },
+      });
+    } catch (err: any) {
+      console.error('Admin backup restore error:', err);
+      res.status(500).json({ success: false, message: 'Soo celinta kaydka way fashilantay.' });
     }
   });
 
@@ -1586,9 +1721,15 @@ CLINICAL RULES:
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
+    const distIndexPath = path.resolve(distPath, 'index.html');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
-      res.sendFile(path.resolve(distPath, 'index.html'));
+      res.setHeader('Cache-Control', 'no-store');
+      if (fs.existsSync(distIndexPath)) {
+        res.sendFile(distIndexPath);
+      } else {
+        res.status(500).send('Application build missing. Run npm run build first.');
+      }
     });
   }
 

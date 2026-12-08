@@ -2814,7 +2814,7 @@
 
       <div class="cover-footer-strip">
         <span>FitPlan</span>
-        <span>${state.passInfo && state.passInfo.passCode ? `AI QR Pass: ${escapeHtmlText(state.passInfo.passCode)} • Dhacaya: ${escapeHtmlText(formatPassExpiryDate(state.passInfo.expiresAt))}` : 'Eat &nbsp;•&nbsp; Train &nbsp;•&nbsp; Achieve'}</span>
+        <span>${state.passInfo && state.passInfo.passCode ? `FitPlan QR Pass: ${escapeHtmlText(state.passInfo.passCode)} • Dhacaya: ${escapeHtmlText(formatPassExpiryDate(state.passInfo.expiresAt))}` : 'Eat &nbsp;•&nbsp; Train &nbsp;•&nbsp; Achieve'}</span>
       </div>
     </div>
   </section>
@@ -2883,17 +2883,17 @@
       ${state.passInfo && state.passInfo.qrDataUrl ? `
         <div class="qr-book-card">
           <div class="qr-book-info">
-            <span class="qr-book-tag">AI Check-in QR Pass (${activePlan.totalDays} Maalmood)</span>
+            <span class="qr-book-tag">FitPlan QR Pass (${activePlan.totalDays} Maalmood)</span>
             <h4 class="qr-book-title">Scan Karee Haddii Jadwalku Kuu Shaqayn Waayo</h4>
             <p class="qr-book-desc">
-              Haddii aad arki waydo natiijada aad rabtay ama cuntadu/tababarku kugu adkaado, sawir QR Code-kan. AI-ga FitPlan ayaa xisaabin doona maalmaha kuu haray, ku weydiin doona meesha wax ka qaldameen, kuuna soo saari doona jadwal cusub!
+              Haddii aad arki waydo natiijada aad rabtay ama cuntadu/tababarku kugu adkaado, sawir QR Code-kan. Nidaamka FitPlan ayaa xisaabin doona maalmaha kuu haray, ku weydiin doona meesha wax ka qaldameen, kuuna soo saari doona jadwal cusub!
             </p>
             <div class="qr-book-meta">
-              Pass Code: ${escapeHtmlText(state.passInfo.passCode)} &nbsp;•&nbsp; Wuxuu Dhacayaa: ${escapeHtmlText(formatPassExpiryDate(state.passInfo.expiresAt))}
+              Pass Code: ${escapeHtmlText(state.passInfo.passCode)} &nbsp;•&nbsp; Wuxuu Dhacayaa: ${escapeHtmlText(formatPassExpiryDate(state.passInfo.expiresAt))}${state.passInfo.checkinUrl ? `<br/><a href="${escapeAttr(state.passInfo.checkinUrl)}" target="_blank" rel="noopener" style="color:#10B981;text-decoration:underline;">${escapeHtmlText(state.passInfo.checkinUrl)}</a>` : ''}
             </div>
           </div>
           <div class="qr-book-img-wrap">
-            <img class="qr-book-img" src="${escapeAttr(state.passInfo.qrDataUrl)}" alt="FitPlan AI Check-in QR" />
+            <img class="qr-book-img" src="${escapeAttr(state.passInfo.qrDataUrl)}" alt="FitPlan Check-in QR" />
           </div>
         </div>
       ` : ''}
@@ -3377,24 +3377,24 @@
           <div class="no-print bg-navy border-2 border-emeraldBrand/50 rounded-2xl p-4 sm:p-5 mb-5 flex flex-col sm:flex-row items-center gap-4">
             ${state.passInfo.qrDataUrl ? `
               <div class="bg-white p-2 rounded-xl shrink-0">
-                <img src="${escapeAttr(state.passInfo.qrDataUrl)}" alt="AI Check-in QR Code" class="w-24 h-24 sm:w-28 sm:h-28 block" />
+                <img src="${escapeAttr(state.passInfo.qrDataUrl)}" alt="FitPlan Check-in QR Code" class="w-24 h-24 sm:w-28 sm:h-28 block" />
               </div>
             ` : ''}
             <div class="flex-1 text-center sm:text-left space-y-1.5">
               <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                <span class="px-2 py-0.5 rounded bg-emeraldBrand text-navy text-[10px] font-black uppercase tracking-wider">AI Check-in QR Pass</span>
+                <span class="px-2 py-0.5 rounded bg-emeraldBrand text-navy text-[10px] font-black uppercase tracking-wider">FitPlan QR Pass</span>
                 <span class="font-mono text-xs font-bold text-amberBrand">${escapeHtmlText(state.passInfo.passCode)}</span>
               </div>
               <h4 class="text-sm sm:text-base font-extrabold text-offWhite">
-                Haddii Jadwalku Kugu Adkaado — AI-ga Dib U Habee!
+                Haddii Jadwalku Kugu Adkaado — FitPlan Dib U Habee!
               </h4>
               <p class="text-xs text-offWhite/80 leading-relaxed">
-                QR Code-kan wuxuu shaqaynayaa <strong>${state.passInfo.totalDays} maalmood</strong> (wuxuu dhacayaa <strong>${escapeHtmlText(formatPassExpiryDate(state.passInfo.expiresAt))}</strong>). Scan garee ama guji badhanka si AI-gu kuugu xisaabiyo maalmaha haray.
+                QR Code-kan wuxuu shaqaynayaa <strong>${state.passInfo.totalDays} maalmood</strong> (wuxuu dhacayaa <strong>${escapeHtmlText(formatPassExpiryDate(state.passInfo.expiresAt))}</strong>). Scan garee ama guji badhanka si FitPlan kuugu xisaabiyo maalmaha haray.
               </p>
               <div class="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
                 <button type="button" id="btnOpenAiCheckin" data-pass-code="${escapeAttr(state.passInfo.passCode)}"
                   class="px-4 py-2 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs transition">
-                  ✨ Fur AI Check-in (${state.passInfo.remainingDays} Maalmood Haray) →
+                  🔄 Fur FitPlan Check-in (${state.passInfo.remainingDays} Maalmood Haray) →
                 </button>
                 <span class="text-[11px] text-offWhite/65">
                   ${state.passInfo.recalibrationsRemaining}/${state.passInfo.maxRecalibrations} fursadood
