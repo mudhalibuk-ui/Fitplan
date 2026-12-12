@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  BarChart3,
   Check,
   Clock,
   CreditCard,
   Download,
   LogOut,
+  Monitor,
   RefreshCw,
   Search,
   Settings,
   ShieldCheck,
+  Smartphone,
   Trash2,
   Upload,
   Users,
@@ -47,6 +50,53 @@ interface AdminStats {
   totalRevenueUsd: number;
   manualRevenueUsd: number;
   evcApiRevenueUsd: number;
+  totalVisitors?: number;
+}
+
+interface AnalyticsSummary {
+  totalVisitors: number;
+  completedQuestionsCount: number;
+  droppedOffCount: number;
+  reachedPaymentCount: number;
+  paymentSubmittedCount: number;
+  paidApprovedCount: number;
+  pendingPaymentCount: number;
+  rejectedPaymentCount: number;
+  mobileVisitorsCount: number;
+  desktopVisitorsCount: number;
+  completionRatePct: number;
+  paidConversionPct: number;
+  avgHighestStep: number;
+}
+
+interface FunnelStepMetric {
+  step: number;
+  label: string;
+  reachedCount: number;
+  stoppedHereCount: number;
+  reachPct: number;
+}
+
+interface VisitorSessionRow {
+  session_id: string;
+  highest_step: number;
+  current_step: number;
+  total_steps: number;
+  last_step_label: string;
+  completed_questions: boolean;
+  reached_payment: boolean;
+  payment_submitted: boolean;
+  payment_status: 'APPROVED' | 'PENDING_VERIFICATION' | 'REJECTED' | 'NONE' | string;
+  order_reference_id: string;
+  amount_usd: number | null;
+  payment_method: string;
+  sender_phone: string;
+  goal: string;
+  plan_id: string;
+  customer_name: string;
+  device_type: string;
+  started_at: string;
+  last_active_at: string;
 }
 
 interface AdminSettings {
@@ -70,9 +120,10 @@ interface AdminPanelProps {
   onBackToApp: () => void;
 }
 
-type AdminSection = 'orders' | 'customers' | 'settings';
+type AdminSection = 'orders' | 'analytics' | 'customers' | 'settings';
 type StatusFilter = 'ALL' | 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
 type MethodFilter = 'ALL' | 'manual' | 'evc_api';
+type VisitorFilter = 'ALL' | 'COMPLETED' | 'DROPPED' | 'PAID' | 'SUBMITTED_UNPAID';
 
 const PLAN_LABELS: Record<string, string> = {
   '1m': '1 Bil',
@@ -83,6 +134,7 @@ const PLAN_LABELS: Record<string, string> = {
 const GOAL_LABELS: Record<string, string> = {
   loss: 'Miisaan Dhimis',
   lean: 'Jir Fudud',
+  fitness: 'Fayoqab & Firfircooni',
   football: 'Kubadda Cagta',
   gain: 'Murqo Kordhin',
 };
@@ -150,6 +202,27 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   const [savingPass, setSavingPass] = useState<boolean>(false);
   const [backupBusy, setBackupBusy] = useState<boolean>(false);
 
+  const [visitorFilter, setVisitorFilter] = useState<VisitorFilter>('ALL');
+  const [visitorSearch, setVisitorSearch] = useState<string>('');
+  const [analyticsLoading, setAnalyticsLoading] = useState<boolean>(false);
+  const [analyticsSummary, setAnalyticsSummary] = useState<AnalyticsSummary>({
+    totalVisitors: 0,
+    completedQuestionsCount: 0,
+    droppedOffCount: 0,
+    reachedPaymentCount: 0,
+    paymentSubmittedCount: 0,
+    paidApprovedCount: 0,
+    pendingPaymentCount: 0,
+    rejectedPaymentCount: 0,
+    mobileVisitorsCount: 0,
+    desktopVisitorsCount: 0,
+    completionRatePct: 0,
+    paidConversionPct: 0,
+    avgHighestStep: 0,
+  });
+  const [funnelSteps, setFunnelSteps] = useState<FunnelStepMetric[]>([]);
+  const [visitors, setVisitors] = useState<VisitorSessionRow[]>([]);
+
   const fetchAuthStatus = useCallback(async (bearer?: string) => {
     setAuthLoading(true);
     try {
@@ -216,20 +289,61 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
     [section, statusFilter, methodFilter, searchQuery]
   );
 
+  const fetchAnalytics = useCallback(
+    async (authToken: string) => {
+      if (!authToken) return;
+      setAnalyticsLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (visitorFilter !== 'ALL') params.set('filter', visitorFilter);
+        if (visitorSearch.trim()) params.set('q', visitorSearch.trim());
+        const res = await fetch(`/api/admin/analytics?${params.toString()}`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (res.status === 401) {
+          setToken('');
+          setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+          return;
+        }
+        const data = await res.json();
+        if (data.success) {
+          if (data.summary) setAnalyticsSummary(data.summary);
+          setFunnelSteps(Array.isArray(data.funnelSteps) ? data.funnelSteps : []);
+          setVisitors(Array.isArray(data.visitors) ? data.visitors : []);
+        }
+      } catch {
+        setPanelNotice({ type: 'error', text: 'Soo dejinta tirakoobka booqdaha way fashilantay.' });
+      } finally {
+        setAnalyticsLoading(false);
+      }
+    },
+    [visitorFilter, visitorSearch, setToken]
+  );
+
   useEffect(() => {
     if (token) {
       fetchOverview(token);
     }
   }, [token, fetchOverview]);
 
-  // Auto-refresh orders every 15 seconds while viewing dashboard
+  useEffect(() => {
+    if (token && section === 'analytics') {
+      fetchAnalytics(token);
+    }
+  }, [token, section, fetchAnalytics]);
+
+  // Auto-refresh orders or analytics every 15 seconds while viewing dashboard
   useEffect(() => {
     if (!token || section === 'settings') return;
     const timer = setInterval(() => {
-      fetchOverview(token);
+      if (section === 'analytics') {
+        fetchAnalytics(token);
+      } else {
+        fetchOverview(token);
+      }
     }, 15000);
     return () => clearInterval(timer);
-  }, [token, section, fetchOverview]);
+  }, [token, section, fetchOverview, fetchAnalytics]);
 
   async function handleSetupSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -666,6 +780,26 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
 
             <button
               type="button"
+              onClick={() => setSection('analytics')}
+              className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
+                section === 'analytics'
+                  ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30'
+                  : 'text-slate-300 hover:bg-slate-800/60 hover:text-[#F8FAFC]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <BarChart3 className="w-4 h-4" />
+                <span>Tirakoobka Booqdaha</span>
+              </span>
+              {(stats.totalVisitors ?? 0) > 0 && (
+                <span className="font-mono-tabular text-xs font-bold text-[#10B981]">
+                  {stats.totalVisitors}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSection('customers')}
               className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
                 section === 'customers'
@@ -721,6 +855,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
             <span className="text-[#F8FAFC] font-semibold">
               {section === 'orders'
                 ? 'Xaqiijinta Lacag-bixinta'
+                : section === 'analytics'
+                ? 'Tirakoobka Booqdaha & Su’aalaha'
                 : section === 'customers'
                 ? 'Macaamiisha La Fasaxay'
                 : 'Dejinta Lambarka & EVC API'}
@@ -730,11 +866,14 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => fetchOverview(token)}
-              disabled={dataLoading}
+              onClick={() => {
+                fetchOverview(token);
+                if (section === 'analytics') fetchAnalytics(token);
+              }}
+              disabled={dataLoading || analyticsLoading}
               className="py-2 px-4 rounded-xl bg-[#152639] border border-slate-700 hover:border-[#10B981] text-xs font-semibold text-[#F8FAFC] flex items-center gap-2 transition whitespace-nowrap shrink-0"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${dataLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${dataLoading || analyticsLoading ? 'animate-spin' : ''}`} />
               <span>Cusboonaysii</span>
             </button>
             <button
@@ -976,6 +1115,274 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                     </div>
                   </div>
                 </div>
+              </div>
+            </div>
+          ) : section === 'analytics' ? (
+            <div className="space-y-6">
+              {/* Visitor Funnel Summary Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-4">
+                  <div className="text-xs font-medium text-slate-400">Dadka Soo Booqday</div>
+                  <div className="font-mono-tabular text-2xl font-bold text-[#F8FAFC] mt-1">
+                    {analyticsSummary.totalVisitors}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">
+                    Mobile: {analyticsSummary.mobileVisitorsCount} · Desktop: {analyticsSummary.desktopVisitorsCount}
+                  </div>
+                </div>
+
+                <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-4">
+                  <div className="text-xs font-medium text-slate-400">Dhammeeyey Su’aalaha (14/14)</div>
+                  <div className="font-mono-tabular text-2xl font-bold text-[#10B981] mt-1">
+                    {analyticsSummary.completedQuestionsCount}
+                    <span className="text-xs font-semibold text-slate-400 ml-1.5">
+                      ({analyticsSummary.completionRatePct}%)
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">
+                    Ka haray dhexda: {analyticsSummary.droppedOffCount} · Celcelis: {analyticsSummary.avgHighestStep}/14
+                  </div>
+                </div>
+
+                <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-4">
+                  <div className="text-xs font-medium text-slate-400">Diray Codsiga Lacagta</div>
+                  <div className="font-mono-tabular text-2xl font-bold text-[#F59E0B] mt-1">
+                    {analyticsSummary.paymentSubmittedCount}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">
+                    Sugaya: {analyticsSummary.pendingPaymentCount} · Diiday: {analyticsSummary.rejectedPaymentCount}
+                  </div>
+                </div>
+
+                <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-4">
+                  <div className="text-xs font-medium text-slate-400">Lacagta Bixiyey (La Fasaxay)</div>
+                  <div className="font-mono-tabular text-2xl font-bold text-[#10B981] mt-1">
+                    {analyticsSummary.paidApprovedCount}
+                    <span className="text-xs font-semibold text-slate-400 ml-1.5">
+                      ({analyticsSummary.paidConversionPct}%)
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">
+                    Boqolkiiba inta soo booqatay ee iibsatay
+                  </div>
+                </div>
+              </div>
+
+              {/* 14-Step Drop-Off Funnel */}
+              <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                  <div>
+                    <h2 className="text-base font-bold text-[#F8FAFC]">
+                      Heerka Su’aalaha Ilaa Inta La Gaaray (Step 1 → Step 14)
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Waxay ku tusaysaa su’aal kasta inta qof ee soo gaartay iyo halka dadku ugu badan yihiin inay ka haraan.
+                    </p>
+                  </div>
+                </div>
+
+                {analyticsLoading && funnelSteps.length === 0 ? (
+                  <div className="space-y-2.5">
+                    {[1, 2, 3, 4].map((r) => (
+                      <div key={r} className="h-8 rounded-lg bg-[#0F1E2E]/60 animate-pulse" />
+                    ))}
+                  </div>
+                ) : funnelSteps.length === 0 ? (
+                  <div className="text-xs text-slate-400 py-4">Weli xog booqasho ah lama diiwaangelin.</div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2.5">
+                    {funnelSteps.map((s) => (
+                      <div key={s.step} className="bg-[#0F1E2E]/70 border border-slate-800 rounded-lg px-3.5 py-2.5">
+                        <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
+                          <span className="font-semibold text-[#F8FAFC] truncate">
+                            <span className="font-mono-tabular text-[#10B981] mr-1.5">{s.step}/14</span>
+                            {s.label}
+                          </span>
+                          <span className="font-mono-tabular text-[11px] text-slate-300 shrink-0">
+                            <strong className="text-[#F8FAFC]">{s.reachedCount}</strong> ({s.reachPct}%)
+                            {s.stoppedHereCount > 0 && (
+                              <span className="text-[#F59E0B] ml-1.5">· {s.stoppedHereCount} halkan ku haray</span>
+                            )}
+                          </span>
+                        </div>
+                        <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              s.step === 14 ? 'bg-[#F59E0B]' : 'bg-[#10B981]'
+                            }`}
+                            style={{ width: `${Math.max(s.reachedCount > 0 ? 3 : 0, s.reachPct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Per-Visitor Activity Table */}
+              <div className="bg-[#152639] border border-slate-700/60 rounded-xl overflow-hidden">
+                <div className="p-4 border-b border-slate-700/60 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="flex items-center gap-1 p-1 bg-[#0F1E2E] rounded-lg overflow-x-auto">
+                    {(
+                      [
+                        ['ALL', 'Dhammaan'],
+                        ['COMPLETED', 'Dhammeeyey Su’aalaha'],
+                        ['DROPPED', 'Ka Haray Su’aalaha'],
+                        ['PAID', 'Lacagta Bixiyey'],
+                        ['SUBMITTED_UNPAID', 'Diray — Aan La Fasaxin'],
+                      ] as Array<[VisitorFilter, string]>
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setVisitorFilter(key)}
+                        className={`px-3 py-1.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                          visitorFilter === key
+                            ? 'bg-[#152639] text-[#F8FAFC] border border-slate-700'
+                            : 'text-slate-400 hover:text-[#F8FAFC]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={visitorSearch}
+                      onChange={(e) => setVisitorSearch(e.target.value)}
+                      placeholder="Raadi magac, lambar, tallaabo..."
+                      className="w-full sm:w-64 bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-lg pl-8 pr-3 py-2 text-xs text-[#F8FAFC] outline-none"
+                    />
+                  </div>
+                </div>
+
+                {analyticsLoading && visitors.length === 0 ? (
+                  <div className="p-6 space-y-3">
+                    {[1, 2, 3].map((row) => (
+                      <div key={row} className="h-11 rounded-lg bg-[#0F1E2E]/60 animate-pulse" />
+                    ))}
+                  </div>
+                ) : visitors.length === 0 ? (
+                  <div className="p-10 text-center">
+                    <BarChart3 className="w-8 h-8 text-slate-500 mx-auto mb-2" />
+                    <div className="text-sm font-bold text-[#F8FAFC]">Weli booqasho ku jirta liiskaan lama helin</div>
+                    <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
+                      Marka qof soo booqdo bogga su’aalaha, tallaabo kasta oo uu gaaro, dhammaystirka su’aalaha, iyo xaaladda lacag-bixintiisa halkaan ayaad si toos ah uga arki doontaa.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-[#0F1E2E]/70 border-b border-slate-700/60 text-slate-400">
+                          <th className="py-3 px-4 font-semibold whitespace-nowrap">Booqde &amp; Waqti</th>
+                          <th className="py-3 px-4 font-semibold whitespace-nowrap">Ilaa Intee Gaaray</th>
+                          <th className="py-3 px-4 font-semibold whitespace-nowrap">Ka Wada Jawaabay?</th>
+                          <th className="py-3 px-4 font-semibold whitespace-nowrap">Yoolka &amp; Xirmada</th>
+                          <th className="py-3 px-4 font-semibold whitespace-nowrap">Lacagta Ma Bixiyey?</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800">
+                        {visitors.map((v) => (
+                          <tr key={v.session_id} className="hover:bg-slate-800/35 transition-colors">
+                            <td className="py-3 px-4 align-middle">
+                              <div className="flex items-center gap-2 font-semibold text-[#F8FAFC]">
+                                {v.device_type === 'mobile' || v.device_type === 'tablet' ? (
+                                  <Smartphone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                ) : (
+                                  <Monitor className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                )}
+                                <span>{v.customer_name || 'Booqde aan magac gelin'}</span>
+                              </div>
+                              <div className="font-mono-tabular text-[11px] text-slate-400 mt-0.5">
+                                {formatDateTime(v.last_active_at)}
+                                {v.sender_phone ? ` · ${v.sender_phone}` : ''}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-4 align-middle">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono-tabular font-bold text-[#F59E0B]">
+                                  {v.highest_step}/{v.total_steps}
+                                </span>
+                                <span className="text-slate-200">{v.last_step_label}</span>
+                              </div>
+                              <div className="w-32 h-1.5 rounded-full bg-slate-800 mt-1.5 overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    v.completed_questions ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
+                                  }`}
+                                  style={{
+                                    width: `${Math.min(100, Math.round((v.highest_step / v.total_steps) * 100))}%`,
+                                  }}
+                                />
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-4 align-middle whitespace-nowrap">
+                              {v.completed_questions ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#10B981]/15 text-[#10B981] font-bold text-[11px]">
+                                  <Check className="w-3 h-3" />
+                                  Haa — Wuu Dhammeeyey
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 font-semibold text-[11px]">
+                                  Maya — Wuu Ka Haray
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-4 align-middle whitespace-nowrap">
+                              <div className="text-[#F8FAFC] font-medium">
+                                {GOAL_LABELS[v.goal] || (v.goal ? v.goal : 'Weli ma dooran')}
+                              </div>
+                              <div className="text-[11px] text-slate-400 mt-0.5">
+                                {v.plan_id ? (PLAN_LABELS[v.plan_id] || v.plan_id) : 'Xirmo lama dooran'}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-4 align-middle whitespace-nowrap">
+                              {v.payment_status === 'APPROVED' ? (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#10B981]/15 text-[#10B981] font-bold text-[11px]">
+                                    <Check className="w-3 h-3" />
+                                    Bixiyey {v.amount_usd ? `($${v.amount_usd})` : ''}
+                                  </span>
+                                  {v.order_reference_id && (
+                                    <div className="font-mono-tabular text-[11px] text-slate-400 mt-0.5">
+                                      {v.order_reference_id}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : v.payment_status === 'PENDING_VERIFICATION' ? (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F59E0B]/15 text-[#F59E0B] font-bold text-[11px]">
+                                    <Clock className="w-3 h-3" />
+                                    Diray — Sugaya Xaqiijin
+                                  </span>
+                                  {v.order_reference_id && (
+                                    <div className="font-mono-tabular text-[11px] text-slate-400 mt-0.5">
+                                      {v.order_reference_id}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : v.payment_status === 'REJECTED' ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-500/15 text-red-300 font-bold text-[11px]">
+                                  La Diiday
+                                </span>
+                              ) : (
+                                <span className="text-slate-400 text-[11px]">Ma Dirin Lacag</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           ) : (

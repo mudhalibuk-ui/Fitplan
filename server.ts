@@ -378,6 +378,86 @@ async function startServer() {
     }
   }
 
+  const QUESTIONNAIRE_FUNNEL_STEPS: Array<{ step: number; label: string }> = [
+    { step: 1, label: 'Magaca & Jinsiga' },
+    { step: 2, label: 'Xogta Jirka & BMI' },
+    { step: 3, label: 'Dhaqdhaqaaqa Shaqada' },
+    { step: 4, label: 'Yoolka Jirdhiska' },
+    { step: 5, label: 'Goobta & Caafimaadka' },
+    { step: 6, label: 'Jadwalka Jimicsiga' },
+    { step: 7, label: 'Quraac (Breakfast)' },
+    { step: 8, label: 'Qado (Lunch)' },
+    { step: 9, label: 'Casho (Dinner)' },
+    { step: 10, label: 'Cuntooyinka Fudud (Snacks)' },
+    { step: 11, label: 'Supplements' },
+    { step: 12, label: 'Cabitaannada & Caadooyinka' },
+    { step: 13, label: 'Xaddidaadda Cuntada' },
+    { step: 14, label: 'Natiijada & Xirmada Lacagta' },
+  ];
+
+  function detectDeviceType(explicitType: unknown, req: Request): string {
+    const cleanExplicit = sanitizeText(explicitType, 20).toLowerCase();
+    if (cleanExplicit === 'mobile' || cleanExplicit === 'tablet' || cleanExplicit === 'desktop') {
+      return cleanExplicit;
+    }
+    const ua = String(req.headers['user-agent'] || '').toLowerCase();
+    if (/ipad|tablet/.test(ua)) return 'tablet';
+    if (/mobi|android|iphone|ipod/.test(ua)) return 'mobile';
+    return 'desktop';
+  }
+
+  // Public lightweight visitor funnel telemetry
+  app.post('/api/analytics/visit', async (req, res) => {
+    try {
+      const rawSessionId = String(req.body?.sessionId || '').trim();
+      if (!/^[a-zA-Z0-9_-]{8,72}$/.test(rawSessionId)) {
+        return res.status(400).json({ success: false, message: 'Session ID ma saxna.' });
+      }
+
+      const rawTotal = Math.round(Number(req.body?.totalSteps) || 14);
+      const totalSteps = Math.max(1, Math.min(20, rawTotal));
+      const rawStep = Math.round(Number(req.body?.step) || 1);
+      const currentStep = Math.max(1, Math.min(totalSteps, rawStep));
+      const highestStep = currentStep;
+
+      const canonicalLabel = QUESTIONNAIRE_FUNNEL_STEPS.find((s) => s.step === currentStep)?.label || '';
+      const stepLabel = sanitizeText(req.body?.stepLabel, 140) || canonicalLabel;
+
+      const completedQuestions = req.body?.completedQuestions === true || currentStep >= totalSteps ? 1 : 0;
+      const reachedPayment = req.body?.reachedPayment === true || currentStep >= totalSteps ? 1 : 0;
+      const paymentSubmitted = req.body?.paymentSubmitted === true ? 1 : 0;
+      const orderReferenceId = sanitizeText(req.body?.orderReferenceId, 80);
+      const goal = sanitizeText(req.body?.goal, 40);
+      const planId = sanitizeText(req.body?.planId, 20);
+      const customerName = sanitizeText(req.body?.customerName, 120);
+      const deviceType = detectDeviceType(req.body?.deviceType, req);
+      const now = new Date().toISOString();
+
+      await db.upsertVisitorSession({
+        session_id: rawSessionId,
+        highest_step: highestStep,
+        current_step: currentStep,
+        total_steps: totalSteps,
+        last_step_label: stepLabel,
+        completed_questions: completedQuestions,
+        reached_payment: reachedPayment,
+        payment_submitted: paymentSubmitted,
+        order_reference_id: orderReferenceId,
+        goal,
+        plan_id: planId,
+        customer_name: customerName,
+        device_type: deviceType,
+        started_at: now,
+        last_active_at: now,
+      });
+
+      res.json({ success: true });
+    } catch (err) {
+      console.error('Visitor analytics ingest error:', err);
+      res.status(500).json({ success: false });
+    }
+  });
+
   // Public payment config (no secrets exposed)
   app.get('/api/public/payment-config', async (_req, res) => {
     try {
@@ -1390,6 +1470,9 @@ CLINICAL RULES:
         }
       }
 
+      const visitorCountRow = await db.get<{ cnt: number }>('SELECT COUNT(*) as cnt FROM visitor_sessions');
+      const totalVisitors = Number(visitorCountRow?.cnt) || 0;
+
       const evcConfig = getEvcApiConfig();
       res.json({
         success: true,
@@ -1399,7 +1482,8 @@ CLINICAL RULES:
           rejectedCount,
           totalRevenueUsd,
           manualRevenueUsd,
-          evcApiRevenueUsd
+          evcApiRevenueUsd,
+          totalVisitors
         },
         settings: {
           receiverNumber: await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101')),
@@ -1414,6 +1498,188 @@ CLINICAL RULES:
     } catch (err) {
       console.error('Admin overview error:', err);
       res.status(500).json({ success: false, message: 'Soo dejinta xogta maamulka way fashilantay.' });
+    }
+  });
+
+  app.get('/api/admin/analytics', requireAdmin, async (req, res) => {
+    try {
+      const filter = sanitizeText(req.query.filter, 30).toUpperCase() || 'ALL';
+      const searchQ = sanitizeText(req.query.q, 80).toLowerCase();
+
+      interface VisitorJoinedRow {
+        session_id: string;
+        highest_step: number;
+        current_step: number;
+        total_steps: number;
+        last_step_label: string;
+        completed_questions: number;
+        reached_payment: number;
+        payment_submitted: number;
+        order_reference_id: string;
+        goal: string;
+        plan_id: string;
+        customer_name: string;
+        device_type: string;
+        started_at: string;
+        last_active_at: string;
+        order_status: string | null;
+        order_amount_usd: number | null;
+        order_payment_method: string | null;
+        order_sender_phone: string | null;
+        order_customer_name: string | null;
+        order_plan_id: string | null;
+      }
+
+      const allRows = await db.all<VisitorJoinedRow>(
+        `SELECT
+           vs.session_id,
+           vs.highest_step,
+           vs.current_step,
+           vs.total_steps,
+           vs.last_step_label,
+           vs.completed_questions,
+           vs.reached_payment,
+           vs.payment_submitted,
+           vs.order_reference_id,
+           vs.goal,
+           vs.plan_id,
+           vs.customer_name,
+           vs.device_type,
+           vs.started_at,
+           vs.last_active_at,
+           po.status AS order_status,
+           po.amount_usd AS order_amount_usd,
+           po.payment_method AS order_payment_method,
+           po.sender_phone AS order_sender_phone,
+           po.customer_name AS order_customer_name,
+           po.plan_id AS order_plan_id
+         FROM visitor_sessions vs
+         LEFT JOIN payment_orders po ON vs.order_reference_id <> '' AND vs.order_reference_id = po.reference_id
+         ORDER BY vs.last_active_at DESC
+         LIMIT 1000`
+      );
+
+      let completedQuestionsCount = 0;
+      let reachedPaymentCount = 0;
+      let paymentSubmittedCount = 0;
+      let paidApprovedCount = 0;
+      let pendingPaymentCount = 0;
+      let rejectedPaymentCount = 0;
+      let mobileVisitorsCount = 0;
+      let desktopVisitorsCount = 0;
+      let highestStepSum = 0;
+
+      const normalizedRows = allRows.map((r) => {
+        const totalSteps = Math.max(1, Number(r.total_steps) || 14);
+        const highestStep = Math.max(1, Math.min(totalSteps, Number(r.highest_step) || 1));
+        const completed = Number(r.completed_questions) === 1 || highestStep >= totalSteps;
+        const reachedPay = Number(r.reached_payment) === 1 || completed;
+        const submittedPay = Number(r.payment_submitted) === 1 || Boolean(r.order_status);
+        const paymentStatus = r.order_status
+          ? r.order_status
+          : submittedPay
+          ? 'PENDING_VERIFICATION'
+          : 'NONE';
+
+        if (completed) completedQuestionsCount++;
+        if (reachedPay) reachedPaymentCount++;
+        if (submittedPay) paymentSubmittedCount++;
+        if (paymentStatus === 'APPROVED') paidApprovedCount++;
+        else if (paymentStatus === 'PENDING_VERIFICATION') pendingPaymentCount++;
+        else if (paymentStatus === 'REJECTED') rejectedPaymentCount++;
+
+        if (r.device_type === 'mobile' || r.device_type === 'tablet') mobileVisitorsCount++;
+        else desktopVisitorsCount++;
+
+        highestStepSum += highestStep;
+
+        return {
+          session_id: r.session_id,
+          highest_step: highestStep,
+          current_step: Math.max(1, Math.min(totalSteps, Number(r.current_step) || highestStep)),
+          total_steps: totalSteps,
+          last_step_label:
+            r.last_step_label ||
+            QUESTIONNAIRE_FUNNEL_STEPS.find((s) => s.step === highestStep)?.label ||
+            `Tallaabada ${highestStep}`,
+          completed_questions: completed,
+          reached_payment: reachedPay,
+          payment_submitted: submittedPay,
+          payment_status: paymentStatus,
+          order_reference_id: r.order_reference_id || '',
+          amount_usd: r.order_amount_usd ?? null,
+          payment_method: r.order_payment_method || '',
+          sender_phone: r.order_sender_phone || '',
+          goal: r.goal || '',
+          plan_id: r.order_plan_id || r.plan_id || '',
+          customer_name: r.order_customer_name || r.customer_name || '',
+          device_type: r.device_type || 'desktop',
+          started_at: r.started_at,
+          last_active_at: r.last_active_at,
+        };
+      });
+
+      const totalVisitors = normalizedRows.length;
+      const funnelSteps = QUESTIONNAIRE_FUNNEL_STEPS.map((stepMeta) => {
+        const reachedCount = normalizedRows.filter((v) => v.highest_step >= stepMeta.step).length;
+        const stoppedHereCount = normalizedRows.filter(
+          (v) => v.highest_step === stepMeta.step && !v.completed_questions
+        ).length;
+        const reachPct = totalVisitors > 0 ? Math.round((reachedCount / totalVisitors) * 100) : 0;
+        return {
+          step: stepMeta.step,
+          label: stepMeta.label,
+          reachedCount,
+          stoppedHereCount,
+          reachPct,
+        };
+      });
+
+      const filteredVisitors = normalizedRows
+        .filter((v) => {
+          if (filter === 'COMPLETED') return v.completed_questions;
+          if (filter === 'DROPPED') return !v.completed_questions;
+          if (filter === 'PAID') return v.payment_status === 'APPROVED';
+          if (filter === 'SUBMITTED_UNPAID') {
+            return v.payment_submitted && v.payment_status !== 'APPROVED';
+          }
+          return true;
+        })
+        .filter((v) => {
+          if (!searchQ) return true;
+          return (
+            v.customer_name.toLowerCase().includes(searchQ) ||
+            v.sender_phone.toLowerCase().includes(searchQ) ||
+            v.order_reference_id.toLowerCase().includes(searchQ) ||
+            v.last_step_label.toLowerCase().includes(searchQ) ||
+            v.goal.toLowerCase().includes(searchQ)
+          );
+        })
+        .slice(0, 150);
+
+      res.json({
+        success: true,
+        summary: {
+          totalVisitors,
+          completedQuestionsCount,
+          droppedOffCount: Math.max(0, totalVisitors - completedQuestionsCount),
+          reachedPaymentCount,
+          paymentSubmittedCount,
+          paidApprovedCount,
+          pendingPaymentCount,
+          rejectedPaymentCount,
+          mobileVisitorsCount,
+          desktopVisitorsCount,
+          completionRatePct: totalVisitors > 0 ? Math.round((completedQuestionsCount / totalVisitors) * 100) : 0,
+          paidConversionPct: totalVisitors > 0 ? Math.round((paidApprovedCount / totalVisitors) * 100) : 0,
+          avgHighestStep: totalVisitors > 0 ? Number((highestStepSum / totalVisitors).toFixed(1)) : 0,
+        },
+        funnelSteps,
+        visitors: filteredVisitors,
+      });
+    } catch (err) {
+      console.error('Admin analytics error:', err);
+      res.status(500).json({ success: false, message: 'Soo dejinta tirakoobka booqdaha way fashilantay.' });
     }
   });
 
@@ -1574,16 +1840,18 @@ CLINICAL RULES:
       const paymentOrders = await db.all('SELECT * FROM payment_orders ORDER BY created_at ASC');
       const planPasses = await db.all('SELECT * FROM plan_passes ORDER BY created_at ASC');
       const planRecalibrations = await db.all('SELECT * FROM plan_recalibrations ORDER BY created_at ASC');
+      const visitorSessions = await db.all('SELECT * FROM visitor_sessions ORDER BY started_at ASC');
 
       res.json({
         success: true,
         backup: {
-          version: 1,
+          version: 2,
           exportedAt: new Date().toISOString(),
           appSettings,
           paymentOrders,
           planPasses,
           planRecalibrations,
+          visitorSessions,
         },
       });
     } catch (err: any) {
@@ -1602,11 +1870,13 @@ CLINICAL RULES:
     const paymentOrders = Array.isArray(payload.paymentOrders) ? payload.paymentOrders : [];
     const planPasses = Array.isArray(payload.planPasses) ? payload.planPasses : [];
     const planRecalibrations = Array.isArray(payload.planRecalibrations) ? payload.planRecalibrations : [];
+    const visitorSessions = Array.isArray(payload.visitorSessions) ? payload.visitorSessions : [];
 
     let settingsRestored = 0;
     let ordersRestored = 0;
     let passesRestored = 0;
     let recalibrationsRestored = 0;
+    let visitorsRestored = 0;
     const now = new Date().toISOString();
 
     try {
@@ -1695,6 +1965,31 @@ CLINICAL RULES:
           );
           recalibrationsRestored++;
         }
+
+        for (const v of visitorSessions) {
+          if (!v || typeof v.session_id !== 'string' || !v.session_id.trim()) continue;
+          await db.upsertVisitorSession(
+            {
+              session_id: sanitizeText(v.session_id, 80),
+              highest_step: Math.max(1, Math.min(20, Number(v.highest_step) || 1)),
+              current_step: Math.max(1, Math.min(20, Number(v.current_step) || 1)),
+              total_steps: Math.max(1, Math.min(20, Number(v.total_steps) || 14)),
+              last_step_label: sanitizeText(v.last_step_label, 140),
+              completed_questions: Number(v.completed_questions) ? 1 : 0,
+              reached_payment: Number(v.reached_payment) ? 1 : 0,
+              payment_submitted: Number(v.payment_submitted) ? 1 : 0,
+              order_reference_id: sanitizeText(v.order_reference_id, 80),
+              goal: sanitizeText(v.goal, 40),
+              plan_id: sanitizeText(v.plan_id, 20),
+              customer_name: sanitizeText(v.customer_name, 120),
+              device_type: sanitizeText(v.device_type, 20) || 'desktop',
+              started_at: sanitizeText(v.started_at, 64) || now,
+              last_active_at: sanitizeText(v.last_active_at, 64) || now,
+            },
+            tx
+          );
+          visitorsRestored++;
+        }
       });
 
       res.json({
@@ -1704,6 +1999,7 @@ CLINICAL RULES:
           ordersRestored,
           passesRestored,
           recalibrationsRestored,
+          visitorsRestored,
         },
       });
     } catch (err: any) {

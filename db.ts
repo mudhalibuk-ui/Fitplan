@@ -60,12 +60,31 @@ export interface RecalUpsertInput {
   created_at: string;
 }
 
+export interface VisitorSessionUpsertInput {
+  session_id: string;
+  highest_step: number;
+  current_step: number;
+  total_steps: number;
+  last_step_label: string;
+  completed_questions: number;
+  reached_payment: number;
+  payment_submitted: number;
+  order_reference_id: string;
+  goal: string;
+  plan_id: string;
+  customer_name: string;
+  device_type: string;
+  started_at: string;
+  last_active_at: string;
+}
+
 export interface FitPlanDb extends DbRunner {
   transaction<T>(fn: (tx: DbRunner) => Promise<T>): Promise<T>;
   upsertSetting(key: string, value: string, updatedAt: string, runner?: DbRunner): Promise<void>;
   upsertOrder(order: OrderUpsertInput, runner?: DbRunner): Promise<void>;
   upsertPass(pass: PassUpsertInput, runner?: DbRunner): Promise<void>;
   upsertRecalibration(recal: RecalUpsertInput, runner?: DbRunner): Promise<void>;
+  upsertVisitorSession(visit: VisitorSessionUpsertInput, runner?: DbRunner): Promise<void>;
 }
 
 function toSqliteParams(params: unknown[] = []): SQLInputValue[] {
@@ -195,6 +214,28 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS visitor_sessions (
+      session_id VARCHAR(80) PRIMARY KEY,
+      highest_step INT NOT NULL DEFAULT 1,
+      current_step INT NOT NULL DEFAULT 1,
+      total_steps INT NOT NULL DEFAULT 14,
+      last_step_label VARCHAR(160) NOT NULL DEFAULT '',
+      completed_questions TINYINT(1) NOT NULL DEFAULT 0,
+      reached_payment TINYINT(1) NOT NULL DEFAULT 0,
+      payment_submitted TINYINT(1) NOT NULL DEFAULT 0,
+      order_reference_id VARCHAR(100) NOT NULL DEFAULT '',
+      goal VARCHAR(64) NOT NULL DEFAULT '',
+      plan_id VARCHAR(32) NOT NULL DEFAULT '',
+      customer_name VARCHAR(191) NOT NULL DEFAULT '',
+      device_type VARCHAR(32) NOT NULL DEFAULT '',
+      started_at VARCHAR(64) NOT NULL,
+      last_active_at VARCHAR(64) NOT NULL,
+      INDEX idx_visitor_sessions_last_active (last_active_at),
+      INDEX idx_visitor_sessions_highest_step (highest_step)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   const [cols] = await pool.query<RowDataPacket[]>(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_orders' AND COLUMN_NAME = 'profile_snapshot'`
   );
@@ -310,6 +351,27 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
     );
 
     CREATE INDEX IF NOT EXISTS idx_plan_recalibrations_pass ON plan_recalibrations(pass_code);
+
+    CREATE TABLE IF NOT EXISTS visitor_sessions (
+      session_id TEXT PRIMARY KEY,
+      highest_step INTEGER NOT NULL DEFAULT 1,
+      current_step INTEGER NOT NULL DEFAULT 1,
+      total_steps INTEGER NOT NULL DEFAULT 14,
+      last_step_label TEXT NOT NULL DEFAULT '',
+      completed_questions INTEGER NOT NULL DEFAULT 0,
+      reached_payment INTEGER NOT NULL DEFAULT 0,
+      payment_submitted INTEGER NOT NULL DEFAULT 0,
+      order_reference_id TEXT NOT NULL DEFAULT '',
+      goal TEXT NOT NULL DEFAULT '',
+      plan_id TEXT NOT NULL DEFAULT '',
+      customer_name TEXT NOT NULL DEFAULT '',
+      device_type TEXT NOT NULL DEFAULT '',
+      started_at TEXT NOT NULL,
+      last_active_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_visitor_sessions_last_active ON visitor_sessions(last_active_at);
+    CREATE INDEX IF NOT EXISTS idx_visitor_sessions_highest_step ON visitor_sessions(highest_step);
   `);
 
   try {
@@ -477,6 +539,46 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
           ]
         );
       },
+      async upsertVisitorSession(v, runner = rootRunner) {
+        await runner.run(
+          `INSERT INTO visitor_sessions (
+            session_id, highest_step, current_step, total_steps, last_step_label,
+            completed_questions, reached_payment, payment_submitted, order_reference_id,
+            goal, plan_id, customer_name, device_type, started_at, last_active_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE
+            highest_step = GREATEST(highest_step, VALUES(highest_step)),
+            current_step = VALUES(current_step),
+            total_steps = GREATEST(total_steps, VALUES(total_steps)),
+            last_step_label = IF(VALUES(highest_step) >= highest_step AND VALUES(last_step_label) <> '', VALUES(last_step_label), last_step_label),
+            completed_questions = GREATEST(completed_questions, VALUES(completed_questions)),
+            reached_payment = GREATEST(reached_payment, VALUES(reached_payment)),
+            payment_submitted = GREATEST(payment_submitted, VALUES(payment_submitted)),
+            order_reference_id = IF(VALUES(order_reference_id) <> '', VALUES(order_reference_id), order_reference_id),
+            goal = IF(VALUES(goal) <> '', VALUES(goal), goal),
+            plan_id = IF(VALUES(plan_id) <> '', VALUES(plan_id), plan_id),
+            customer_name = IF(VALUES(customer_name) <> '', VALUES(customer_name), customer_name),
+            device_type = IF(VALUES(device_type) <> '', VALUES(device_type), device_type),
+            last_active_at = VALUES(last_active_at)`,
+          [
+            v.session_id,
+            v.highest_step,
+            v.current_step,
+            v.total_steps,
+            v.last_step_label,
+            v.completed_questions,
+            v.reached_payment,
+            v.payment_submitted,
+            v.order_reference_id,
+            v.goal,
+            v.plan_id,
+            v.customer_name,
+            v.device_type,
+            v.started_at,
+            v.last_active_at,
+          ]
+        );
+      },
     };
     return dbApi;
   }
@@ -631,6 +733,46 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
           r.notes,
           r.ai_diagnosis_json,
           r.created_at,
+        ]
+      );
+    },
+    async upsertVisitorSession(v, runner = sqliteRunner) {
+      await runner.run(
+        `INSERT INTO visitor_sessions (
+          session_id, highest_step, current_step, total_steps, last_step_label,
+          completed_questions, reached_payment, payment_submitted, order_reference_id,
+          goal, plan_id, customer_name, device_type, started_at, last_active_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(session_id) DO UPDATE SET
+          highest_step = MAX(highest_step, excluded.highest_step),
+          current_step = excluded.current_step,
+          total_steps = MAX(total_steps, excluded.total_steps),
+          last_step_label = CASE WHEN excluded.highest_step >= highest_step AND excluded.last_step_label <> '' THEN excluded.last_step_label ELSE last_step_label END,
+          completed_questions = MAX(completed_questions, excluded.completed_questions),
+          reached_payment = MAX(reached_payment, excluded.reached_payment),
+          payment_submitted = MAX(payment_submitted, excluded.payment_submitted),
+          order_reference_id = CASE WHEN excluded.order_reference_id <> '' THEN excluded.order_reference_id ELSE order_reference_id END,
+          goal = CASE WHEN excluded.goal <> '' THEN excluded.goal ELSE goal END,
+          plan_id = CASE WHEN excluded.plan_id <> '' THEN excluded.plan_id ELSE plan_id END,
+          customer_name = CASE WHEN excluded.customer_name <> '' THEN excluded.customer_name ELSE customer_name END,
+          device_type = CASE WHEN excluded.device_type <> '' THEN excluded.device_type ELSE device_type END,
+          last_active_at = excluded.last_active_at`,
+        [
+          v.session_id,
+          v.highest_step,
+          v.current_step,
+          v.total_steps,
+          v.last_step_label,
+          v.completed_questions,
+          v.reached_payment,
+          v.payment_submitted,
+          v.order_reference_id,
+          v.goal,
+          v.plan_id,
+          v.customer_name,
+          v.device_type,
+          v.started_at,
+          v.last_active_at,
         ]
       );
     },
