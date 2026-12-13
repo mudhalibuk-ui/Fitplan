@@ -380,19 +380,16 @@ async function startServer() {
 
   const QUESTIONNAIRE_FUNNEL_STEPS: Array<{ step: number; label: string }> = [
     { step: 1, label: 'Magaca & Jinsiga' },
-    { step: 2, label: 'Xogta Jirka & BMI' },
-    { step: 3, label: 'Dhaqdhaqaaqa Shaqada' },
+    { step: 2, label: 'Xogta Jirka & Biyaha' },
+    { step: 3, label: 'Shaqada, Hurdada & Biyaha' },
     { step: 4, label: 'Yoolka Jirdhiska' },
     { step: 5, label: 'Goobta & Caafimaadka' },
     { step: 6, label: 'Jadwalka Jimicsiga' },
     { step: 7, label: 'Quraac (Breakfast)' },
     { step: 8, label: 'Qado (Lunch)' },
-    { step: 9, label: 'Casho (Dinner)' },
-    { step: 10, label: 'Cuntooyinka Fudud (Snacks)' },
-    { step: 11, label: 'Supplements' },
-    { step: 12, label: 'Cabitaannada & Caadooyinka' },
-    { step: 13, label: 'Xaddidaadda Cuntada' },
-    { step: 14, label: 'Natiijada & Xirmada Lacagta' },
+    { step: 9, label: 'Casho & Snacks' },
+    { step: 10, label: 'Cabitaannada, Caadooyinka & Supplements' },
+    { step: 11, label: 'Natiijada & Xirmada Lacagta' },
   ];
 
   function detectDeviceType(explicitType: unknown, req: Request): string {
@@ -414,7 +411,7 @@ async function startServer() {
         return res.status(400).json({ success: false, message: 'Session ID ma saxna.' });
       }
 
-      const rawTotal = Math.round(Number(req.body?.totalSteps) || 14);
+      const rawTotal = Math.round(Number(req.body?.totalSteps) || QUESTIONNAIRE_FUNNEL_STEPS.length);
       const totalSteps = Math.max(1, Math.min(20, rawTotal));
       const rawStep = Math.round(Number(req.body?.step) || 1);
       const currentStep = Math.max(1, Math.min(totalSteps, rawStep));
@@ -1161,6 +1158,7 @@ CLIENT BASELINE & PROGRESS:
 - Workout Location: ${baselineProfile.location || 'home'}
 - Medical Barriers: ${Array.isArray(baselineProfile.barriers) ? baselineProfile.barriers.join(', ') : 'none'}
 - Selected Supplements: ${Array.isArray(baselineProfile.supplements) && baselineProfile.supplements.length ? baselineProfile.supplements.join(', ') : 'none'}
+- Baseline Sleep & Water Intake: Sleep ${baselineProfile.sleepHours || 'not specified'}, Water habit ${baselineProfile.currentWater || 'not specified'}
 
 CHECK-IN DIAGNOSTIC INPUTS:
 - Adherence to previous schedule: ${adherenceLevel}
@@ -1570,7 +1568,7 @@ CLINICAL RULES:
       let highestStepSum = 0;
 
       const normalizedRows = allRows.map((r) => {
-        const totalSteps = Math.max(1, Number(r.total_steps) || 14);
+        const totalSteps = Math.max(1, Number(r.total_steps) || QUESTIONNAIRE_FUNNEL_STEPS.length);
         const highestStep = Math.max(1, Math.min(totalSteps, Number(r.highest_step) || 1));
         const completed = Number(r.completed_questions) === 1 || highestStep >= totalSteps;
         const reachedPay = Number(r.reached_payment) === 1 || completed;
@@ -1973,7 +1971,7 @@ CLINICAL RULES:
               session_id: sanitizeText(v.session_id, 80),
               highest_step: Math.max(1, Math.min(20, Number(v.highest_step) || 1)),
               current_step: Math.max(1, Math.min(20, Number(v.current_step) || 1)),
-              total_steps: Math.max(1, Math.min(20, Number(v.total_steps) || 14)),
+              total_steps: Math.max(1, Math.min(20, Number(v.total_steps) || QUESTIONNAIRE_FUNNEL_STEPS.length)),
               last_step_label: sanitizeText(v.last_step_label, 140),
               completed_questions: Number(v.completed_questions) ? 1 : 0,
               reached_payment: Number(v.reached_payment) ? 1 : 0,

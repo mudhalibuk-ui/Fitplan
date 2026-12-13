@@ -39,7 +39,7 @@
   </script>
   <!-- TikTok Pixel Code End -->
   <script src="https://cdn.tailwindcss.com"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script>
     tailwind.config = {
       theme: {
@@ -53,7 +53,8 @@
             offWhite: '#F8FAFC',
           },
           fontFamily: {
-            sans: ['Inter', 'sans-serif'],
+            sans: ['Plus Jakarta Sans', 'sans-serif'],
+            display: ['Barlow Condensed', 'Plus Jakarta Sans', 'sans-serif'],
           }
         }
       }
@@ -63,7 +64,7 @@
     body {
       background-color: #0F1E2E;
       color: #F8FAFC;
-      font-family: 'Inter', sans-serif;
+      font-family: 'Plus Jakarta Sans', sans-serif;
     }
     @keyframes fadeSlideUp {
       from { opacity: 0; transform: translateY(10px); }
@@ -117,30 +118,19 @@
 </head>
 <body class="min-h-screen flex flex-col items-center py-6 px-4 sm:py-10">
 
-  <div class="w-full max-w-xl">
+  <div id="mainShell" class="w-full max-w-4xl transition-all duration-200">
     <header class="no-print mb-6">
-      <div class="flex items-center justify-between mb-3">
-        <div class="flex items-center gap-2">
-          <div class="w-9 h-9 rounded-xl bg-emeraldBrand/20 border border-emeraldBrand flex items-center justify-center text-emeraldBrand font-extrabold text-lg">
-            F
-          </div>
-          <span class="text-2xl font-extrabold tracking-tight text-offWhite">
-            Fit<span class="text-emeraldBrand">Plan</span>
-          </span>
-          <span id="liveSyncBadge" title="Live Web Sync Active" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-emeraldBrand bg-emeraldBrand/10 border border-emeraldBrand/30 px-2.5 py-0.5 rounded-full">
-            <span class="w-2 h-2 rounded-full bg-emeraldBrand animate-pulse"></span>
-            Live
-          </span>
-        </div>
-        <div class="flex items-center gap-2">
-          <span id="stepBadge" class="text-xs sm:text-sm font-bold text-amberBrand bg-amberBrand/15 border border-amberBrand/30 px-3 py-1.5 rounded-full">
-            Tallaabada 1 / 14
-          </span>
-        </div>
+      <div class="flex items-center justify-between gap-4 mb-3">
+        <span class="text-2xl font-extrabold tracking-tight text-offWhite whitespace-nowrap shrink-0">
+          Fit<span class="text-emeraldBrand">Plan</span>
+        </span>
+        <span id="stepBadge" class="text-xs sm:text-sm font-semibold text-amberBrand tabular-nums whitespace-nowrap shrink-0">
+          Hordhaca · 1 / 4
+        </span>
       </div>
 
-      <div class="w-full h-2.5 bg-navyLight rounded-full overflow-hidden border border-offWhite/10">
-        <div id="progressBar" class="h-full bg-gradient-to-r from-emeraldBrand to-amberBrand transition-all duration-300 ease-out" style="width: 6%;"></div>
+      <div class="w-full h-2 bg-navyLight rounded-full overflow-hidden border border-offWhite/10">
+        <div id="progressBar" class="h-full bg-gradient-to-r from-emeraldBrand to-amberBrand transition-all duration-300 ease-out" style="width: 25%;"></div>
       </div>
     </header>
 
@@ -192,6 +182,8 @@
     }
 
     const state = {
+      showOnboarding: true,
+      onboardingSlide: 0,
       step: 0,
       fullName: '',
       gender: 'rag',
@@ -201,6 +193,8 @@
       targetWeight: '',
       height: '',
       dailyActivity: 'moderate',
+      sleepHours: '7-8h',
+      currentWater: 'medium',
       goal: '',
       hadPriorPlan: 'no',
       priorPlanOutcome: 'none',
@@ -211,15 +205,13 @@
       workoutTimeSlot: 'morning',
       startDate: new Date().toISOString().split('T')[0],
       dinnerPreference: 'light',
-      breakfast: ['1', '5'],
+      breakfast: ['1', '4'],
       lunch: ['1', '3'],
       dinner: ['1', '2'],
       snacks: ['1', '3'],
       needsSupplements: 'no',
       supplements: [],
-      drinks: ['1', '2'],
-      sugarHabit: 'low',
-      oilHabit: 'low',
+      drinks: ['1', '4'],
       avoid: '',
       selectedPlan: '3m',
       isPaid: false,
@@ -256,6 +248,8 @@
         height: Number(state.height) || 175,
         weight: Number(state.weight) || 75,
         targetWeight: Number(state.targetWeight) || Number(state.weight) || 75,
+        sleepHours: state.sleepHours || '7-8h',
+        currentWater: state.currentWater || 'medium',
         goal: state.goal || 'loss',
         location: state.location || 'home',
         barriers: Array.isArray(state.barriers) ? state.barriers : ['none'],
@@ -419,31 +413,17 @@
           plateType: 'canjeero_eggs',
           baseGrams: 120,
           proteinGrams: 110,
-          kcalPer100g: 170,
+          kcalPer100g: 172,
           pPct: 0.28,
           cPct: 0.48,
           fPct: 0.24,
           unitType: 'canjeero',
-          title: 'Canjeero Qamadi (La Doorbido) + Hilib / Beer / Ukun',
-          ingredients: ['Canjeero qamadi ah', 'Hilib / Beer / Ukun', 'Khudaar cusub'],
-          desc: 'Qamadi dhammaystiran oo fiber leh + borotiin nadiif ah'
+          title: 'Canjeero (Qamadi ama Bur) + Ukun / Beer / Hilib',
+          ingredients: ['Canjeero qamadi (la doorbido) ama bur', 'Ukun / Beer / Hilib', 'Khudaar cusub'],
+          desc: 'Quraac Soomaali ah oo borotiin nadiif ah & tamar dheellitiran leh'
         },
         {
           id: '2',
-          plateType: 'canjeero_eggs',
-          baseGrams: 110,
-          proteinGrams: 100,
-          kcalPer100g: 185,
-          pPct: 0.26,
-          cPct: 0.49,
-          fPct: 0.25,
-          unitType: 'canjeero',
-          title: 'Canjeero Bur Caadi Ah + Hilib / Beer / Ukun',
-          ingredients: ['Canjeero bur caadi ah', 'Hilib / Beer / Ukun', 'Khudaar'],
-          desc: 'Haddii canjeero bur caadi ah la helo — garaamka waa la qiyaasaa'
-        },
-        {
-          id: '3',
           plateType: 'bread_eggs',
           baseGrams: 75,
           proteinGrams: 110,
@@ -452,26 +432,12 @@
           cPct: 0.45,
           fPct: 0.26,
           unitType: 'bread',
-          title: 'Rooti Qamadi (La Doorbido) + Ukun / Hilib / Beer',
-          ingredients: ['Rooti qamadi ah', 'Ukun / Hilib / Beer', 'Khudaar'],
-          desc: 'Rooti qamadi oo nafaqo leh + il borotiin oo dhergisa'
+          title: 'Rooti (Qamadi ama Bur) + Ukun / Beer / Hilib',
+          ingredients: ['Rooti qamadi (la doorbido) ama bur', 'Ukun / Beer / Hilib', 'Khudaar'],
+          desc: 'Rooti qiyaasan oo lala cuno borotiin dhergiya'
         },
         {
-          id: '4',
-          plateType: 'bread_eggs',
-          baseGrams: 65,
-          proteinGrams: 100,
-          kcalPer100g: 205,
-          pPct: 0.27,
-          cPct: 0.47,
-          fPct: 0.26,
-          unitType: 'bread',
-          title: 'Rooti Bur Caadi Ah + Ukun / Hilib / Beer',
-          ingredients: ['Rooti bur caadi ah', 'Ukun / Hilib / Beer', 'Khudaar'],
-          desc: 'Rooti bur caadi ah oo xaddigiisa lagu saxo yoolka qofka'
-        },
-        {
-          id: '5',
+          id: '3',
           plateType: 'beans_plate',
           baseGrams: 150,
           proteinGrams: 50,
@@ -480,26 +446,12 @@
           cPct: 0.55,
           fPct: 0.20,
           unitType: 'cup',
-          title: 'Digir ama Fuul (Maraq Ahaan) + Rooti/Canjeero Qamadi',
+          title: 'Digir ama Fuul (Maraq) + Canjeero / Rooti',
           ingredients: ['Digir ama Fuul maraq leh', 'Rooti/Canjeero qamadi', 'Liin & khudaar'],
-          desc: 'Maraq digir ama fuul ah oo borotiin iyo dhergi leh'
+          desc: 'Qani ku ah faybar & borotiin dabiici ah oo caloosha dhergiya'
         },
         {
-          id: '6',
-          plateType: 'liver_plate',
-          baseGrams: 125,
-          proteinGrams: 90,
-          kcalPer100g: 165,
-          pPct: 0.36,
-          cPct: 0.36,
-          fPct: 0.28,
-          unitType: 'plate',
-          title: 'Beer ama Hilib + Canjeero/Rooti Qamadi',
-          ingredients: ['Beer ama Hilib saliid yar leh', 'Canjeero/Rooti qamadi', 'Khudaar'],
-          desc: 'Qani ku ah birta (Iron) iyo borotiinka subaxda'
-        },
-        {
-          id: '7',
+          id: '4',
           plateType: 'oats_bowl',
           baseGrams: 80,
           proteinGrams: 200,
@@ -510,10 +462,10 @@
           unitType: 'cup',
           title: 'Oats + Caano + Miro (Fruit)',
           ingredients: ['Oats', 'Caano', 'Miro (tufaax, muus, cambe)'],
-          desc: 'Quraac degdeg ah oo tamar iyo nafaqo isku wadata'
+          desc: 'Quraac degdeg ah oo tamar iyo faybar isku wadata'
         },
         {
-          id: '8',
+          id: '5',
           plateType: 'shake_plate',
           baseGrams: 220,
           proteinGrams: 80,
@@ -522,9 +474,9 @@
           cPct: 0.42,
           fPct: 0.26,
           unitType: 'cup',
-          title: 'Caano + Miro (Fruit) + Ukun la kariyey',
-          ingredients: ['Caano', 'Miro (fruit)', 'Ukun la kariyey'],
-          desc: 'Quraac khafiif ah oo nafaqo leh'
+          title: 'Caano + Ukun La Kariyey + Miro',
+          ingredients: ['Caano', 'Ukun la kariyey', 'Miro (fruit)'],
+          desc: 'Quraac khafiif ah oo borotiin sare leh'
         }
       ],
       lunch: [
@@ -572,20 +524,6 @@
         },
         {
           id: '4',
-          plateType: 'soor_chicken',
-          baseGrams: 150,
-          proteinGrams: 140,
-          kcalPer100g: 152,
-          pPct: 0.32,
-          cPct: 0.44,
-          fPct: 0.24,
-          unitType: 'bread',
-          title: 'Rooti Qamadi / Bur + Digaag / Kalluun / Hilib + Saladh',
-          ingredients: ['Rooti qamadi/bur', 'Digaag / Kalluun / Hilib', 'Khudaar & maraq'],
-          desc: 'Qado fudud oo nafaqo leh'
-        },
-        {
-          id: '5',
           plateType: 'potato_chicken',
           baseGrams: 160,
           proteinGrams: 150,
@@ -594,15 +532,16 @@
           cPct: 0.42,
           fPct: 0.22,
           unitType: 'plate',
-          title: 'Khudaar (Baradho/Karooto/Kaabash) + Digaag / Kalluun',
+          title: 'Khudaar (Baradho/Karooto/Kaabash) + Digaag / Kalluun + Saladh',
           ingredients: ['Khudaar & suugo/maraq', 'Digaag / Kalluun', 'Saladh'],
-          desc: 'Khudaar badan iyo borotiin nadiif ah'
+          desc: 'Khudaar badan iyo borotiin nadiif ah oo kalooriyo yar'
         }
       ],
       dinner: [
         {
           id: '1',
           isHeavy: false,
+          plateType: 'light_chicken',
           baseGrams: 120,
           proteinGrams: 120,
           kcalPer100g: 118,
@@ -617,6 +556,7 @@
         {
           id: '2',
           isHeavy: false,
+          plateType: 'bread_eggs',
           baseGrams: 95,
           proteinGrams: 60,
           kcalPer100g: 162,
@@ -631,34 +571,22 @@
         {
           id: '3',
           isHeavy: false,
-          baseGrams: 130,
-          proteinGrams: 150,
-          kcalPer100g: 128,
-          pPct: 0.28,
-          cPct: 0.50,
+          plateType: 'oats_bowl',
+          baseGrams: 100,
+          proteinGrams: 170,
+          kcalPer100g: 120,
+          pPct: 0.26,
+          cPct: 0.52,
           fPct: 0.22,
           unitType: 'cup',
-          title: 'Digir / Misir / Fuul Yar + Maraq Khafiif Ah + Caano',
-          ingredients: ['Digir/Misir/Fuul yar', 'Maraq khafiif ah', 'Caano'],
+          title: 'Oats + Caano ama Maraq Digir/Misir Khafiif ah',
+          ingredients: ['Oats / Digir khafiif ah', 'Caano ama maraq', 'Miro yar'],
           desc: 'Casho fudud oo dheefshiidka habeenkii u roon'
         },
         {
           id: '4',
-          isHeavy: false,
-          baseGrams: 70,
-          proteinGrams: 200,
-          kcalPer100g: 115,
-          pPct: 0.24,
-          cPct: 0.54,
-          fPct: 0.22,
-          unitType: 'cup',
-          title: 'Oats + Caano (Casho Fudud)',
-          ingredients: ['Oats qiyaas leh', 'Caano', 'Miro yar'],
-          desc: 'Casho fudud oo ku habboon habeenkii'
-        },
-        {
-          id: '5',
           isHeavy: true,
+          plateType: 'rice_chicken',
           baseGrams: 140,
           proteinGrams: 140,
           kcalPer100g: 150,
@@ -671,8 +599,9 @@
           desc: 'Casho buuxda oo sida qadada oo kale ah'
         },
         {
-          id: '6',
+          id: '5',
           isHeavy: true,
+          plateType: 'qamadi_camel',
           baseGrams: 145,
           proteinGrams: 140,
           kcalPer100g: 144,
@@ -700,9 +629,9 @@
           baseGrams: 20,
           proteinGrams: 5,
           kcalPer100g: 580,
-          title: 'Lawska & Miraha Qallalan (Peanuts, Almonds, Chia Seeds)',
+          title: 'Lawska & Miraha Qallalan (Peanuts, Almonds, Chia)',
           ingredients: ['Lawska / Chia seeds'],
-          desc: 'Garaamka waxaa loo xaddidaa miisaan dhimis, loona kordhiyaa miisaan kordhin'
+          desc: 'Garaamka waa la xaddidaa miisaan dhimis, waana la kordhiyaa miisaan kordhin'
         },
         {
           id: '3',
@@ -718,25 +647,16 @@
           baseGrams: 200,
           proteinGrams: 7,
           kcalPer100g: 58,
-          title: 'Caano ama Laban / Caano-boorre',
+          title: 'Caano / Laban / Suusac',
           ingredients: ['Caano ama laban'],
           desc: 'Cunto fudud oo nafaqo leh'
-        },
-        {
-          id: '5',
-          baseGrams: 50,
-          proteinGrams: 6,
-          kcalPer100g: 120,
-          title: 'Oats Yar',
-          ingredients: ['Oats qiyaas yar'],
-          desc: 'Snack fudud oo tamar deggan bixiya'
         },
         {
           id: '6',
           baseGrams: 0,
           proteinGrams: 0,
           kcalPer100g: 0,
-          title: 'Ma cuno snacks / 3-da waqti oo keliya ayaa igu filan',
+          title: 'Ma cuno snacks (3-da waqti oo keliya)',
           ingredients: ['3 waqti oo keliya'],
           desc: 'Jadwal ku eeg 3-da waqti ee aasaasiga ah'
         }
@@ -744,15 +664,6 @@
       drinks: [
         {
           id: '1',
-          baseGrams: 300,
-          proteinGrams: 0,
-          kcalPer100g: 0,
-          title: 'Biyo (Maalin kasta)',
-          ingredients: ['Biyo nadiif ah'],
-          desc: 'Aasaaska caafimaadka iyo fuuq-bax la’aanta'
-        },
-        {
-          id: '2',
           baseGrams: 200,
           proteinGrams: 0,
           kcalPer100g: 15,
@@ -761,39 +672,30 @@
           desc: 'Xaddiga sonkorta/koobabka waxaa loo saxaa yoolkaaga'
         },
         {
-          id: '3',
+          id: '2',
           baseGrams: 200,
           proteinGrams: 3,
           kcalPer100g: 28,
-          title: 'Qaxwo / Coffee (Soomaali, Madow, Cappuccino, Latte)',
+          title: 'Qaxwo / Coffee (Soomaali, Madow, Latte)',
           ingredients: ['Qaxwo / Coffee'],
           desc: 'Waxaa lagu xisaabiyaa kafeeyinka, caanaha, iyo sonkorta'
         },
         {
+          id: '3',
+          baseGrams: 250,
+          proteinGrams: 4,
+          kcalPer100g: 42,
+          title: 'Casiir & Smoothie Dabiici Ah (Miro / Sinjibiil / Liin)',
+          ingredients: ['Miro & khudaar dabiici ah'],
+          desc: 'Qiyaas sonkor yar marka miisaan la dhimayo; nafaqo leh marka la kordhinayo'
+        },
+        {
           id: '4',
-          baseGrams: 250,
-          proteinGrams: 12,
-          kcalPer100g: 68,
-          title: 'Fruit La Shiiday (Smoothie / Blended Fruit)',
-          ingredients: ['Miro la shiiday', 'Biyo/Caano'],
-          desc: 'Qiyaas yar oo aan sonkor badan lahayn marka miisaan la dhimayo; qani ah marka la kordhinayo'
-        },
-        {
-          id: '5',
-          baseGrams: 250,
-          proteinGrams: 2,
-          kcalPer100g: 22,
-          title: 'Casiir Miro & Khudaar / Infusions (Sinjibiil, Qorfe, Turmeric, Liin)',
-          ingredients: ['Casiir / Infusion dabiici ah'],
-          desc: 'Cabitaan dabiici ah oo nafaqo leh'
-        },
-        {
-          id: '6',
           baseGrams: 250,
           proteinGrams: 8,
           kcalPer100g: 56,
-          title: 'Caano / Laban / Caano-boorre / Suusac',
-          ingredients: ['Caano / Laban'],
+          title: 'Caano / Laban / Suusac',
+          ingredients: ['Caano / Laban / Suusac'],
           desc: 'Caano ama laban/suusac qiyaas leh'
         }
       ]
@@ -1321,24 +1223,48 @@
       `;
     }
 
-    function renderDrinksAndHabitsStep() {
+    function renderDinnerAndSnacksStep() {
       const m = calculateScienceMetrics();
-      const goalNote = isLossOrLeanGoal()
-        ? `Yoolkaaga (${getGoalDisplayTitle(state.goal)}): Garaamka fruit la shiiday waa la xaddidayaa, sonkorta shaaha/coffee-ga waa la dhimayaa, biyaha (${m.waterLiters}) iyo borotiinka ayaa la xoojinayaa.`
-        : `Yoolkaaga (${getGoalDisplayTitle(state.goal)}): Caanaha/labanka, iyo fruit la shiiday waxaa loo adeegsanayaa kalooriyo iyo borotiin dheeraad ah oo nafaqo leh.`;
+      const dinnerOpts = isHeavyDinnerBlocked()
+        ? mealDatabase.dinner.filter(item => !item.isHeavy)
+        : mealDatabase.dinner;
+      const heavyBlocked = isHeavyDinnerBlocked();
+      const validDinnerIds = (state.dinner || []).filter(id => dinnerOpts.some(o => o.id === id));
+      const snackOpts = mealDatabase.snacks || [];
+      const validSnackIds = (state.snacks || []).filter(id => snackOpts.some(o => o.id === id));
 
       return `
-        <div class="mb-4 p-3.5 rounded-2xl bg-emeraldBrand/10 border border-emeraldBrand/35 text-xs text-offWhite/90 leading-relaxed">
-          <strong class="text-emeraldBrand">Is-waafajinta Cabitaannada &amp; Yoolkaaga:</strong> ${goalNote}
+        <div class="mb-4 p-3 rounded-2xl bg-navy border border-offWhite/15">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-emeraldBrand mb-2">
+            1. Nooca Cashada Habeenkii:
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" data-dinner-pref="light"
+              class="dinner-pref-btn py-2.5 px-3 rounded-xl border text-left text-xs font-bold transition ${heavyBlocked ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navyLight border-offWhite/15 text-offWhite/70'}">
+              Cunto Fudud Kaliya
+              <span class="block text-[10px] font-normal text-offWhite/65">Cuntada culus waa laga reebay</span>
+            </button>
+            <button type="button" data-dinner-pref="normal"
+              class="dinner-pref-btn py-2.5 px-3 rounded-xl border text-left text-xs font-bold transition ${!heavyBlocked ? 'bg-amberBrand/20 border-amberBrand text-offWhite' : 'bg-navyLight border-offWhite/15 text-offWhite/70'}">
+              Sida Qadada Oo Kale
+              <span class="block text-[10px] font-normal text-offWhite/65">Bariis, baasto, hilib, iwm.</span>
+            </button>
+          </div>
+          ${heavyBlocked ? `
+            <p class="mt-2 text-[11px] text-amberBrand font-semibold">
+              Fiiro gaar ah: Yoolkaaga ama xaaladdaada darteed cunto fudud ayaa habeenkii kuu fiican.
+            </p>
+          ` : ''}
         </div>
 
         <div class="mb-5">
-          <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
-            1. Cabitaannada, Shaaha, Qaxwaha, Coffee &amp; Fruit La Shiiday
+          <div class="flex items-center justify-between text-xs font-bold text-emeraldBrand mb-2">
+            <span>2. Cuntada Cashada</span>
+            <span class="text-amberBrand">La doortay: ${validDinnerIds.length}</span>
           </div>
-          <div class="space-y-2.5">
-            ${mealDatabase.drinks.map((item, idx) => {
-              const isChecked = state.drinks.includes(item.id);
+          <div class="space-y-2">
+            ${dinnerOpts.map((item, idx) => {
+              const isChecked = validDinnerIds.includes(item.id);
               const cardStyle = isChecked
                 ? 'bg-emeraldBrand/15 border-emeraldBrand text-offWhite'
                 : 'bg-navy border-offWhite/15 text-offWhite/90 hover:border-emeraldBrand/60';
@@ -1346,11 +1272,9 @@
                 ? 'bg-emeraldBrand border-emeraldBrand text-navy'
                 : 'bg-transparent border-offWhite/35 text-transparent';
               return `
-                <button type="button" data-meal="drinks" data-id="${escapeAttr(item.id)}"
-                  class="multi-meal-btn w-full text-left p-3.5 rounded-2xl border-2 transition flex items-start gap-3 ${cardStyle}">
-                  <span class="w-6 h-6 rounded-md border-2 flex items-center justify-center font-extrabold text-xs shrink-0 mt-0.5 ${checkStyle}">
-                    ✓
-                  </span>
+                <button type="button" data-meal="dinner" data-id="${escapeAttr(item.id)}"
+                  class="multi-meal-btn w-full text-left p-3 rounded-2xl border-2 transition flex items-start gap-3 ${cardStyle}">
+                  <span class="w-6 h-6 rounded-md border-2 flex items-center justify-center font-extrabold text-xs shrink-0 mt-0.5 ${checkStyle}">✓</span>
                   <span class="block">
                     <span class="block font-bold text-xs sm:text-sm">${idx + 1}. ${item.title}</span>
                     <span class="block text-[11px] text-offWhite/65 mt-0.5">${item.desc}</span>
@@ -1361,54 +1285,44 @@
           </div>
         </div>
 
-        <div class="mb-5 pt-4 border-t border-offWhite/15 space-y-4">
-          <div>
-            <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
-              2. Sonkorta Shaaha / Qaxwaha / Cabitaannada
-            </div>
-            <div class="grid grid-cols-2 gap-2">
-              ${[
-                { id: 'none', label: 'Sonkor la’aan (Zero)' },
-                { id: 'low', label: 'Yar / Beddel (Malab/Stevia)' },
-                { id: 'medium', label: 'Dhexdhexaad' },
-                { id: 'high', label: 'Badan (Waa la dhimi)' }
-              ].map(opt => `
-                <button type="button" data-field="sugarHabit" data-val="${opt.id}" data-auto="0"
-                  class="single-opt-btn p-2.5 rounded-xl border text-xs font-bold text-left transition ${state.sugarHabit === opt.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
-                  ${opt.label}
-                </button>
-              `).join('')}
-            </div>
+        <div class="pt-4 border-t border-offWhite/15 mb-4">
+          <div class="flex items-center justify-between text-xs font-bold text-amberBrand mb-2">
+            <span>3. Cuntooyinka Fudud (Snacks — Ikhtiyaari)</span>
+            <span>${m.snackDrinkCalories > 0 ? m.snackDrinkCalories + ' kcal/m' : '3 waqti kaliya'}</span>
           </div>
-
-          <div>
-            <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
-              3. Saliidda Cunto-Karinta
-            </div>
-            <div class="grid grid-cols-3 gap-2">
-              ${[
-                { id: 'low', label: 'Saliid Yar' },
-                { id: 'medium', label: 'Dhexdhexaad' },
-                { id: 'high', label: 'Badan (La xaddid)' }
-              ].map(opt => `
-                <button type="button" data-field="oilHabit" data-val="${opt.id}" data-auto="0"
-                  class="single-opt-btn p-2.5 rounded-xl border text-xs font-bold text-center transition ${state.oilHabit === opt.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
-                  ${opt.label}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            ${snackOpts.map(item => {
+              const isChecked = validSnackIds.includes(item.id);
+              const cardStyle = isChecked
+                ? 'bg-emeraldBrand/15 border-emeraldBrand text-offWhite'
+                : 'bg-navy border-offWhite/15 text-offWhite/85 hover:border-emeraldBrand/60';
+              const checkStyle = isChecked
+                ? 'bg-emeraldBrand border-emeraldBrand text-navy'
+                : 'bg-transparent border-offWhite/35 text-transparent';
+              return `
+                <button type="button" data-meal="snacks" data-id="${escapeAttr(item.id)}"
+                  class="multi-meal-btn text-left p-3 rounded-xl border-2 transition flex items-start gap-2.5 ${cardStyle}">
+                  <span class="w-5 h-5 rounded border-2 flex items-center justify-center font-extrabold text-[10px] shrink-0 mt-0.5 ${checkStyle}">✓</span>
+                  <span class="block">
+                    <span class="block font-bold text-xs">${item.title}</span>
+                    <span class="block text-[10px] text-offWhite/60 mt-0.5">${item.desc}</span>
+                  </span>
                 </button>
-              `).join('')}
-            </div>
+              `;
+            }).join('')}
           </div>
         </div>
 
         <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
         <div class="flex gap-3">
           <button type="button" id="btnBack" class="w-1/3 py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
-          <button type="button" id="btnNextSnacksDrinks" class="w-2/3 py-3.5 px-5 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold transition">Sii wad →</button>
+          <button type="button" id="btnNextDinnerSnacks" class="w-2/3 py-3.5 px-5 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold transition">Sii wad →</button>
         </div>
       `;
     }
 
-    function renderSupplementsStep() {
+    function renderPreferencesFinalStep() {
+      const m = calculateScienceMetrics();
       const targetList = getTargetSupplements();
       const selectedSupps = getSelectedSupplements();
       const totalGrams = selectedSupps.reduce((sum, s) => sum + s.dailyGrams, 0);
@@ -1417,75 +1331,150 @@
       const isFemaleMaternal = state.gender === 'dumar' && (state.femaleStatus === 'pregnant' || state.femaleStatus === 'breastfeeding');
 
       return `
-        <div class="mb-4 p-3.5 rounded-2xl bg-emeraldBrand/10 border border-emeraldBrand/35 text-xs text-offWhite/90 leading-relaxed">
-          <strong class="text-emeraldBrand">${isFemaleMaternal ? 'Talo Gaar Ah (Hooyada):' : 'Supplements & Yoolkaaga (' + escapeHtmlText(getGoalDisplayTitle(state.goal)) + '):'}</strong>
-          ${isFemaleMaternal
-            ? 'Supplements-ka waxaa laga sifeeyey wax kasta oo kiciya wadnaha ama aan ku habboonayn uurka/nuujinta — kaliya kuwa ammaanka ah ayaa laguu soo bandhigay.'
-            : 'Supplements-ku waa ikhtiyaar (lagama maarmaan ma aha). Haddii aad doorato "Haa", garaamka maalinlaha ah ee aad doorato waxaa lagu dari doonaa xisaabta cuntadaada.'}
-        </div>
-
-        <div class="space-y-2.5 mb-4">
-          ${renderSingleOption('needsSupplements', 'no', '1', 'Maya — Cunto Dabiici Ah Kaliya', 'Supplements uma baahni, 3-da waqti & cunto dabiici ah ayaa igu filan', state.needsSupplements === 'no', false)}
-          ${renderSingleOption('needsSupplements', 'yes', '2', 'Haa — Waxaan Rabaa Supplements', 'Tusi supplements-ka ku fiican yoolkayga si garaamka maalintii loogu daro', state.needsSupplements === 'yes', false)}
-        </div>
-
-        ${state.needsSupplements === 'yes' ? `
-          <div class="pt-4 border-t border-offWhite/15 mb-4">
-            <div class="flex items-center justify-between text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2.5">
-              <span>Supplements-ka Ku Habboon Yoolkaaga</span>
-              <span>${selectedSupps.length} La Doortay</span>
-            </div>
-
-            <div class="space-y-2.5 mb-3">
-              ${targetList.map((item, idx) => {
-                const isChecked = state.supplements.includes(item.id);
-                const cardStyle = isChecked
-                  ? 'bg-emeraldBrand/15 border-emeraldBrand text-offWhite'
-                  : 'bg-navy border-offWhite/15 text-offWhite/90 hover:border-emeraldBrand/60';
-                const checkStyle = isChecked
-                  ? 'bg-emeraldBrand border-emeraldBrand text-navy'
-                  : 'bg-transparent border-offWhite/35 text-transparent';
-                const macroBadges = [
-                  item.portionLabel,
-                  item.kcal > 0 ? `${item.kcal} kcal` : null,
-                  item.proteinG > 0 ? `+${item.proteinG}g Borotiin` : null,
-                  item.carbsG > 0 ? `+${item.carbsG}g Carbs` : null,
-                  item.fiberG > 0 ? `+${item.fiberG}g Fiber` : null
-                ].filter(Boolean).join(' • ');
-                return `
-                  <button type="button" data-supp-id="${escapeAttr(item.id)}"
-                    class="supp-opt-btn w-full text-left p-3.5 rounded-2xl border-2 transition flex items-start gap-3 ${cardStyle}">
-                    <span class="w-6 h-6 rounded-md border-2 flex items-center justify-center font-extrabold text-xs shrink-0 mt-0.5 ${checkStyle}">
-                      ✓
-                    </span>
-                    <span class="block">
-                      <span class="block font-bold text-xs sm:text-sm">${idx + 1}. ${escapeHtmlText(item.title)}</span>
-                      <span class="block text-[11px] font-extrabold text-emeraldBrand mt-0.5">${escapeHtmlText(macroBadges)}</span>
-                      <span class="block text-[11px] text-offWhite/65 mt-0.5">${escapeHtmlText(item.desc)}</span>
-                    </span>
-                  </button>
-                `;
-              }).join('')}
-            </div>
-
-            <div class="p-3 rounded-xl bg-navy border border-amberBrand/40 text-xs flex flex-wrap items-center justify-between gap-2">
-              <span class="font-bold text-offWhite/85">Wadarta Garaamka Maalintii Lagu Darayo:</span>
-              <span class="font-extrabold text-amberBrand">${totalGrams}g/maalin ${totalKcal > 0 ? `• ${totalKcal} kcal` : ''} ${totalProt > 0 ? `• +${totalProt}g Borotiin` : ''}</span>
-            </div>
+        <div class="mb-4 p-4 rounded-2xl bg-gradient-to-br from-emeraldBrand/15 to-navy border border-emeraldBrand/45">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand">
+              Baahidaada Biyaha Maalinlaha Ah (Hydration Plan)
+            </span>
+            <span class="px-2.5 py-0.5 rounded-full bg-emeraldBrand text-navy font-extrabold text-xs">
+              ${m.waterLiters} / maalin
+            </span>
           </div>
-        ` : ''}
+          <p class="text-xs text-offWhite/90 leading-relaxed">
+            Miisaankaaga (${m.weightKg}kg) iyo tababarkaaga darteed waxaad u baahan tahay <strong>${m.waterLiters} oo biyo nadiif ah</strong> maalin kasta (<strong>~${m.waterGlasses} koob oo 250ml ah</strong> ama <strong>~${m.waterBottles500ml} dhalo yar oo 500ml ah</strong>).
+          </p>
+          <p class="text-[11px] text-amberBrand font-semibold mt-1.5">
+            ${escapeHtmlText(m.waterGapAdvice)}
+          </p>
+        </div>
+
+        <div class="mb-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="p-3.5 rounded-2xl bg-navy border border-amberBrand/35">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="text-[11px] font-extrabold uppercase tracking-wider text-amberBrand">
+                Xadka Sonkorta (Cilmi Ahaan)
+              </span>
+              <span class="px-2 py-0.5 rounded-full bg-amberBrand/20 text-amberBrand font-extrabold text-[10px]">
+                ${escapeHtmlText(m.sugarLimitShort)}
+              </span>
+            </div>
+            <p class="text-[11px] text-offWhite/85 leading-relaxed">
+              ${escapeHtmlText(m.sugarAdvice)}
+            </p>
+          </div>
+
+          <div class="p-3.5 rounded-2xl bg-navy border border-emeraldBrand/35">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="text-[11px] font-extrabold uppercase tracking-wider text-emeraldBrand">
+                Saliidda Karinta (Cilmi Ahaan)
+              </span>
+              <span class="px-2 py-0.5 rounded-full bg-emeraldBrand/20 text-emeraldBrand font-extrabold text-[10px]">
+                ${escapeHtmlText(m.oilLimitShort)}
+              </span>
+            </div>
+            <p class="text-[11px] text-offWhite/85 leading-relaxed">
+              ${escapeHtmlText(m.oilAdvice)}
+            </p>
+          </div>
+        </div>
+
+        <div class="mb-5">
+          <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
+            1. Cabitaannada Aad Isticmaasho (Biyo waa lama huraan!)
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            ${mealDatabase.drinks.map((item, idx) => {
+              const isChecked = state.drinks.includes(item.id);
+              const cardStyle = isChecked
+                ? 'bg-emeraldBrand/15 border-emeraldBrand text-offWhite'
+                : 'bg-navy border-offWhite/15 text-offWhite/90 hover:border-emeraldBrand/60';
+              const checkStyle = isChecked
+                ? 'bg-emeraldBrand border-emeraldBrand text-navy'
+                : 'bg-transparent border-offWhite/35 text-transparent';
+              return `
+                <button type="button" data-meal="drinks" data-id="${escapeAttr(item.id)}"
+                  class="multi-meal-btn text-left p-3 rounded-xl border-2 transition flex items-start gap-2.5 ${cardStyle}">
+                  <span class="w-5 h-5 rounded border-2 flex items-center justify-center font-extrabold text-[10px] shrink-0 mt-0.5 ${checkStyle}">✓</span>
+                  <span class="block">
+                    <span class="block font-bold text-xs">${idx + 1}. ${item.title}</span>
+                    <span class="block text-[10px] text-offWhite/60 mt-0.5">${item.desc}</span>
+                  </span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="mb-5 pt-4 border-t border-offWhite/15">
+          <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
+            2. Supplements (Kaabista Nafaqada — Ikhtiyaari)
+          </div>
+          <div class="grid grid-cols-2 gap-2 mb-3">
+            ${renderSingleOption('needsSupplements', 'no', '1', 'Maya — Cunto Dabiici Ah', 'Uma baahni supplements', state.needsSupplements === 'no', false)}
+            ${renderSingleOption('needsSupplements', 'yes', '2', 'Haa — Ku Dar Supplements', isFemaleMaternal ? 'Kuwa ammaan u ah hooyada' : 'Ku dar kuwa yoolkayga', state.needsSupplements === 'yes', false)}
+          </div>
+
+          ${state.needsSupplements === 'yes' ? `
+            <div class="p-3.5 rounded-2xl bg-navy border border-offWhite/15 space-y-2">
+              <div class="flex items-center justify-between text-[11px] font-bold text-emeraldBrand">
+                <span>Supplements Ku Habboon Yoolkaaga</span>
+                <span>${selectedSupps.length} La Doortay</span>
+              </div>
+              <div class="space-y-2">
+                ${targetList.map((item, idx) => {
+                  const isChecked = state.supplements.includes(item.id);
+                  const cardStyle = isChecked
+                    ? 'bg-emeraldBrand/15 border-emeraldBrand text-offWhite'
+                    : 'bg-navyLight border-offWhite/15 text-offWhite/90 hover:border-emeraldBrand/60';
+                  const checkStyle = isChecked
+                    ? 'bg-emeraldBrand border-emeraldBrand text-navy'
+                    : 'bg-transparent border-offWhite/35 text-transparent';
+                  const macroBadges = [
+                    item.portionLabel,
+                    item.kcal > 0 ? `${item.kcal} kcal` : null,
+                    item.proteinG > 0 ? `+${item.proteinG}g Borotiin` : null,
+                    item.fiberG > 0 ? `+${item.fiberG}g Fiber` : null
+                  ].filter(Boolean).join(' • ');
+                  return `
+                    <button type="button" data-supp-id="${escapeAttr(item.id)}"
+                      class="supp-opt-btn w-full text-left p-3 rounded-xl border transition flex items-start gap-2.5 ${cardStyle}">
+                      <span class="w-5 h-5 rounded border-2 flex items-center justify-center font-extrabold text-[10px] shrink-0 mt-0.5 ${checkStyle}">✓</span>
+                      <span class="block">
+                        <span class="block font-bold text-xs">${idx + 1}. ${escapeHtmlText(item.title)}</span>
+                        <span class="block text-[10px] font-bold text-emeraldBrand mt-0.5">${escapeHtmlText(macroBadges)}</span>
+                      </span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+              ${selectedSupps.length > 0 ? `
+                <div class="text-[11px] font-bold text-amberBrand pt-1">
+                  Wadarta: ${totalGrams}g/maalin ${totalKcal > 0 ? `• ${totalKcal} kcal` : ''} ${totalProt > 0 ? `• +${totalProt}g Borotiin` : ''}
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="mb-4 pt-4 border-t border-offWhite/15">
+          <label for="avoidInp" class="block text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
+            3. Cuntooyinka Aad Ka Fogaato / Xasaasiyadda (Ikhtiyaari)
+          </label>
+          <textarea id="avoidInp" rows="2" placeholder="Tusaale: Sonkor cad, caano, baasto, cabitaanno macaan..."
+            class="w-full bg-navy border-2 border-offWhite/15 focus:border-emeraldBrand rounded-2xl p-3 text-offWhite text-xs sm:text-sm outline-none">${escapeHtmlText(state.avoid)}</textarea>
+        </div>
 
         <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
         <div class="flex gap-3">
           <button type="button" id="btnBack" class="w-1/3 py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
-          <button type="button" id="btnNextSupplements" class="w-2/3 py-3.5 px-5 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold transition">Sii wad →</button>
+          <button type="button" id="btnFinish" class="w-2/3 py-3.5 px-5 rounded-2xl bg-amberBrand hover:bg-amber-400 text-navy font-extrabold transition shadow-lg">Soo Saar Qorshahayga →</button>
         </div>
       `;
     }
 
     const steps = [
       {
-        tag: 'Bilowga Cilmiyeysan • 1/14',
+        tag: 'Bilowga Cilmiyeysan • 1/11',
         title: 'Geli magacaaga & dooro jinsigaaga si buuggaaga PDF loo diyaariyo',
         sub: 'Xirmooyinka FitPlan: Hal Bil ($5) • 3 Bilood ($10) • 6 Bilood ($15). Magacaaga iyo xogtaadu waxay ka soo muuqan doonaan bogga hore (Cover Page).',
         render: () => `
@@ -1505,7 +1494,7 @@
                 </div>
               </div>
               <span class="text-[11px] font-extrabold px-3 py-1 rounded-full bg-emeraldBrand/15 text-emeraldBrand border border-emeraldBrand/40">
-                Cover + Cunto + Jimicsi + Liiska Suuqa
+                Cover + Cunto + Biyo + Jimicsi
               </span>
             </div>
 
@@ -1528,7 +1517,7 @@
             </div>
 
             <p class="text-xs text-offWhite/75 leading-relaxed">
-              Buuggaaga PDF-ka ah wuxuu ku salaysan yahay <strong>xisaab cilmiyeysan (BMR, TDEE, BMI &amp; Fiber)</strong>, garaam &amp; cabbir koob/qaaddo, tababar bil kasta sii horumaraya, iyo liiska suuqa.
+              Buuggaaga PDF-ka ah wuxuu ku salaysan yahay <strong>xisaab cilmiyeysan (BMR, TDEE, BMI, Biyo &amp; Fiber)</strong>, garaam &amp; cabbir koob/qaaddo, tababar bil kasta sii horumaraya, iyo liiska suuqa.
             </p>
           </div>
 
@@ -1553,8 +1542,8 @@
                 Xaalad caafimaad oo u gaar ah dumarka ma jirtaa?
               </div>
               ${renderSingleOption('femaleStatus', 'none', 'A', 'Xaalad caadi ah', 'Jadwal caadi ah oo ku salaysan yoolkaaga', state.femaleStatus === 'none', false)}
-              ${renderSingleOption('femaleStatus', 'pregnant', 'B', 'Uur leh (Pregnancy)', 'Kalooriyo dheeraad ah + birta (27mg) + jimicsi ammaan ah', state.femaleStatus === 'pregnant', false)}
-              ${renderSingleOption('femaleStatus', 'breastfeeding', 'C', 'Nuujinaysa (Breastfeeding)', 'Tamar & biyo dheeraad ah si caanaha loo ilaaliyo', state.femaleStatus === 'breastfeeding', false)}
+              ${renderSingleOption('femaleStatus', 'pregnant', 'B', 'Uur leh (Pregnancy)', 'Kalooriyo dheeraad ah + birta (27mg) + biyo & jimicsi ammaan ah', state.femaleStatus === 'pregnant', false)}
+              ${renderSingleOption('femaleStatus', 'breastfeeding', 'C', 'Nuujinaysa (Breastfeeding)', 'Tamar & biyo dheeraad ah (+0.6L) si caanaha loo ilaaliyo', state.femaleStatus === 'breastfeeding', false)}
             </div>
           ` : ''}
 
@@ -1562,81 +1551,125 @@
           <button type="button" id="btnNextGender" class="w-full py-4 px-6 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-base transition shadow-lg shadow-emeraldBrand/20">
             Sii wad →
           </button>
+          <button type="button" id="btnBackToOnboarding" class="mt-3 w-full py-2.5 text-xs font-semibold text-offWhite/60 hover:text-offWhite transition">
+            ← Dib ugu noqo hordhaca FitPlan
+          </button>
         `
       },
       {
-        tag: 'Xogta Jirka & BMI • 2/14',
+        tag: 'Xogta Jirka & Biyaha • 2/11',
         title: 'Geli da’da, dhererka, miisaankaaga hadda & bartilmaameedka',
-        sub: 'Xogtan waxay xisaabisaa BMR, BMI, borotiinka saxda ah, iyo waqtiga caafimaad ahaan qaadanaysa yoolkaagu.',
-        render: () => `
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-            <div>
-              <label for="birthYearInput" class="block text-[11px] font-extrabold uppercase tracking-wider text-amberBrand mb-1.5">Sanadka Dhalashada</label>
-              <div class="flex items-center bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-4 py-1">
-                <input type="number" id="birthYearInput" placeholder="1996" min="1950" max="2012" value="${state.birthYear}"
-                  class="w-full bg-transparent text-offWhite text-lg font-extrabold py-2.5 outline-none" />
-                <span class="text-amberBrand font-bold text-xs ml-2">Sanad</span>
+        sub: 'Xogtan waxay xisaabisaa BMR, BMI, borotiinka, iyo inta litir ee biyo ah ee jirkaagu u baahan yahay maalintii.',
+        render: () => {
+          const previewWeight = parseFloat(state.weight);
+          const previewHeight = parseFloat(state.height);
+          const hasPreview = previewWeight >= 35 && previewHeight >= 120;
+          const previewWater = hasPreview
+            ? Math.max(2.0, Math.min(4.5, Math.round(((previewWeight * 0.035) + (state.gender === 'dumar' && state.femaleStatus === 'breastfeeding' ? 0.6 : 0.3)) * 10) / 10))
+            : null;
+          const previewCups = previewWater ? Math.round((previewWater * 1000) / 250) : null;
+
+          return `
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+              <div>
+                <label for="birthYearInput" class="block text-[11px] font-extrabold uppercase tracking-wider text-amberBrand mb-1.5">Sanadka Dhalashada</label>
+                <div class="flex items-center bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-4 py-1">
+                  <input type="number" id="birthYearInput" placeholder="1996" min="1950" max="2012" value="${state.birthYear}"
+                    class="w-full bg-transparent text-offWhite text-lg font-extrabold py-2.5 outline-none" />
+                  <span class="text-amberBrand font-bold text-xs ml-2">Sanad</span>
+                </div>
+              </div>
+              <div>
+                <label for="heightInput" class="block text-[11px] font-extrabold uppercase tracking-wider text-amberBrand mb-1.5">Dhererka (CM)</label>
+                <div class="flex items-center bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-4 py-1">
+                  <input type="number" id="heightInput" placeholder="175" min="120" max="230" value="${state.height}"
+                    class="w-full bg-transparent text-offWhite text-lg font-extrabold py-2.5 outline-none" />
+                  <span class="text-amberBrand font-bold text-xs ml-2">CM</span>
+                </div>
+              </div>
+              <div>
+                <label for="weightInput" class="block text-[11px] font-extrabold uppercase tracking-wider text-amberBrand mb-1.5">Miisaanka Hadda (KG)</label>
+                <div class="flex items-center bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-4 py-1">
+                  <input type="number" id="weightInput" placeholder="85" min="35" max="250" value="${state.weight}"
+                    class="w-full bg-transparent text-offWhite text-lg font-extrabold py-2.5 outline-none" />
+                  <span class="text-amberBrand font-bold text-xs ml-2">KG</span>
+                </div>
+              </div>
+              <div>
+                <label for="targetWeightInput" class="block text-[11px] font-extrabold uppercase tracking-wider text-emeraldBrand mb-1.5">Miisaanka Bartilmaameedka</label>
+                <div class="flex items-center bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-4 py-1">
+                  <input type="number" id="targetWeightInput" placeholder="78" min="35" max="250" value="${state.targetWeight}"
+                    class="w-full bg-transparent text-offWhite text-lg font-extrabold py-2.5 outline-none" />
+                  <span class="text-emeraldBrand font-bold text-xs ml-2">Target KG</span>
+                </div>
               </div>
             </div>
-            <div>
-              <label for="heightInput" class="block text-[11px] font-extrabold uppercase tracking-wider text-amberBrand mb-1.5">Dhererka (CM)</label>
-              <div class="flex items-center bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-4 py-1">
-                <input type="number" id="heightInput" placeholder="175" min="120" max="230" value="${state.height}"
-                  class="w-full bg-transparent text-offWhite text-lg font-extrabold py-2.5 outline-none" />
-                <span class="text-amberBrand font-bold text-xs ml-2">CM</span>
-              </div>
+
+            <div id="liveWaterPreview" class="${hasPreview ? '' : 'hidden '}mb-4 p-3.5 rounded-2xl bg-emeraldBrand/10 border border-emeraldBrand/35 text-xs text-offWhite/90">
+              ${hasPreview ? `<strong class="text-emeraldBrand">Qiyaasta Biyaha Maalintii:</strong> Jirkaaga (${previewWeight}kg) wuxuu u baahan yahay ku dhowaad <strong>${previewWater.toFixed(1)}L biyo</strong> (~${previewCups} koob maalin kasta).` : ''}
             </div>
-            <div>
-              <label for="weightInput" class="block text-[11px] font-extrabold uppercase tracking-wider text-amberBrand mb-1.5">Miisaanka Hadda (KG)</label>
-              <div class="flex items-center bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-4 py-1">
-                <input type="number" id="weightInput" placeholder="85" min="35" max="250" value="${state.weight}"
-                  class="w-full bg-transparent text-offWhite text-lg font-extrabold py-2.5 outline-none" />
-                <span class="text-amberBrand font-bold text-xs ml-2">KG</span>
-              </div>
+
+            <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
+            <div class="flex gap-3">
+              <button type="button" id="btnBack" class="w-1/3 py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
+              <button type="button" id="btnValidateBodyMetrics" class="w-2/3 py-3.5 px-5 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold transition">Sii wad →</button>
             </div>
-            <div>
-              <label for="targetWeightInput" class="block text-[11px] font-extrabold uppercase tracking-wider text-emeraldBrand mb-1.5">Miisaanka Bartilmaameedka</label>
-              <div class="flex items-center bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-4 py-1">
-                <input type="number" id="targetWeightInput" placeholder="78" min="35" max="250" value="${state.targetWeight}"
-                  class="w-full bg-transparent text-offWhite text-lg font-extrabold py-2.5 outline-none" />
-                <span class="text-emeraldBrand font-bold text-xs ml-2">Target KG</span>
-              </div>
-            </div>
-          </div>
-          <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
-          <div class="flex gap-3">
-            <button type="button" id="btnBack" class="w-1/3 py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
-            <button type="button" id="btnValidateBodyMetrics" class="w-2/3 py-3.5 px-5 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold transition">Sii wad →</button>
-          </div>
-        `
+          `;
+        }
       },
       {
-        tag: 'Dhaqdhaqaaqa Shaqada & Khibradda • 3/14',
-        title: 'Sidee buu u eg yahay dhaqdhaqaaqaaga shaqo ee maalinlaha ah?',
-        sub: 'Shaqadaada maalintii (NEAT) waxay saamayn weyn ku leedahay kalooriyada aad gubto xitaa maalmaha aadan jimicsan.',
+        tag: 'Shaqada, Hurdada & Biyaha • 3/11',
+        title: 'Dhaqdhaqaaqaaga shaqo, hurdada habeenkii & biyaha aad cabto',
+        sub: 'Hurdada iyo biyuhu waxay si toos ah u saameeyaan gubashada baruurta, gaajada, iyo soo kabashada murqaha.',
         render: () => `
-          <div class="space-y-2.5 mb-5">
-            ${renderSingleOption('dailyActivity', 'sedentary', '1', 'Fadhi Badan (Xafiis / Baabuur / Guriga)', 'Dhaqdhaqaaq kooban maalinta inteeda badan (NEAT 1.20)', state.dailyActivity === 'sedentary', false)}
-            ${renderSingleOption('dailyActivity', 'light', '2', 'Dhaqdhaqaaq Fudud (Arday / Ganacsi / Socod Yar)', 'Socod dhexdhexaad ah iyo taagnaan qayb ka mid ah maalinta (NEAT 1.32)', state.dailyActivity === 'light', false)}
-            ${renderSingleOption('dailyActivity', 'moderate', '3', 'Dhaqdhaqaaq Joogto Ah (Shaqo Socod Leh)', 'Socod badan iyo hawl maalmeed firfircoon (NEAT 1.45)', state.dailyActivity === 'moderate', false)}
-            ${renderSingleOption('dailyActivity', 'heavy', '4', 'Shaqo Culus / Muruq / Garoon Maalinle Ah', 'Tamar bixinta ugu badan maalintii (NEAT 1.58)', state.dailyActivity === 'heavy', false)}
+          <div class="mb-5">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
+              1. Dhaqdhaqaaqa Shaqada Maalintii (NEAT)
+            </div>
+            <div class="space-y-2">
+              ${renderSingleOption('dailyActivity', 'sedentary', '1', 'Fadhi Badan (Xafiis / Baabuur / Guriga)', 'Dhaqdhaqaaq kooban maalinta inteeda badan', state.dailyActivity === 'sedentary', false)}
+              ${renderSingleOption('dailyActivity', 'light', '2', 'Dhaqdhaqaaq Fudud (Arday / Ganacsi / Socod Yar)', 'Socod dhexdhexaad ah qayb ka mid ah maalinta', state.dailyActivity === 'light', false)}
+              ${renderSingleOption('dailyActivity', 'moderate', '3', 'Dhaqdhaqaaq Joogto Ah (Shaqo Socod Leh)', 'Socod badan iyo hawl maalmeed firfircoon', state.dailyActivity === 'moderate', false)}
+              ${renderSingleOption('dailyActivity', 'heavy', '4', 'Shaqo Culus / Muruq / Garoon Maalinle Ah', 'Tamar bixinta ugu badan maalintii', state.dailyActivity === 'heavy', false)}
+            </div>
+          </div>
+
+          <div class="pt-4 border-t border-offWhite/15 mb-5">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
+              2. Imisa Saac Ayaad Seexataa Habeenkii?
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              ${[
+                { id: '<6h', title: '< 6 Saac', sub: 'Hurdo yar' },
+                { id: '6-7h', title: '6 – 7 Saac', sub: 'Dhexdhexaad' },
+                { id: '7-8h', title: '7 – 8+ Saac', sub: 'Buuxda' }
+              ].map(opt => `
+                <button type="button" data-field="sleepHours" data-val="${opt.id}" data-auto="0"
+                  class="single-opt-btn p-3 rounded-xl border-2 text-center transition ${state.sleepHours === opt.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
+                  <div class="text-xs font-extrabold">${opt.title}</div>
+                  <div class="text-[10px] text-offWhite/65 mt-0.5">${opt.sub}</div>
+                </button>
+              `).join('')}
+            </div>
           </div>
 
           <div class="pt-4 border-t border-offWhite/15 mb-4">
             <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
-              Horay jadwal cunto iyo jimicsi ma u lahayd?
+              3. Biyo Intee Le’eg Ayaad Hadda Cabtaa Maalintii?
             </div>
-            <div class="grid grid-cols-2 gap-2.5 mb-3">
-              ${renderSingleOption('hadPriorPlan', 'no', 'A', 'Maya (Bilow cusub)', 'Jadwal fudud oo tallaabo-tallaabo ah', state.hadPriorPlan === 'no', false)}
-              ${renderSingleOption('hadPriorPlan', 'yes', 'B', 'Haa (Horay u lahaa)', 'Dooro natiijadaadii hore', state.hadPriorPlan === 'yes', false)}
+            <div class="grid grid-cols-3 gap-2">
+              ${[
+                { id: 'low', title: '1 – 3 Koob', sub: '(< 1 Litir)' },
+                { id: 'medium', title: '4 – 6 Koob', sub: '(~1.5 Litir)' },
+                { id: 'high', title: '7+ Koob', sub: '(2+ Litir)' }
+              ].map(opt => `
+                <button type="button" data-field="currentWater" data-val="${opt.id}" data-auto="0"
+                  class="single-opt-btn p-3 rounded-xl border-2 text-center transition ${state.currentWater === opt.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
+                  <div class="text-xs font-extrabold">${opt.title}</div>
+                  <div class="text-[10px] text-offWhite/65 mt-0.5">${opt.sub}</div>
+                </button>
+              `).join('')}
             </div>
-            ${state.hadPriorPlan === 'yes' ? `
-              <div class="p-3.5 rounded-2xl bg-navy border border-amberBrand/40 space-y-2">
-                ${renderSingleOption('priorPlanOutcome', 'succeeded', '1', 'Waan ku guulaystay', 'Hadda waxaan rabaa inaan sii xoojiyo', state.priorPlanOutcome === 'succeeded', false)}
-                ${renderSingleOption('priorPlanOutcome', 'could_not_continue', '2', 'Waan wadi waayey', 'Waxaan rabaa mid raaxo leh oo aan ka daalin', state.priorPlanOutcome === 'could_not_continue', false)}
-                ${renderSingleOption('priorPlanOutcome', 'currently_doing', '3', 'Hadda ayaan wadaa', 'Waxaan rabaa nidaam garaam & Jimco fasax leh', state.priorPlanOutcome === 'currently_doing', false)}
-              </div>
-            ` : ''}
           </div>
 
           <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
@@ -1647,9 +1680,9 @@
         `
       },
       {
-        tag: 'Yoolka Jirdhiska • 4/14',
+        tag: 'Yoolka Jirdhiska • 4/11',
         title: 'Maxaa ah yoolkaaga ugu weyn?',
-        sub: 'Dooro midka ku habboon jirkaaga iyo caafimaadkaaga si aan u jaangoyno kalooriyada, garaamka cuntada, iyo jimicsiga.',
+        sub: 'Dooro midka ku habboon jirkaaga iyo caafimaadkaaga si aan u jaangoyno kalooriyada, biyaha, iyo jimicsiga.',
         render: () => {
           const isFemale = state.gender === 'dumar';
           return `
@@ -1664,7 +1697,7 @@
         }
       },
       {
-        tag: 'Goobta & Caqabadaha Caafimaadka • 5/14',
+        tag: 'Goobta & Caqabadaha Caafimaadka • 5/11',
         title: 'Intee ku jimicsataa, caqabad caafimaadna ma jirtaa?',
         sub: 'Waxaan ku habaynaynaa jimicsiga qalabka aad haysato, waxaanan ka saaraynaa wixii culays saara jilbaha, dhabarka, ama wadnaha.',
         render: () => {
@@ -1719,7 +1752,7 @@
         }
       },
       {
-        tag: 'Jadwalka & Waqtiga Jimicsiga • 6/14',
+        tag: 'Jadwalka & Waqtiga Jimicsiga • 6/11',
         title: 'Muddada, maalmaha toddobaadka, taariikhda & saacadda jimicsiga',
         sub: 'Jimcaha waa maalin fasax/nasasho ah, tababarkuna wuxuu u sii hormarayaa bil kasta si jirkaagu u dhismo.',
         render: () => `
@@ -1785,77 +1818,33 @@
         `
       },
       {
-        tag: 'Quraac (Breakfast) • 7/14',
+        tag: 'Quraac (Breakfast) • 7/11',
         title: 'Dooro Cuntooyinka Quraacda (Subaxda) Ee Aad Heli Karto',
-        sub: 'Canjeero/Rooti qamadi (la doorbido) ama bur, hilib, beer, ukun, digir/fuul maraq, oats, caano, miro.',
+        sub: 'Canjeero/Rooti qamadi ama bur, hilib/beer/ukun, digir/fuul maraq, oats, iyo caano & miro.',
         render: () => renderMultiMealStep('breakfast', state.breakfast, mealDatabase.breakfast)
       },
       {
-        tag: 'Qado (Lunch) • 8/14',
+        tag: 'Qado (Lunch) • 8/11',
         title: 'Dooro Cuntooyinka Qadada Ee Aad Heli Karto',
-        sub: 'Dooro ugu yaraan 1–5 nooc oo qado ah oo garaamkeeda & koobkeeda lagu jaangooyo baahidaada.',
+        sub: 'Dooro ugu yaraan 1–4 nooc oo qado ah oo garaamkeeda & koobkeeda lagu jaangooyo baahidaada.',
         render: () => renderMultiMealStep('lunch', state.lunch, mealDatabase.lunch)
       },
       {
-        tag: 'Casho (Dinner) • 9/14',
-        title: 'Dooro Cuntooyinka Cashada (Habeenka) Ee Aad Heli Karto',
-        sub: 'Dooro nooca cashada (fudud ama caadi) iyo cuntooyinka aad jeceshahay habeenkii.',
-        render: () => {
-          const dinnerOpts = isHeavyDinnerBlocked()
-            ? mealDatabase.dinner.filter(item => !item.isHeavy)
-            : mealDatabase.dinner;
-          return renderMultiMealStep('dinner', state.dinner, dinnerOpts);
-        }
+        tag: 'Casho & Snacks • 9/11',
+        title: 'Dooro Cashada (Habeenka) & Cuntooyinka Fudud (Snacks)',
+        sub: 'Xulo nooca cashadaada habeenkii iyo snacks-ka fudud ee inta u dhexeysa cuntada.',
+        render: () => renderDinnerAndSnacksStep()
       },
       {
-        tag: 'Cuntooyinka Fudud (Snacks) • 10/14',
-        title: 'Dooro Cuntooyinka Fudud (Snacks — Inta U Dhexeysa Cuntada)',
-        sub: 'Haddii aad doorato snacks, 15% kalooriyadaada waxaa loogu talagalaa snacks & cabitaanno caafimaad leh.',
-        render: () => {
-          const m = calculateScienceMetrics();
-          const goalNote = isLossOrLeanGoal()
-            ? `Yoolkaaga (${getGoalDisplayTitle(state.goal)}): Garaamka lawska waa la xaddidayaa, waxaana la xoojinayaa miro iyo borotiin dhergi leh.`
-            : `Yoolkaaga (${getGoalDisplayTitle(state.goal)}): Snacks-ka waxaa loo adeegsanayaa kalooriyo iyo borotiin dheeraad ah oo nafaqo leh.`;
-          return `
-            <div class="mb-4 p-3.5 rounded-2xl bg-emeraldBrand/10 border border-emeraldBrand/35 text-xs text-offWhite/90 leading-relaxed">
-              <strong class="text-emeraldBrand">Talo Snack (${m.waterLiters} biyo/maalin):</strong> ${goalNote}
-            </div>
-            ${renderMultiMealStep('snacks', state.snacks, mealDatabase.snacks)}
-          `;
-        }
+        tag: 'Biyaha, Sonkorta, Saliidda & Cabitaannada • 10/11',
+        title: 'Cabitaannada, Supplements & Xadkaaga Cilmiyeysan',
+        sub: 'Arag baahidaada biyaha, xadka sonkorta & saliidda ee jirkaaga u habboon, ka dibna xulo cabitaannada & supplements.',
+        render: () => renderPreferencesFinalStep()
       },
       {
-        tag: 'Supplements (Kaabista Nafaqada) • 11/14',
-        title: 'Supplements (Kaabista Nafaqada) ma u baahan tahay?',
-        sub: 'Haddii aad doorato Haa, waxaan kuu soo bandhigaynaa supplements-ka yoolkaaga ku habboon, garaamkooda maalintiina waan ku daraynaa.',
-        render: () => renderSupplementsStep()
-      },
-      {
-        tag: 'Cabitaannada, Shaaha & Caadooyinka • 12/14',
-        title: 'Dooro Cabitaannada, Shaaha, Coffee & Caadooyinka Sonkorta/Saliidda',
-        sub: 'Xulo cabitaannadaada iyo qiyaasta sonkorta iyo saliidda ee aad isticmaasho.',
-        render: () => renderDrinksAndHabitsStep()
-      },
-      {
-        tag: 'Xaddidaadda Cuntada • 13/14',
-        title: 'Ma jiraan cuntooyin aad ka fogaato ama xasaasiyad kugu keena?',
-        sub: 'Qor wixii aadan cunin (tusaale: sonkor, caano, baasto, saliid badan) si aan uga saarno jadwalka.',
-        render: () => `
-          <div class="mb-4">
-            <textarea id="avoidInp" rows="3" placeholder="Tusaale: Sonkor cad, cabitaanada macaan, cuntooyinka shiilan..."
-              class="w-full bg-navy border-2 border-offWhite/15 focus:border-emeraldBrand rounded-2xl p-4 text-offWhite text-sm outline-none">${escapeHtmlText(state.avoid)}</textarea>
-          </div>
-          <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
-          <div class="flex gap-3">
-            <button type="button" id="btnBack" class="w-1/3 py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
-            <button type="button" id="btnFinish" class="w-2/3 py-3.5 px-5 rounded-2xl bg-amberBrand hover:bg-amber-400 text-navy font-extrabold transition shadow-lg">Soo Saar Qorshahayga →</button>
-          </div>
-        `
-      },
-      {
-        tag: 'Natiijada & Xirmooyinka FitPlan (1, 3 ama 6 Bilood) • 14/14',
+        tag: 'Natiijada & Xirmooyinka FitPlan (1, 3 ama 6 Bilood) • 11/11',
         title: 'Qorshahaagu Waa Diyaar — Dooro Xirmadaada!',
-        sub: 'Waxaa lagu xisaabiyey BMR, TDEE (NEAT + Jimicsi), BMI, Fiber, iyo cuntooyinka aad dooratay. Dooro 1 Bil ($5), 3 Bilood ($10), ama 6 Bilood ($15).',
+        sub: 'Waxaa lagu xisaabiyey BMR, TDEE, BMI, Biyaha Maalinlaha ah, Fiber, iyo cuntooyinka aad dooratay. Dooro 1 Bil ($5), 3 Bilood ($10), ama 6 Bilood ($15).',
         render: () => renderPlanAndPaywall()
       }
     ];
@@ -1945,8 +1934,47 @@
       }
 
       const ironTargetMg = isFemale ? (state.femaleStatus === 'pregnant' ? 27 : 18) : 8;
-      const waterBase = Math.round((weightKg * 0.035) * 10) / 10;
-      const waterLiters = `${Math.max(2.2, isFemale && state.femaleStatus === 'breastfeeding' ? waterBase + 0.6 : waterBase).toFixed(1)}L`;
+      const weightWater = weightKg * 0.035;
+      const workoutWaterBonus = (durMins >= 90 || (daysNum >= 5 && durMins >= 60)) ? 0.5 : (durMins >= 45 ? 0.3 : 0.2);
+      const maternalWaterBonus = isFemale && state.femaleStatus === 'breastfeeding' ? 0.6 : (isFemale && state.femaleStatus === 'pregnant' ? 0.3 : 0);
+      const goalWaterBonus = state.goal === 'football' ? 0.2 : 0;
+      const waterLitersNum = Math.max(2.0, Math.min(4.5, Math.round((weightWater + workoutWaterBonus + maternalWaterBonus + goalWaterBonus) * 10) / 10));
+      const waterLiters = `${waterLitersNum.toFixed(1)}L`;
+      const waterGlasses = Math.max(8, Math.round((waterLitersNum * 1000) / 250));
+      const waterBottles500ml = Math.max(4, Math.round(waterLitersNum * 2));
+
+      let waterGapAdvice = `Cab ${waterLiters} (${waterGlasses} koob): 2 koob subaxda, 1 koob cunto kasta ka hor, 2 koob tababarka, & 2 koob galab/fiid.`;
+      if (state.currentWater === 'low') {
+        waterGapAdvice = `Hadda waxaad cabtaa biyo yar (<1L). Kordhi ilaa ${waterLiters} (${waterGlasses} koob/maalin) adigoo ku daraya +1 koob saacad kasta si gubashada baruurtu u furanto.`;
+      } else if (state.currentWater === 'medium') {
+        waterGapAdvice = `Hadda waxaad cabtaa ~1.5L. Ku dar 3–5 koob oo dheeraad ah si aad u gaarto yoolkaaga ${waterLiters} (${waterGlasses} koob/maalin).`;
+      } else if (state.currentWater === 'high') {
+        waterGapAdvice = `Caadadaada biyuhu way fiican tahay! Sii wad si aad u gaarto ${waterLiters} (${waterGlasses} koob/maalin), gaar ahaan maalmaha jimicsiga.`;
+      }
+
+      let sleepNote = 'Hurdadaada (7–8+ saac) way fiican tahay — waxay xoojisaa soo kabashada murqaha iyo dheellitirka hormoonnada.';
+      if (state.sleepHours === '<6h') {
+        sleepNote = 'Fiiro Gaar Ah (Hurdada <6 saac): Hurdo yarida waxay kordhisaa gaajada & daalka. Isku day inaad kordhiso ilaa 7 saac si natiijadu u degdegto.';
+      } else if (state.sleepHours === '6-7h') {
+        sleepNote = 'Hurdada (6–7 saac) waa dhexdhexaad — ku dar 30–45 daqiiqo haddii aad awooddo si murqaha & tamartu u soo kabtaan.';
+      }
+
+      const isCuttingGoal = state.goal === 'loss' || state.goal === 'lean';
+      const sugarPct = isCuttingGoal ? 0.03 : ((state.goal === 'gain' || state.goal === 'football') ? 0.06 : 0.05);
+      const sugarMaxGrams = Math.max(10, Math.min(35, Math.round(((targetCalories * sugarPct) / 4) / 5) * 5));
+      const sugarTeaspoons = Math.max(1, Math.round(sugarMaxGrams / 4));
+      const sugarLimitShort = isCuttingGoal
+        ? `0–${sugarMaxGrams}g (${sugarTeaspoons} qaaddo yar)`
+        : `≤ ${sugarMaxGrams}g (${sugarTeaspoons} qaaddo yar)`;
+      const sugarAdvice = isCuttingGoal
+        ? `Jirku uma baahna sonkor cad (0g ayaa ugu fiican). Yoolkaaga darteed ha dhaafin ${sugarMaxGrams}g (${sugarTeaspoons} qaaddo yar) maalintii, kuna beddel malab yar ama biyo.`
+        : `Xadka WHO ee kalooriyadaada (${targetCalories} kcal): Ha dhaafin ${sugarMaxGrams}g (${sugarTeaspoons} qaaddo yar) oo sonkor lagu daray ah maalintii.`;
+
+      const oilShare = isCuttingGoal ? 0.22 : 0.28;
+      const oilMl = Math.max(10, Math.min(30, Math.round((fatGrams * oilShare) / 5) * 5));
+      const oilTeaspoons = Math.max(2, Math.round(oilMl / 5));
+      const oilLimitShort = `${oilTeaspoons} qaaddo yar (${oilMl}ml)`;
+      const oilAdvice = `Dufankaaga maalinlaha ah waa ${fatGrams}g (ukun, kalluun, laws & cunto). Saliidda cunto-karinta ku koob ${oilTeaspoons} qaaddo yar (~${oilMl}ml) oo saliid saytuun ama macsaro ah.`;
 
       return {
         age,
@@ -1978,20 +2006,28 @@
         suppFiberGrams,
         estimatedTimelineText,
         ironTargetMg,
-        waterLiters
+        waterLitersNum,
+        waterLiters,
+        waterGlasses,
+        waterBottles500ml,
+        waterGapAdvice,
+        sleepNote,
+        sugarMaxGrams,
+        sugarTeaspoons,
+        sugarLimitShort,
+        sugarAdvice,
+        oilMl,
+        oilTeaspoons,
+        oilLimitShort,
+        oilAdvice
       };
     }
 
     function getPriorPlanSummaryLabel() {
       if (state.hadPriorPlan !== 'yes') {
-        return 'Maya (Bilow cusub oo nidaamsan)';
+        return 'Bilow cusub oo nidaamsan';
       }
-      const outcomeMap = {
-        succeeded: 'Haa — Wuu ku guulaystay (Xoojin)',
-        could_not_continue: 'Haa — Wuu wadi waayey (Jadwal raaxo leh)',
-        currently_doing: 'Haa — Hadda ayuu wadaa (Nidaamin)'
-      };
-      return outcomeMap[state.priorPlanOutcome] || 'Haa (Khibrad hore leh)';
+      return 'Khibrad hore leh';
     }
 
     function buildChunkScheduleData(chunkIndex, chunkDays, metrics, workoutsByDay, bPool, lPool, dPool, timeSlotLabel, maxDaysLimit) {
@@ -2802,8 +2838,8 @@
             <span class="c-stat-val txt-amber">-${m.burnGoal} kcal/tababar</span>
           </div>
           <div class="c-stat-card left-green">
-            <span class="c-stat-lbl">BIYAHA, SNACKS &amp; SUPP</span>
-            <span class="c-stat-val">${escapeHtmlText(m.waterLiters)}/maalin • Snacks ${m.snackDrinkCalories} kcal${m.hasSupplements ? ` • Supp ${m.suppTotalGrams}g/m` : ''}</span>
+            <span class="c-stat-lbl">BIYAHA MAALINTII</span>
+            <span class="c-stat-val txt-green">${escapeHtmlText(m.waterLiters)} (~${m.waterGlasses} koob / ${m.waterBottles500ml} dhalo)</span>
           </div>
           <div class="c-stat-card left-amber">
             <span class="c-stat-lbl">JIMCO &amp; MUDDADA</span>
@@ -2858,20 +2894,23 @@
             <li><span class="dot-green">●</span><span><strong>Borotiin:</strong> 150g Digaag = 160g Kalluun = 3 Ukun + 80g Digir</span></li>
             <li><span class="dot-green">●</span><span><strong>Karbs:</strong> 150g Bariis = 150g Baasto = 200g Baradho</span></li>
             <li><span class="dot-green">●</span><span><strong>Quraac:</strong> 100g Canjeero Qamadi = 70g Rooti Qamadi</span></li>
-            <li><span class="dot-green">●</span><span><strong>Fiber &amp; Biyo:</strong> ${m.fiberGrams}g Fiber • ${escapeHtmlText(m.waterLiters)} biyo maalin kasta</span></li>
+            <li><span class="dot-green">●</span><span><strong>Biyaha Maalintii:</strong> ${escapeHtmlText(m.waterLiters)} (${m.waterGlasses} koob • ${m.waterBottles500ml} dhalo 500ml) + ${m.fiberGrams}g Fiber</span></li>
+            <li><span class="dot-green">●</span><span><strong>Xadka Sonkorta &amp; Saliidda:</strong> Sonkor ${escapeHtmlText(m.sugarLimitShort)} • Saliidda Karinta ${escapeHtmlText(m.oilLimitShort)}</span></li>
             <li><span class="dot-green">●</span><span><strong>Progressive Overload:</strong> Bil kasta kordhi culayska +2.5kg ama +2 reps</span></li>
           </ul>
         </div>
       </div>
 
       <div class="quote-banner-dark">
-        “BMI: ${m.bmi} (${escapeHtmlText(m.bmiLabel)}) • Mudada bartilmaameedka: ${escapeHtmlText(m.estimatedTimelineText)} — Joogtayntaadu waa guushaada.”
+        “BMI: ${m.bmi} (${escapeHtmlText(m.bmiLabel)}) • Biyo: ${escapeHtmlText(m.waterLiters)} • Sonkor: ${escapeHtmlText(m.sugarLimitShort)} • Saliid: ${escapeHtmlText(m.oilLimitShort)} — Joogtayntaadu waa guushaada.”
       </div>
 
       <div class="daily-routine-box">
         <h3>Soo socodsii maalin kasta (Saamiga Kalooriyada: ${m.hasSnacks ? '25% Quraac • 35% Qado • 25% Casho • 15% Snacks' : '28% Quraac • 42% Qado • 30% Casho'})</h3>
         <ul class="rule-list">
-          <li><span class="dot-green">●</span><span><strong>Quraac 07:30 AM</strong> — Qiyaastaada ku cabbir koob/xabbo + biyo</span></li>
+          <li><span class="dot-green">●</span><span><strong>Biyaha (${escapeHtmlText(m.waterLiters)} / ${m.waterGlasses} koob)</strong> — 2 koob subaxda, 1 koob cunto kasta ka hor, 2–3 koob tababarka</span></li>
+          <li><span class="dot-green">●</span><span><strong>Sonkorta &amp; Saliidda</strong> — Sonkor ugu badnaan ${escapeHtmlText(m.sugarLimitShort)} • Saliid cunto-karinta ${escapeHtmlText(m.oilLimitShort)} (saytuun/macsaro)</span></li>
+          <li><span class="dot-green">●</span><span><strong>Quraac 07:30 AM</strong> — Qiyaastaada ku cabbir koob/xabbo</span></li>
           <li><span class="dot-green">●</span><span><strong>Qado 01:00 PM</strong> — Borotiin nadiif ah + khudaar badan (Fiber ${m.fiberGrams}g)</span></li>
           <li><span class="dot-green">●</span><span><strong>Casho 07:00 PM</strong> — Cunto fudud 2–3 saac ka hor hurdada</span></li>
           ${m.hasSupplements ? `<li><span class="dot-green">●</span><span><strong>Supplements (${m.suppTotalGrams}g/maalin)</strong> — ${escapeHtmlText(m.selectedSupplements.map(s => `${s.title} ${s.dailyGrams}g`).join(', '))}</span></li>` : ''}
@@ -3020,7 +3059,7 @@
           ${heartNoticeHtml}
           ${femaleNoticeHtml}
 
-          <div class="grid grid-cols-3 gap-2.5 my-5">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 my-5">
             <div class="bg-navy border border-offWhite/15 rounded-2xl p-3 text-center">
               <div class="text-lg sm:text-xl font-extrabold text-emeraldBrand">${m.targetCalories}</div>
               <div class="text-[11px] text-offWhite/65 mt-0.5">Kcal La Cunayo</div>
@@ -3033,6 +3072,22 @@
               <div class="text-lg sm:text-xl font-extrabold text-emeraldBrand">${m.proteinGrams}g</div>
               <div class="text-[11px] text-offWhite/65 mt-0.5">Borotiin / Maalin</div>
             </div>
+            <div class="bg-navy border border-emeraldBrand/45 rounded-2xl p-3 text-center">
+              <div class="text-lg sm:text-xl font-extrabold text-emeraldBrand">${m.waterLiters}</div>
+              <div class="text-[11px] text-offWhite/75 mt-0.5">Biyo (~${m.waterGlasses} koob)</div>
+            </div>
+          </div>
+
+          <div class="bg-emeraldBrand/10 border border-emeraldBrand/40 rounded-2xl p-4 mb-4 space-y-1.5 text-xs">
+            <div class="font-extrabold text-emeraldBrand text-xs sm:text-sm">
+              Baahidaada Biyaha Maalinlaha Ah: ${m.waterLiters} (~${m.waterGlasses} koob oo 250ml ah / ${m.waterBottles500ml} dhalo 500ml)
+            </div>
+            <p class="text-offWhite/90 leading-relaxed">${escapeHtmlText(m.waterGapAdvice)}</p>
+            <p class="text-amberBrand font-semibold leading-relaxed">${escapeHtmlText(m.sleepNote)}</p>
+            <div class="pt-1.5 border-t border-emeraldBrand/25 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+              <div class="text-offWhite/90"><strong class="text-amberBrand">Xadka Sonkorta:</strong> ${escapeHtmlText(m.sugarLimitShort)}/maalin</div>
+              <div class="text-offWhite/90"><strong class="text-emeraldBrand">Saliidda Karinta:</strong> ${escapeHtmlText(m.oilLimitShort)}/maalin</div>
+            </div>
           </div>
 
           <div class="bg-navy border border-offWhite/15 rounded-2xl p-4 mb-5 space-y-2 text-xs sm:text-sm">
@@ -3040,9 +3095,10 @@
             <p class="text-offWhite/85">• <strong>BMI &amp; Bartilmaameedka:</strong> BMI ${m.bmi} (${m.bmiLabel}) • ${m.weightKg} KG → <span class="text-emeraldBrand font-bold">${m.targetWeightKg} KG</span> (${m.estimatedTimelineText})</p>
             <p class="text-offWhite/85">• <strong>Xisaabta Tamarta (Mifflin-St Jeor):</strong> BMR ${m.bmr} kcal • TDEE ${m.tdee} kcal → Yoolkaaga: <strong>${m.targetCalories} kcal/maalin</strong></p>
             <p class="text-offWhite/85">• <strong>Garaamyada &amp; Fiber:</strong> ${m.proteinGrams}g Borotiin • ${m.carbGrams}g Carbs • ${m.fatGrams}g Dufan • <span class="text-emeraldBrand font-bold">${m.fiberGrams}g Fiber</span></p>
+            <p class="text-offWhite/85">• <strong>Biyaha, Sonkorta &amp; Saliidda:</strong> <span class="text-emeraldBrand font-bold">${m.waterLiters}</span> (${m.waterGlasses} koob) • Sonkor: <strong>${escapeHtmlText(m.sugarLimitShort)}</strong> • Saliid Karinta: <strong>${escapeHtmlText(m.oilLimitShort)}</strong></p>
             <p class="text-offWhite/85">• <strong>Snacks (${m.snackDrinkCalories} kcal):</strong> ${sPool.map(i => i.title).join(', ')}</p>
             <p class="text-offWhite/85">• <strong>Supplements Maalintii:</strong> ${m.hasSupplements ? `${m.suppTotalGrams}g/maalin (${m.suppCalories} kcal • +${m.suppProteinGrams}g P) — ${m.selectedSupplements.map(s => `${s.title} (${s.dailyGrams}g)`).join(', ')}` : 'Maya — Cunto dabiici ah oo keliya'}</p>
-            <p class="text-offWhite/85">• <strong>Cabitaannada &amp; Caadooyinka:</strong> ${drPool.map(i => i.title).join(', ')} • Biyaha (${m.waterLiters})</p>
+            <p class="text-offWhite/85">• <strong>Cabitaannada:</strong> ${drPool.map(i => i.title).join(', ')}</p>
             <p class="text-offWhite/85">• <strong>Jimicsiga:</strong> ${locName} • ${durName} (${timeSlotLabel}) • <strong>${daysPerWeekNum} maalin/toddobaad</strong> (<strong>Jimco = Fasax</strong>)</p>
             <p class="text-offWhite/85">• <strong>Bilowga:</strong> ${day1Info.formattedDate} → <strong>Dhammaadka:</strong> ${dayEndInfo.formattedDate}</p>
             <p class="text-amberBrand text-xs pt-1.5 border-t border-offWhite/10"><strong>Waxyaabaha laga fogaado:</strong> ${escapeHtmlText(avoidText)}</p>
@@ -3422,7 +3478,7 @@
               Jadwal ${activePlan.totalDays} Maalmood (${day1Info.shortDate} – ${dayEndInfo.shortDateWithYear}) • ${getGoalDisplayTitle(state.goal)} • ${m.estimatedTimelineText}
             </p>
 
-            <div class="grid grid-cols-3 gap-2.5">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <div class="print-box bg-navy/90 border border-offWhite/15 rounded-2xl p-3 text-center">
                 <div class="print-emerald text-base sm:text-lg font-extrabold text-emeraldBrand">${m.targetCalories} kcal</div>
                 <div class="print-muted text-[11px] text-offWhite/65">Kaloorka Maalinta</div>
@@ -3433,7 +3489,11 @@
               </div>
               <div class="print-box bg-navy/90 border border-offWhite/15 rounded-2xl p-3 text-center">
                 <div class="print-emerald text-xs sm:text-sm font-extrabold text-emeraldBrand">${m.proteinGrams}g P • ${m.carbGrams}g C • ${m.fatGrams}g F</div>
-                <div class="print-muted text-[11px] text-offWhite/65">Fiber ${m.fiberGrams}g • Biyaha ${m.waterLiters}</div>
+                <div class="print-muted text-[11px] text-offWhite/65">Fiber ${m.fiberGrams}g / maalin</div>
+              </div>
+              <div class="print-box bg-navy/90 border border-emeraldBrand/45 rounded-2xl p-3 text-center">
+                <div class="print-emerald text-base sm:text-lg font-extrabold text-emeraldBrand">${m.waterLiters}</div>
+                <div class="print-muted text-[11px] text-offWhite/75">Biyo (~${m.waterGlasses} koob/m)</div>
               </div>
             </div>
           </div>
@@ -3568,6 +3628,25 @@
         });
       }
 
+      const weightInputEl = document.getElementById('weightInput');
+      if (weightInputEl) {
+        weightInputEl.addEventListener('input', () => {
+          const wVal = parseFloat(weightInputEl.value);
+          state.weight = weightInputEl.value;
+          const previewEl = document.getElementById('liveWaterPreview');
+          if (previewEl) {
+            if (wVal >= 35 && wVal <= 250) {
+              const estL = Math.max(2.0, Math.min(4.5, Math.round(((wVal * 0.035) + (state.gender === 'dumar' && state.femaleStatus === 'breastfeeding' ? 0.6 : 0.3)) * 10) / 10));
+              const estCups = Math.round((estL * 1000) / 250);
+              previewEl.innerHTML = `<strong class="text-emeraldBrand">Qiyaasta Biyaha Maalintii:</strong> Jirkaaga (${wVal}kg) wuxuu u baahan yahay ku dhowaad <strong>${estL.toFixed(1)}L biyo</strong> (~${estCups} koob maalin kasta).`;
+              previewEl.classList.remove('hidden');
+            } else {
+              previewEl.classList.add('hidden');
+            }
+          }
+        });
+      }
+
       const btnNextActivityPrior = document.getElementById('btnNextActivityPrior');
       if (btnNextActivityPrior) {
         btnNextActivityPrior.addEventListener('click', () => {
@@ -3575,12 +3654,13 @@
             showInlineError('Fadlan dooro heerka dhaqdhaqaaqaaga maalinlaha ah.');
             return;
           }
-          if (state.hadPriorPlan === 'yes' && (!state.priorPlanOutcome || state.priorPlanOutcome === 'none')) {
-            showInlineError('Fadlan dooro mid ka mid ah 3-da xaaladood ee jadwalkii hore.');
+          if (!state.sleepHours) {
+            showInlineError('Fadlan dooro inta saacadood ee aad seexato habeenkii.');
             return;
           }
-          if (state.hadPriorPlan === 'no') {
-            state.priorPlanOutcome = 'none';
+          if (!state.currentWater) {
+            showInlineError('Fadlan dooro inta biyo ah ee aad hadda cabto maalintii.');
+            return;
           }
           hideInlineError();
           state.step++;
@@ -3603,8 +3683,6 @@
           if (field === 'goal') {
             if (val === 'loss' || val === 'lean') {
               state.dinnerPreference = 'light';
-              state.sugarHabit = state.sugarHabit === 'high' ? 'low' : state.sugarHabit;
-              state.oilHabit = state.oilHabit === 'high' ? 'low' : state.oilHabit;
             } else {
               state.dinnerPreference = 'normal';
             }
@@ -3770,27 +3848,16 @@
         });
       });
 
-      const btnNextSupplements = document.getElementById('btnNextSupplements');
-      if (btnNextSupplements) {
-        btnNextSupplements.addEventListener('click', () => {
-          if (state.needsSupplements === 'yes' && getSelectedSupplements().length < 1) {
-            showInlineError('Fadlan dooro ugu yaraan 1 supplement ama dooro "Maya — Cunto Dabiici Ah Kaliya".');
-            return;
+      const btnNextDinnerSnacks = document.getElementById('btnNextDinnerSnacks');
+      if (btnNextDinnerSnacks) {
+        btnNextDinnerSnacks.addEventListener('click', () => {
+          let dinnerPool = mealDatabase.dinner || [];
+          if (isHeavyDinnerBlocked()) {
+            dinnerPool = dinnerPool.filter(item => !item.isHeavy);
           }
-          if (state.needsSupplements !== 'yes') {
-            state.supplements = [];
-          }
-          hideInlineError();
-          state.step++;
-          render();
-        });
-      }
-
-      const btnNextSnacksDrinks = document.getElementById('btnNextSnacksDrinks');
-      if (btnNextSnacksDrinks) {
-        btnNextSnacksDrinks.addEventListener('click', () => {
-          if (state.drinks.length < 1) {
-            showInlineError('Fadlan dooro ugu yaraan 1 cabitaan/shaah/coffee/fruit la shiiday.');
+          const validCount = (state.dinner || []).filter(id => dinnerPool.some(o => o.id === id)).length;
+          if (validCount < 1) {
+            showInlineError('Fadlan tik-saar ugu yaraan 1 nooc oo casho ah.');
             return;
           }
           hideInlineError();
@@ -3802,6 +3869,17 @@
       const btnFinish = document.getElementById('btnFinish');
       if (btnFinish) {
         btnFinish.addEventListener('click', () => {
+          if (state.drinks.length < 1) {
+            showInlineError('Fadlan dooro ugu yaraan 1 cabitaan (shaah, qaxwo, casiir ama caano).');
+            return;
+          }
+          if (state.needsSupplements === 'yes' && getSelectedSupplements().length < 1) {
+            showInlineError('Fadlan dooro ugu yaraan 1 supplement ama dooro "Maya — Cunto Dabiici Ah".');
+            return;
+          }
+          if (state.needsSupplements !== 'yes') {
+            state.supplements = [];
+          }
           const avoidEl = document.getElementById('avoidInp');
           state.avoid = avoidEl ? avoidEl.value.trim() : '';
           hideInlineError();
@@ -4083,6 +4161,7 @@
       const btnRestart = document.getElementById('btnRestart');
       if (btnRestart) {
         btnRestart.addEventListener('click', () => {
+          state.showOnboarding = false;
           state.step = 0;
           state.isPaid = false;
           state.txCode = '';
@@ -4090,22 +4169,243 @@
           render();
         });
       }
+
+      const btnBackToOnboarding = document.getElementById('btnBackToOnboarding');
+      if (btnBackToOnboarding) {
+        btnBackToOnboarding.addEventListener('click', () => {
+          state.showOnboarding = true;
+          state.onboardingSlide = 0;
+          render();
+        });
+      }
+
+      document.querySelectorAll('.onboard-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const idx = parseInt(btn.getAttribute('data-slide-idx') || '0', 10);
+          if (Number.isFinite(idx)) {
+            state.onboardingSlide = Math.max(0, Math.min(ONBOARDING_SLIDES.length - 1, idx));
+            render();
+          }
+        });
+      });
+
+      const btnOnboardPrev = document.getElementById('btnOnboardPrev');
+      if (btnOnboardPrev) {
+        btnOnboardPrev.addEventListener('click', () => {
+          if (state.onboardingSlide > 0) {
+            state.onboardingSlide--;
+            render();
+          }
+        });
+      }
+
+      const btnOnboardNext = document.getElementById('btnOnboardNext');
+      if (btnOnboardNext) {
+        btnOnboardNext.addEventListener('click', () => {
+          if (state.onboardingSlide < ONBOARDING_SLIDES.length - 1) {
+            state.onboardingSlide++;
+            render();
+          } else {
+            state.showOnboarding = false;
+            state.step = 0;
+            render();
+          }
+        });
+      }
+
+      const btnStartQuestions = document.getElementById('btnStartQuestions');
+      if (btnStartQuestions) {
+        btnStartQuestions.addEventListener('click', () => {
+          state.showOnboarding = false;
+          state.step = 0;
+          render();
+        });
+      }
+
+      const onboardWrap = document.getElementById('onboardingTouchZone');
+      if (onboardWrap) {
+        let touchStartX = 0;
+        let touchStartY = 0;
+        onboardWrap.addEventListener('touchstart', (ev) => {
+          if (ev.touches && ev.touches[0]) {
+            touchStartX = ev.touches[0].clientX;
+            touchStartY = ev.touches[0].clientY;
+          }
+        }, { passive: true });
+        onboardWrap.addEventListener('touchend', (ev) => {
+          if (!ev.changedTouches || !ev.changedTouches[0]) return;
+          const dx = ev.changedTouches[0].clientX - touchStartX;
+          const dy = ev.changedTouches[0].clientY - touchStartY;
+          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) {
+            if (dx < 0 && state.onboardingSlide < ONBOARDING_SLIDES.length - 1) {
+              state.onboardingSlide++;
+              render();
+            } else if (dx > 0 && state.onboardingSlide > 0) {
+              state.onboardingSlide--;
+              render();
+            }
+          }
+        }, { passive: true });
+      }
+    }
+
+    const ONBOARDING_SLIDES = [
+      {
+        tabLabel: '01 Khabiirka',
+        kicker: '01 · Khabiirkaaga Cuntada & Jimicsiga',
+        title: 'Hel Jadwal Cunto & Jimicsi oo Noloshaada Ku Habboon',
+        desc: 'FitPlan waa khabiir kuu xisaabiya baahida jirkaaga dhabta ah (BMR, TDEE & BMI). Halkii aad ka raaci lahayd qorshe qof kale loogu talagalay, jawaabahaaga kooban ayaa kuu soo saaraya buug gaar kuu ah.',
+        image: '/src/assets/images/onboard_expert_coach_1797161459886.jpg',
+        imageAlt: 'Khabiirka FitPlan oo diyaarinaya qorshaha nafaqada iyo jimicsiga',
+        points: [
+          { title: 'Xisaab Cilmiyeysan', detail: 'Kalooriyo, borotiin, fiber & biyo jirkaaga u gaar ah' },
+          { title: 'Buug PDF Dhammaystiran', detail: '1 Bil ($5), 3 Bilood ($10), ama 6 Bilood ($15)' },
+          { title: 'QR Check-in Joogto Ah', detail: 'Dib-u-habayn toos ah marka aad horumar u baahan tahay' },
+        ],
+      },
+      {
+        tabLabel: '02 Cuntada',
+        kicker: '02 · Cuntada Soomaaliga ah ee Miisaaman',
+        title: 'Cun Cuntooyinka Aad Jeceshahay Adigoon Gaajoon',
+        desc: 'Bariis, digaag, kalluun, hilib, canjeero qamadi, rooti, ukun iyo oats — khabiirka FitPlan wuxuu cunto walba kuugu qorayaa garaamkeeda iyo cabbirka koobka ama qaaddada.',
+        image: '/src/assets/images/onboard_somali_meals_1797161458425.jpg',
+        imageAlt: 'Cuntooyin caafimaad leh oo Soomaali ah oo miisaaman',
+        points: [
+          { title: 'Cabbir Cad oo Fudud', detail: 'Garaam (g) iyo Koob / Qaaddo si aadan u wareerin' },
+          { title: '4 Waqti oo Cunto ah', detail: 'Quraac, Qado, Casho iyo Cuntooyin Fudud (Snacks)' },
+          { title: 'Liiska Suuqa (Grocery)', detail: 'Waxaad soo iibsanayso toddobaad walba oo diyaar ah' },
+        ],
+      },
+      {
+        tabLabel: '03 Jimicsiga',
+        kicker: '03 · Tababarka & Caafimaadka Jirka',
+        title: 'Jimicsi Ku Habboon Guriga, Garoonka ama Gym-ka',
+        desc: 'Haddiiba aad rabto miisaan dhimis, jir fudud, kubadda cagta, ama murqo dhisid — jadwalkaagu wuxuu la qabsanayaa waqtigaaga wuxuuna ilaalinayaa jilbahaaga iyo dhabarkaaga.',
+        image: '/src/assets/images/onboard_workout_training_1797161457559.jpg',
+        imageAlt: 'Jimicsi iyo tababar jirdhis oo lala qabsado goobtaada',
+        points: [
+          { title: 'Adigaa Dooranaya Goobta', detail: 'Guriga 100%, Garoonka, Gym-ka, ama Isku-dhaf' },
+          { title: 'Ilaalinta Caafimaadka', detail: 'Jimicsi ammaan ah haddii aad qabto jilbo ama dhabar xanuun' },
+          { title: 'Jimco Fasax & Horumar', detail: 'Bil kasta tababarku wuu sii xoogaystaa si natiijo u timaado' },
+        ],
+      },
+      {
+        tabLabel: '04 Bilow',
+        kicker: '04 · 2 Daqiiqo Kahor Natiijadaada',
+        title: 'Dhammee Su’aalaha si Khabiirku Kuu Soo Saaro Qorshahaaga',
+        desc: '10 su’aalood oo kooban ayaa u sheegaya nidaamka FitPlan da’daada, miisaankaaga, hurdadaada, biyahaaga, iyo cuntada aad heli karto. Marka aad dhammayso waxaad isla markiiba arkaysaa natiijadaada!',
+        image: '/src/assets/images/onboard_book_lifestyle_1797161459758.jpg',
+        imageAlt: 'Qof eegaya jadwalkiisa gaarka ah ee FitPlan kadib tababarka',
+        points: [
+          { title: 'Natiijo Degdeg ah', detail: 'Arag kalooriyadaada, biyahaaga & macros-kaaga isla markiiba' },
+          { title: '100% Shakhsi Kuu Ah', detail: 'Qof kasta buuggiisu wuu ka duwan yahay qofka kale' },
+          { title: 'Diyaar Ma Tahay?', detail: 'Taabo badhanka hoose si aad u bilowdo su’aalaha' },
+        ],
+      },
+    ];
+
+    function renderOnboardingSlide() {
+      const idx = Math.max(0, Math.min(ONBOARDING_SLIDES.length - 1, state.onboardingSlide || 0));
+      const slide = ONBOARDING_SLIDES[idx];
+      const isLast = idx === ONBOARDING_SLIDES.length - 1;
+
+      return `
+        <div id="onboardingTouchZone" class="animate-card grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          <div class="lg:col-span-6 relative rounded-2xl overflow-hidden bg-navy border border-offWhite/10 min-h-[240px] sm:min-h-[300px] lg:min-h-[430px]">
+            <img
+              src="${escapeAttr(slide.image)}"
+              alt="${escapeAttr(slide.imageAlt)}"
+              referrerpolicy="no-referrer"
+              onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.classList.remove('hidden');}"
+              class="w-full h-full object-cover object-center lg:h-full"
+            />
+            <div class="hidden absolute inset-0 bg-gradient-to-br from-navy via-[#13293E] to-[#0B1724] flex flex-col items-center justify-center p-6 text-center">
+              <div class="text-3xl font-extrabold text-emeraldBrand mb-2">FitPlan</div>
+              <p class="text-xs text-offWhite/75 max-w-xs">${slide.title}</p>
+            </div>
+            <div class="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-navy/85 via-navy/35 to-transparent"></div>
+            <div class="absolute bottom-3 left-4 right-4 flex items-center justify-between text-xs text-offWhite/90 font-semibold">
+              <span>${slide.tabLabel}</span>
+              <span class="tabular-nums text-amberBrand">${idx + 1} / ${ONBOARDING_SLIDES.length}</span>
+            </div>
+          </div>
+
+          <div class="lg:col-span-6 flex flex-col justify-between">
+            <div>
+              <div class="grid grid-cols-4 gap-1 p-1 bg-navy rounded-xl border border-offWhite/10 mb-5">
+                ${ONBOARDING_SLIDES.map((s, i) => `
+                  <button
+                    type="button"
+                    data-slide-idx="${i}"
+                    class="onboard-tab-btn py-2 px-1.5 rounded-lg text-[11px] font-bold transition whitespace-nowrap truncate ${
+                      i === idx
+                        ? 'bg-emeraldBrand text-navy'
+                        : 'text-offWhite/65 hover:text-offWhite'
+                    }"
+                  >${s.tabLabel}</button>
+                `).join('')}
+              </div>
+
+              <div class="text-xs font-bold text-emeraldBrand mb-2">${slide.kicker}</div>
+              <h1 class="font-display text-2xl sm:text-3xl font-extrabold text-offWhite leading-tight tracking-tight mb-3" style="text-wrap: balance;">
+                ${slide.title}
+              </h1>
+              <p class="text-sm text-offWhite/80 leading-relaxed mb-5">
+                ${slide.desc}
+              </p>
+
+              <div class="divide-y divide-offWhite/10 border-t border-b border-offWhite/10 mb-6">
+                ${slide.points.map((pt, pIdx) => `
+                  <div class="py-2.5 flex items-baseline justify-between gap-4">
+                    <span class="text-xs font-bold text-offWhite shrink-0">0${pIdx + 1}. ${pt.title}</span>
+                    <span class="text-xs text-offWhite/65 text-right">${pt.detail}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="space-y-3">
+              ${isLast ? `
+                <div class="flex gap-3">
+                  <button type="button" id="btnOnboardPrev" class="w-1/3 min-h-[48px] py-3 px-4 rounded-xl bg-navy border border-offWhite/15 text-offWhite/80 hover:text-offWhite font-bold text-sm transition whitespace-nowrap">
+                    ← Dib
+                  </button>
+                  <button type="button" id="btnOnboardNext" class="w-2/3 min-h-[48px] py-3 px-6 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-sm sm:text-base transition shadow-lg shadow-emeraldBrand/20 whitespace-nowrap">
+                    Bilow Su’aalaha Hadda →
+                  </button>
+                </div>
+              ` : `
+                <div class="flex gap-3">
+                  ${idx > 0 ? `
+                    <button type="button" id="btnOnboardPrev" class="w-1/3 min-h-[48px] py-3 px-4 rounded-xl bg-navy border border-offWhite/15 text-offWhite/80 hover:text-offWhite font-bold text-sm transition whitespace-nowrap">
+                      ← Dib
+                    </button>
+                  ` : ''}
+                  <button type="button" id="btnOnboardNext" class="${idx > 0 ? 'w-2/3' : 'w-full'} min-h-[48px] py-3 px-6 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-sm sm:text-base transition shadow-lg shadow-emeraldBrand/20 whitespace-nowrap">
+                    Sii Wad (${idx + 1}/4) →
+                  </button>
+                </div>
+                <button type="button" id="btnStartQuestions" class="w-full min-h-[44px] py-2 text-xs font-semibold text-offWhite/65 hover:text-amberBrand transition underline underline-offset-4">
+                  Horay u bilow su’aalaha hadda →
+                </button>
+              `}
+            </div>
+          </div>
+        </div>
+      `;
     }
 
     const FUNNEL_STEP_LABELS = [
       'Magaca & Jinsiga',
-      'Xogta Jirka & BMI',
-      'Dhaqdhaqaaqa Shaqada',
+      'Xogta Jirka & Biyaha',
+      'Shaqada, Hurdada & Biyaha',
       'Yoolka Jirdhiska',
       'Goobta & Caafimaadka',
       'Jadwalka Jimicsiga',
       'Quraac (Breakfast)',
       'Qado (Lunch)',
-      'Casho (Dinner)',
-      'Cuntooyinka Fudud (Snacks)',
-      'Supplements',
-      'Cabitaannada & Caadooyinka',
-      'Xaddidaadda Cuntada',
+      'Casho & Snacks',
+      'Cabitaannada, Caadooyinka & Supplements',
       'Natiijada & Xirmada Lacagta',
     ];
 
@@ -4132,18 +4432,24 @@
     let lastFunnelSig = '';
     function trackVisitorFunnel(extra) {
       try {
-        const totalSteps = steps.length || 14;
-        const stepNum = Math.max(1, Math.min(totalSteps, (Number(state.step) || 0) + 1));
-        const completed = stepNum >= totalSteps;
+        const totalSteps = steps.length || 11;
+        const isOnboarding = Boolean(state.showOnboarding);
+        const stepNum = isOnboarding
+          ? 1
+          : Math.max(1, Math.min(totalSteps, (Number(state.step) || 0) + 1));
+        const completed = !isOnboarding && stepNum >= totalSteps;
         const reachedPay = completed;
         const orderRef = (extra && extra.orderReferenceId) || state.pendingOrderRef || state.txCode || '';
         const submittedPay = Boolean((extra && extra.paymentSubmitted) || state.pendingOrderRef || state.isPaid);
         const planId = completed ? (state.selectedPlan || '') : '';
+        const stepLabel = isOnboarding
+          ? `Hordhaca FitPlan (${(state.onboardingSlide || 0) + 1}/${ONBOARDING_SLIDES.length})`
+          : (FUNNEL_STEP_LABELS[stepNum - 1] || `Tallaabada ${stepNum}`);
         const payload = {
           sessionId: getVisitorSessionId(),
           step: stepNum,
           totalSteps,
-          stepLabel: FUNNEL_STEP_LABELS[stepNum - 1] || `Tallaabada ${stepNum}`,
+          stepLabel,
           completedQuestions: completed,
           reachedPayment: reachedPay,
           paymentSubmitted: submittedPay,
@@ -4155,6 +4461,7 @@
         };
         const sig = JSON.stringify([
           payload.step,
+          payload.stepLabel,
           payload.completedQuestions,
           payload.paymentSubmitted,
           payload.orderReferenceId,
@@ -4174,20 +4481,46 @@
     }
 
     function render() {
+      const shellEl = document.getElementById('mainShell');
+      const stepBadgeEl = document.getElementById('stepBadge');
+      const progressBarEl = document.getElementById('progressBar');
+      const card = document.getElementById('appCard');
+
+      if (state.showOnboarding) {
+        if (shellEl) {
+          shellEl.classList.remove('max-w-xl');
+          shellEl.classList.add('max-w-4xl');
+        }
+        const slideIdx = Math.max(0, Math.min(ONBOARDING_SLIDES.length - 1, state.onboardingSlide || 0));
+        const onboardPct = Math.round(((slideIdx + 1) / ONBOARDING_SLIDES.length) * 100);
+        if (stepBadgeEl) stepBadgeEl.textContent = `Hordhaca · ${slideIdx + 1} / ${ONBOARDING_SLIDES.length}`;
+        if (progressBarEl) progressBarEl.style.width = `${onboardPct}%`;
+        card.innerHTML = renderOnboardingSlide();
+        attachEvents();
+        trackVisitorFunnel();
+        return;
+      }
+
+      if (shellEl) {
+        shellEl.classList.remove('max-w-4xl');
+        shellEl.classList.add('max-w-xl');
+      }
+
       const current = steps[state.step] || steps[0];
       const totalSteps = steps.length;
       const percent = Math.min(100, Math.round(((state.step + 1) / totalSteps) * 100));
       const activePlan = getSelectedPlanInfo();
 
-      document.getElementById('stepBadge').textContent =
-        state.step < totalSteps ? `Tallaabada ${state.step + 1} / ${totalSteps}` : `Qorshaha ${activePlan.label}`;
-      document.getElementById('progressBar').style.width = `${percent}%`;
+      if (stepBadgeEl) {
+        stepBadgeEl.textContent =
+          state.step < totalSteps ? `Tallaabada ${state.step + 1} / ${totalSteps}` : `Qorshaha ${activePlan.label}`;
+      }
+      if (progressBarEl) progressBarEl.style.width = `${percent}%`;
 
       const stepBodyHtml = typeof current.render === 'function'
         ? current.render()
         : (typeof current.html === 'function' ? current.html() : '');
 
-      const card = document.getElementById('appCard');
       card.innerHTML = `
         <div class="animate-card">
           <span class="inline-block text-xs font-extrabold uppercase tracking-wider text-emeraldBrand mb-2">

@@ -636,6 +636,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   }
 
   const displayedOrders = useMemo(() => orders, [orders]);
+  const funnelTotalSteps = funnelSteps.length || 11;
 
   if (authLoading) {
     return (
@@ -1132,7 +1133,9 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                 </div>
 
                 <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-4">
-                  <div className="text-xs font-medium text-slate-400">Dhammeeyey Su’aalaha (14/14)</div>
+                  <div className="text-xs font-medium text-slate-400">
+                    Dhammeeyey Su’aalaha ({funnelTotalSteps}/{funnelTotalSteps})
+                  </div>
                   <div className="font-mono-tabular text-2xl font-bold text-[#10B981] mt-1">
                     {analyticsSummary.completedQuestionsCount}
                     <span className="text-xs font-semibold text-slate-400 ml-1.5">
@@ -1140,7 +1143,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-400 mt-1">
-                    Ka haray dhexda: {analyticsSummary.droppedOffCount} · Celcelis: {analyticsSummary.avgHighestStep}/14
+                    Ka haray dhexda: {analyticsSummary.droppedOffCount} · Celcelis: {analyticsSummary.avgHighestStep}/{funnelTotalSteps}
                   </div>
                 </div>
 
@@ -1168,12 +1171,12 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                 </div>
               </div>
 
-              {/* 14-Step Drop-Off Funnel */}
+              {/* Dynamic Drop-Off Funnel */}
               <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
                   <div>
                     <h2 className="text-base font-bold text-[#F8FAFC]">
-                      Heerka Su’aalaha Ilaa Inta La Gaaray (Step 1 → Step 14)
+                      Heerka Su’aalaha Ilaa Inta La Gaaray (Step 1 → Step {funnelTotalSteps})
                     </h2>
                     <p className="text-xs text-slate-400 mt-0.5">
                       Waxay ku tusaysaa su’aal kasta inta qof ee soo gaartay iyo halka dadku ugu badan yihiin inay ka haraan.
@@ -1195,7 +1198,9 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                       <div key={s.step} className="bg-[#0F1E2E]/70 border border-slate-800 rounded-lg px-3.5 py-2.5">
                         <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
                           <span className="font-semibold text-[#F8FAFC] truncate">
-                            <span className="font-mono-tabular text-[#10B981] mr-1.5">{s.step}/14</span>
+                            <span className="font-mono-tabular text-[#10B981] mr-1.5">
+                              {s.step}/{funnelTotalSteps}
+                            </span>
                             {s.label}
                           </span>
                           <span className="font-mono-tabular text-[11px] text-slate-300 shrink-0">
@@ -1208,7 +1213,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                         <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
                           <div
                             className={`h-full rounded-full transition-all ${
-                              s.step === 14 ? 'bg-[#F59E0B]' : 'bg-[#10B981]'
+                              s.step === funnelTotalSteps ? 'bg-[#F59E0B]' : 'bg-[#10B981]'
                             }`}
                             style={{ width: `${Math.max(s.reachedCount > 0 ? 3 : 0, s.reachPct)}%` }}
                           />
