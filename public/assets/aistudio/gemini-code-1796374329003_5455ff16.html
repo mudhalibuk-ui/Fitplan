@@ -146,10 +146,21 @@
     <main id="appCard" class="print-card bg-navyLight border border-offWhite/15 rounded-3xl p-6 sm:p-8 shadow-2xl">
     </main>
 
-    <footer class="no-print mt-5 flex items-center justify-between px-2 text-[11px] text-offWhite/45">
+    <footer class="no-print mt-5 flex flex-col sm:flex-row items-center justify-between gap-2.5 px-2 text-[11px] text-offWhite/55">
       <span>FitPlan · Qorshaha Nafaqada &amp; Jimicsiga</span>
+      <div class="flex flex-wrap items-center justify-center gap-3">
+        <button type="button" id="btnOpenSupportModal" class="font-bold text-emeraldBrand hover:text-emerald-300 underline underline-offset-2 transition">
+          Adeegga Macaamiisha (Customer Service)
+        </button>
+        <span class="text-offWhite/25">•</span>
+        <button type="button" id="btnOpenTermsModal" class="font-bold text-amberBrand hover:text-amber-300 underline underline-offset-2 transition">
+          Shuruudaha &amp; Caafimaadka (Terms)
+        </button>
+      </div>
     </footer>
   </div>
+
+  <div id="infoModalRoot" class="no-print"></div>
 
   <script>
     const PLAN_TIERS = {
@@ -225,6 +236,8 @@
       pendingOrderMethod: '',
       pendingRejectionReason: '',
       showRefLookup: false,
+      acceptedTerms: false,
+      activeInfoModal: '',
       hormuudConfig: {
         apiEndpoint: '/api/payments/hormuud/evc-pay',
         verifyEndpoint: '/api/payments/hormuud/verify',
@@ -232,6 +245,8 @@
         edahabNumber: '0650000101',
         premierWalletNumber: '0630000101',
         merchantName: 'FitPlan Somalia',
+        supportPhone: '0615000101',
+        supportHours: 'Sabti – Khamiis · 08:00 AM – 09:00 PM',
         evcApiConfigured: false,
         currency: 'USD'
       },
@@ -2936,11 +2951,16 @@
           </div>
         </div>
       ` : ''}
+
+      <div style="margin-top:8px;padding:8px 11px;border-radius:8px;background:#F8FAFC;border:1px solid #CBD5E1;font-size:8.6px;line-height:1.45;color:#334155;">
+        <strong style="color:#0F1E2E;">Shuruudaha &amp; Adeegga Macaamiisha:</strong>
+        Haddii aad qabto xaalad caafimaad (wadno xanuun, dhiig-kar, sonkorow, uur ama dhaawac), fadlan la tasho dhakhtarkaaga ka hor inta aadan bilaabin jadwalkan. Lacagta xirmooyinka FitPlan dib looma celiyo (Non-refundable) marka buugga iyo QR Pass-ka la diyaariyo. Caawimaad / Adeegga Macaamiisha: <strong style="color:#059669;">${escapeHtmlText(state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101')}</strong>.
+      </div>
     </div>
 
     <div class="canva-footer">
       <span class="footer-brand green-brand">FitPlan</span>
-      <span class="footer-right">FitPlan &nbsp;•&nbsp; ${activePlan.totalDays} Maalmood</span>
+      <span class="footer-right">FitPlan &nbsp;•&nbsp; ${activePlan.totalDays} Maalmood &nbsp;•&nbsp; Support: ${escapeHtmlText(state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101')}</span>
     </div>
   </section>
 
@@ -3250,7 +3270,30 @@
 
             ${state.pendingOrderRef ? '<div id="errorBanner" class="hidden mb-3 p-2.5 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs"></div>' : ''}
 
-            <div class="pt-1">
+            ${!state.pendingOrderRef ? `
+              <div class="mt-3 p-3.5 rounded-xl bg-navy border ${state.acceptedTerms ? 'border-emeraldBrand/50' : 'border-amberBrand/45'} text-xs space-y-2">
+                <label class="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input type="checkbox" id="termsAgreeCheckbox" ${state.acceptedTerms ? 'checked' : ''}
+                    class="mt-0.5 w-4 h-4 rounded accent-emerald-500 shrink-0 cursor-pointer" />
+                  <span class="text-offWhite/90 leading-relaxed text-[11px] sm:text-xs">
+                    Waxaan aqbalay <strong class="text-amberBrand">Shuruudaha Adeegga (Terms)</strong>:
+                    (1) Haddii aan qabo <strong>xaalad caafimaad</strong> waxaan la tashanayaa dhakhtar ka hor inta aanan bilaabin;
+                    (2) <strong>Lacagta la bixiyo dib looma celinayo (Non-refundable)</strong> marka buugga &amp; qorshaha gaarka ah la furo.
+                  </span>
+                </label>
+                <div class="flex flex-wrap items-center gap-3 pl-6 text-[11px]">
+                  <button type="button" class="open-terms-modal font-bold text-amberBrand hover:text-amber-300 underline underline-offset-2">
+                    Akhri Shuruudaha oo Dhammaystiran
+                  </button>
+                  <span class="text-offWhite/25">•</span>
+                  <button type="button" class="open-support-modal font-bold text-emeraldBrand hover:text-emerald-300 underline underline-offset-2">
+                    La Xiriir Adeegga Macaamiisha
+                  </button>
+                </div>
+              </div>
+            ` : ''}
+
+            <div class="pt-2.5">
               <button type="button" id="btnToggleRefLookup" class="text-[11px] font-bold text-offWhite/70 hover:text-emeraldBrand underline underline-offset-2 transition">
                 ${state.showRefLookup ? 'Qari gelinta tixraaca hore ▲' : 'Hore ma u dirtay oo Tixraac (Reference ID) ayaad haysataa? Riix halkan ▼'}
               </button>
@@ -3265,6 +3308,23 @@
                   </button>
                 </div>
               ` : ''}
+            </div>
+          </div>
+
+          <div class="bg-navy border border-emeraldBrand/35 rounded-2xl p-4 mb-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+            <div>
+              <div class="font-extrabold text-emeraldBrand">Adeegga Macaamiisha (Customer Service)</div>
+              <p class="text-offWhite/75 mt-0.5 leading-relaxed">
+                Caawimaad lacag-bixin, xaqiijin degdeg ah, ama su’aal caafimaad? Nagala soo xiriir <strong class="text-offWhite font-mono">${escapeHtmlText(state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101')}</strong>.
+              </p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" class="open-support-modal px-3.5 py-2 rounded-xl bg-emeraldBrand/15 border border-emeraldBrand/50 text-emeraldBrand hover:bg-emeraldBrand hover:text-navy font-extrabold text-xs transition whitespace-nowrap">
+                Caawimaad &amp; Xiriir
+              </button>
+              <button type="button" class="open-terms-modal px-3 py-2 rounded-xl border border-amberBrand/40 text-amberBrand hover:bg-amberBrand/15 font-bold text-xs transition whitespace-nowrap">
+                Shuruudaha
+              </button>
             </div>
           </div>
 
@@ -3427,6 +3487,16 @@
           <button type="button" id="btnRestart" class="w-full py-2.5 px-4 rounded-xl bg-navy border border-offWhite/15 text-offWhite/75 hover:text-offWhite font-semibold text-xs">
             ↺ Dib u billow su'aalaha
           </button>
+          <div class="p-3 rounded-xl bg-navy border border-offWhite/15 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="text-offWhite/80">
+              <strong class="text-emeraldBrand">Adeegga Macaamiisha:</strong> ${escapeHtmlText(state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101')}
+            </span>
+            <div class="flex items-center gap-2">
+              <button type="button" class="open-support-modal font-bold text-emeraldBrand hover:underline">La Xiriir Support</button>
+              <span class="text-offWhite/25">•</span>
+              <button type="button" class="open-terms-modal font-bold text-amberBrand hover:underline">Shuruudaha &amp; Caafimaadka</button>
+            </div>
+          </div>
         </div>
 
         ${state.passInfo && state.passInfo.passCode ? `
@@ -3890,6 +3960,28 @@
         });
       }
 
+      document.querySelectorAll('.open-support-modal').forEach((btn) => {
+        btn.addEventListener('click', () => openInfoModal('support'));
+      });
+      document.querySelectorAll('.open-terms-modal').forEach((btn) => {
+        btn.addEventListener('click', () => openInfoModal('terms'));
+      });
+
+      const termsAgreeCheckbox = document.getElementById('termsAgreeCheckbox');
+      if (termsAgreeCheckbox) {
+        termsAgreeCheckbox.addEventListener('change', () => {
+          state.acceptedTerms = Boolean(termsAgreeCheckbox.checked);
+          const wrap = termsAgreeCheckbox.closest('div');
+          if (wrap) {
+            wrap.classList.toggle('border-emeraldBrand/50', state.acceptedTerms);
+            wrap.classList.toggle('border-amberBrand/45', !state.acceptedTerms);
+          }
+          if (state.acceptedTerms) {
+            hideInlineError();
+          }
+        });
+      }
+
       const btnToggleRefLookup = document.getElementById('btnToggleRefLookup');
       if (btnToggleRefLookup) {
         btnToggleRefLookup.addEventListener('click', () => {
@@ -3944,6 +4036,10 @@
           state.manualSenderPhone = senderVal;
           state.manualNote = noteVal;
 
+          if (!state.acceptedTerms) {
+            showInlineError('Fadlan calaamadee sanduuqa oggolaanshaha Shuruudaha Adeegga (xaaladda caafimaadka & inaan lacagta la celin doonin) ka hor inta aadan dirin.');
+            return;
+          }
           if (!senderVal || senderVal.replace(/\D/g, '').length < 7) {
             showInlineError('Fadlan geli lambarka telefoonka ee aad lacagta ka soo dirtay.');
             return;
@@ -4017,6 +4113,10 @@
 
           state.customerPhone = phoneVal;
 
+          if (!state.acceptedTerms) {
+            showInlineError('Fadlan calaamadee sanduuqa oggolaanshaha Shuruudaha Adeegga (xaaladda caafimaadka & inaan lacagta la celin doonin) ka hor inta aadan dirin.');
+            return;
+          }
           if (!phoneVal || phoneVal.replace(/\D/g, '').length < 7) {
             showInlineError('Fadlan geli lambar telefoon oo sax ah (tusaale: 252615XXXXXX) si codsiga EVC API loogu diro.');
             return;
@@ -4595,6 +4695,186 @@
       });
     })();
 
+    function normalizeWhatsAppDigits(raw) {
+      const digits = String(raw || '').replace(/\D/g, '');
+      if (!digits) return '252615000101';
+      if (digits.startsWith('0')) return '252' + digits.slice(1);
+      if (digits.startsWith('252')) return digits;
+      return digits;
+    }
+
+    function openInfoModal(modalType) {
+      state.activeInfoModal = modalType || 'support';
+      renderInfoModal();
+    }
+
+    function closeInfoModal() {
+      state.activeInfoModal = '';
+      renderInfoModal();
+    }
+
+    function renderInfoModal() {
+      const root = document.getElementById('infoModalRoot');
+      if (!root) return;
+      if (!state.activeInfoModal) {
+        root.innerHTML = '';
+        return;
+      }
+
+      const isSupport = state.activeInfoModal === 'support';
+      const supportPhone = state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101';
+      const supportHours = state.hormuudConfig.supportHours || 'Sabti – Khamiis · 08:00 AM – 09:00 PM';
+      const waDigits = normalizeWhatsAppDigits(supportPhone);
+      const waText = encodeURIComponent(
+        state.pendingOrderRef
+          ? `Salaam FitPlan, waxaan u baahanahay caawimaad dalabka ${state.pendingOrderRef}`
+          : 'Salaam FitPlan, waxaan u baahanahay caawimaad ku saabsan qorshahayga.'
+      );
+
+      root.innerHTML = `
+        <div id="infoModalBackdrop" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div class="w-full max-w-lg bg-navyLight border border-offWhite/20 rounded-3xl p-5 sm:p-6 shadow-2xl text-offWhite my-auto max-h-[90vh] overflow-y-auto">
+            <div class="flex items-start justify-between gap-3 pb-3.5 mb-4 border-b border-offWhite/15">
+              <div>
+                <div class="text-[11px] font-extrabold uppercase tracking-wider ${isSupport ? 'text-emeraldBrand' : 'text-amberBrand'}">
+                  ${isSupport ? 'FitPlan • Customer Service' : 'FitPlan • Shuruudaha Adeegga'}
+                </div>
+                <h3 class="text-lg sm:text-xl font-extrabold text-offWhite mt-0.5">
+                  ${isSupport ? 'Adeegga Macaamiisha &amp; Caawimaadda' : 'Shuruudaha Adeegga &amp; Xaaladda Caafimaadka'}
+                </h3>
+              </div>
+              <button type="button" id="btnCloseInfoModal" aria-label="Xir"
+                class="w-8 h-8 rounded-xl bg-navy border border-offWhite/15 text-offWhite/75 hover:text-offWhite font-bold flex items-center justify-center shrink-0">
+                ✕
+              </button>
+            </div>
+
+            <div class="flex gap-2 mb-4">
+              <button type="button" id="btnTabSupportModal"
+                class="flex-1 py-2 px-3 rounded-xl text-xs font-extrabold border transition ${isSupport ? 'bg-emeraldBrand text-navy border-emeraldBrand' : 'bg-navy text-offWhite/75 border-offWhite/15 hover:border-emeraldBrand/50'}">
+                Adeegga Macaamiisha
+              </button>
+              <button type="button" id="btnTabTermsModal"
+                class="flex-1 py-2 px-3 rounded-xl text-xs font-extrabold border transition ${!isSupport ? 'bg-amberBrand text-navy border-amberBrand' : 'bg-navy text-offWhite/75 border-offWhite/15 hover:border-amberBrand/50'}">
+                Shuruudaha (Terms)
+              </button>
+            </div>
+
+            ${isSupport ? `
+              <div class="space-y-3.5 text-xs sm:text-sm">
+                <div class="p-4 rounded-2xl bg-navy border border-emeraldBrand/40 space-y-2.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-offWhite/70 text-xs">Lambarka Adeegga &amp; WhatsApp</span>
+                    <span class="font-mono font-extrabold text-emeraldBrand text-sm">${escapeHtmlText(supportPhone)}</span>
+                  </div>
+                  <div class="text-[11px] text-offWhite/65">
+                    Saacadaha Shaqada: <strong class="text-offWhite">${escapeHtmlText(supportHours)}</strong>
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                    <a href="https://wa.me/${escapeAttr(waDigits)}?text=${waText}" target="_blank" rel="noopener"
+                      class="py-2.5 px-3 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs text-center transition">
+                      WhatsApp Toos Ah
+                    </a>
+                    <a href="tel:${escapeAttr(supportPhone)}"
+                      class="py-2.5 px-3 rounded-xl bg-amberBrand/20 border border-amberBrand/50 text-amberBrand hover:bg-amberBrand hover:text-navy font-extrabold text-xs text-center transition">
+                      Wac Hadda
+                    </a>
+                    <button type="button" id="btnCopySupportPhone" data-copy-phone="${escapeAttr(supportPhone)}"
+                      class="py-2.5 px-3 rounded-xl bg-navyLight border border-offWhite/20 text-offWhite hover:border-emeraldBrand font-bold text-xs transition">
+                      Koobiyee Lambarka
+                    </button>
+                  </div>
+                  <div id="supportCopyNotice" class="hidden text-[11px] font-bold text-emeraldBrand"></div>
+                </div>
+
+                <div class="p-3.5 rounded-2xl bg-navy border border-offWhite/15 space-y-2 text-xs text-offWhite/85 leading-relaxed">
+                  <div class="font-extrabold text-amberBrand">Sida Degdegga Ah Ee Aan Kuu Caawino:</div>
+                  <p>• <strong>Xaqiijinta Lacagta:</strong> Haddii aad lacag dirtay oo Tixraacaagu weli sugayo, noo soo dir WhatsApp lambarkaaga lacag-dirista iyo Tixraaca (Reference ID).</p>
+                  <p>• <strong>Buugga PDF &amp; QR Pass:</strong> Haddii buuggu soo degi waayo ama QR Code-ku kuu furmi waayo, kooxdayada ayaa isla markiiba kuu soo diraysa nuqul cusub.</p>
+                  <p>• <strong>Cusboonaysiinta Jadwalka:</strong> Haddii cuntadu ama tababarku kugu adkaado, waxaad bogga Check-in ama QR Code-kaaga ka beddelan kartaa jadwalka maalmaha kuu haray.</p>
+                </div>
+              </div>
+            ` : `
+              <div class="space-y-3 text-xs text-offWhite/90 leading-relaxed">
+                <div class="p-3.5 rounded-2xl bg-red-500/10 border border-red-400/40 space-y-1.5">
+                  <div class="font-extrabold text-red-300 text-xs sm:text-sm">
+                    1. Digniin &amp; Xaaladaha Caafimaadka (Medical Disclaimer)
+                  </div>
+                  <p>
+                    Barnaamijka FitPlan waa hagitaan guud oo nafaqo iyo jimicsi ah, mana aha daawayn caafimaad ama beddelka dhakhtar. Haddii aad qabto <strong>xaalad caafimaad</strong> sida wadno xanuun, dhiig-kar, sonkorow (diabetes), kalyo xanuun, dhabar/jilbo xanuun daran, uur, naas-nuujin, ama aad qaadato daawooyin joogto ah, <strong>waa inaad la tashato dhakhtarkaaga ka hor inta aadan bilaabin</strong>. FitPlan mas’uul kama aha dhibaato ka dhalata iyadoo la iska indha-tiray xaalad caafimaad oo jirta.
+                  </p>
+                </div>
+
+                <div class="p-3.5 rounded-2xl bg-amberBrand/10 border border-amberBrand/45 space-y-1.5">
+                  <div class="font-extrabold text-amberBrand text-xs sm:text-sm">
+                    2. Siyaasadda Lacag-Bixinta — Celin La’aan (No-Refund Policy)
+                  </div>
+                  <p>
+                    Dhammaan xirmooyinka FitPlan (1 Bil $5, 3 Bilood $10, 6 Bilood $15) waa adeeg dijitaal ah oo si gaar ah loo xisaabiyo loona soo saaro qofka marka uu bixiyo. <strong>Lacagta mar haddii la bixiyo oo dalabka la xaqiijiyo, dib looma celinayo (Non-refundable)</strong>. Kaliya haddii khalad farsamo awgeed lacag labanlaab ah (double payment) hal dalab laga jaro, Adeegga Macaamiisha ayaa dib u eegaya marka caddaynta la keeno.
+                  </p>
+                </div>
+
+                <div class="p-3.5 rounded-2xl bg-navy border border-offWhite/15 space-y-1.5">
+                  <div class="font-extrabold text-emeraldBrand text-xs sm:text-sm">
+                    3. Xogta Saxda Ah &amp; Isticmaalka Gaarka Ah
+                  </div>
+                  <p>
+                    Natiijada jadwalkaagu waxay ku xiran tahay saxnaanta xogta jirka ee aad geliso (miisaanka, dhererka, da’da, xaaladda caafimaadka) iyo joogtayntaada. Buugga iyo QR Pass-ka waa isticmaalkaaga gaarka ah oo keliya.
+                  </p>
+                </div>
+              </div>
+            `}
+
+            <div class="mt-4 pt-3 border-t border-offWhite/15 flex items-center justify-end gap-2">
+              <button type="button" id="btnCloseInfoModalFooter"
+                class="px-5 py-2.5 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs transition">
+                Waan Fahmay • Xir
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const backdrop = document.getElementById('infoModalBackdrop');
+      if (backdrop) {
+        backdrop.addEventListener('click', (ev) => {
+          if (ev.target === backdrop) closeInfoModal();
+        });
+      }
+      const closeBtn = document.getElementById('btnCloseInfoModal');
+      if (closeBtn) closeBtn.addEventListener('click', closeInfoModal);
+      const closeFooterBtn = document.getElementById('btnCloseInfoModalFooter');
+      if (closeFooterBtn) closeFooterBtn.addEventListener('click', closeInfoModal);
+
+      const tabSupport = document.getElementById('btnTabSupportModal');
+      if (tabSupport) tabSupport.addEventListener('click', () => openInfoModal('support'));
+      const tabTerms = document.getElementById('btnTabTermsModal');
+      if (tabTerms) tabTerms.addEventListener('click', () => openInfoModal('terms'));
+
+      const copySupportBtn = document.getElementById('btnCopySupportPhone');
+      if (copySupportBtn) {
+        copySupportBtn.addEventListener('click', () => {
+          const phone = copySupportBtn.getAttribute('data-copy-phone') || supportPhone;
+          const notice = document.getElementById('supportCopyNotice');
+          let ok = false;
+          try {
+            const inp = document.createElement('input');
+            inp.value = phone;
+            document.body.appendChild(inp);
+            inp.select();
+            ok = document.execCommand('copy');
+            document.body.removeChild(inp);
+          } catch (_e) {
+            ok = false;
+          }
+          if (notice) {
+            notice.textContent = ok ? `Waa la koobiyeeyey: ${phone}` : `Lambarka waa: ${phone}`;
+            notice.classList.remove('hidden');
+          }
+        });
+      }
+    }
+
     async function syncPublicPaymentConfig() {
       try {
         const res = await fetch('/api/public/payment-config', { cache: 'no-store' });
@@ -4605,7 +4885,12 @@
           state.hormuudConfig.edahabNumber = data.edahabNumber || '0650000101';
           state.hormuudConfig.premierWalletNumber = data.premierWalletNumber || '0630000101';
           state.hormuudConfig.merchantName = data.merchantName || 'FitPlan Somalia';
+          state.hormuudConfig.supportPhone = data.supportPhone || data.receiverNumber;
+          state.hormuudConfig.supportHours = data.supportHours || 'Sabti – Khamiis · 08:00 AM – 09:00 PM';
           state.hormuudConfig.evcApiConfigured = Boolean(data.evcApiConfigured);
+          if (state.activeInfoModal) {
+            renderInfoModal();
+          }
           if (state.step === steps.length - 1 && !state.isPaid) {
             render();
           }
@@ -4674,6 +4959,20 @@
     if (btnTopAdminEl) {
       btnTopAdminEl.addEventListener('click', openAdminPanelView);
     }
+
+    const btnOpenSupportFooter = document.getElementById('btnOpenSupportModal');
+    if (btnOpenSupportFooter) {
+      btnOpenSupportFooter.addEventListener('click', () => openInfoModal('support'));
+    }
+    const btnOpenTermsFooter = document.getElementById('btnOpenTermsModal');
+    if (btnOpenTermsFooter) {
+      btnOpenTermsFooter.addEventListener('click', () => openInfoModal('terms'));
+    }
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && state.activeInfoModal) {
+        closeInfoModal();
+      }
+    });
 
     syncPublicPaymentConfig();
     render();

@@ -104,6 +104,8 @@ interface AdminSettings {
   edahabNumber: string;
   premierWalletNumber: string;
   merchantName: string;
+  supportPhone?: string;
+  supportHours?: string;
   evcApiConfigured: boolean;
   envAdminControlled: boolean;
 }
@@ -180,6 +182,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
     edahabNumber: '0650000101',
     premierWalletNumber: '0630000101',
     merchantName: 'FitPlan Somalia',
+    supportPhone: '0615000101',
+    supportHours: 'Sabti – Khamiis · 08:00 AM – 09:00 PM',
     evcApiConfigured: false,
     envAdminControlled: false,
   });
@@ -195,6 +199,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   const [edahabNumberDraft, setEdahabNumberDraft] = useState<string>('');
   const [premierNumberDraft, setPremierNumberDraft] = useState<string>('');
   const [merchantNameDraft, setMerchantNameDraft] = useState<string>('');
+  const [supportPhoneDraft, setSupportPhoneDraft] = useState<string>('');
+  const [supportHoursDraft, setSupportHoursDraft] = useState<string>('');
   const [savingSettings, setSavingSettings] = useState<boolean>(false);
 
   const [currentPassDraft, setCurrentPassDraft] = useState<string>('');
@@ -278,6 +284,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
             setEdahabNumberDraft((prev) => prev || data.settings.edahabNumber);
             setPremierNumberDraft((prev) => prev || data.settings.premierWalletNumber);
             setMerchantNameDraft((prev) => prev || data.settings.merchantName);
+            setSupportPhoneDraft((prev) => prev || data.settings.supportPhone || data.settings.receiverNumber);
+            setSupportHoursDraft((prev) => prev || data.settings.supportHours || 'Sabti – Khamiis · 08:00 AM – 09:00 PM');
           }
         }
       } catch {
@@ -509,6 +517,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
           edahabNumber: edahabNumberDraft.trim(),
           premierWalletNumber: premierNumberDraft.trim(),
           merchantName: merchantNameDraft.trim(),
+          supportPhone: supportPhoneDraft.trim(),
+          supportHours: supportHoursDraft.trim(),
         }),
       });
       const data = await res.json();
@@ -522,8 +532,10 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
         edahabNumber: data.settings.edahabNumber,
         premierWalletNumber: data.settings.premierWalletNumber,
         merchantName: data.settings.merchantName,
+        supportPhone: data.settings.supportPhone,
+        supportHours: data.settings.supportHours,
       }));
-      setPanelNotice({ type: 'success', text: 'Lambarada lacag-qabashada iyo magaca ganacsiga waa la cusboonaysiiyey.' });
+      setPanelNotice({ type: 'success', text: 'Lambarada lacag-qabashada iyo adeegga macaamiisha waa la cusboonaysiiyey.' });
     } catch {
       setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
     } finally {
@@ -1005,6 +1017,35 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                     placeholder="Tusaale: FitPlan Somalia"
                     className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
                   />
+                </div>
+
+                <div className="pt-3 border-t border-slate-700/60 space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="supportPhoneInput">
+                      Lambarka Adeegga Macaamiisha / WhatsApp (Customer Service)
+                    </label>
+                    <input
+                      id="supportPhoneInput"
+                      type="text"
+                      value={supportPhoneDraft}
+                      onChange={(e) => setSupportPhoneDraft(e.target.value)}
+                      placeholder="Tusaale: 252615000101 ama 0615000101"
+                      className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="supportHoursInput">
+                      Saacadaha Shaqada ee Customer Service
+                    </label>
+                    <input
+                      id="supportHoursInput"
+                      type="text"
+                      value={supportHoursDraft}
+                      onChange={(e) => setSupportHoursDraft(e.target.value)}
+                      placeholder="Sabti – Khamiis · 08:00 AM – 09:00 PM"
+                      className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
+                    />
+                  </div>
                 </div>
 
                 <button

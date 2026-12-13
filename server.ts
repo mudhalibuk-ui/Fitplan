@@ -462,6 +462,8 @@ async function startServer() {
       const edahabNumber = await getSetting('edahab_number', '0650000101');
       const premierWalletNumber = await getSetting('premier_wallet_number', '0630000101');
       const merchantName = await getSetting('manual_merchant_name', 'FitPlan Somalia');
+      const supportPhone = await getSetting('support_phone', receiverNumber);
+      const supportHours = await getSetting('support_hours', 'Sabti – Khamiis · 08:00 AM – 09:00 PM');
       const evcConfig = getEvcApiConfig();
       res.json({
         success: true,
@@ -469,6 +471,8 @@ async function startServer() {
         edahabNumber,
         premierWalletNumber,
         merchantName,
+        supportPhone,
+        supportHours,
         evcApiConfigured: evcConfig.configured,
         plans: PLAN_TIERS_SERVER
       });
@@ -1488,6 +1492,8 @@ CLINICAL RULES:
           edahabNumber: await getSetting('edahab_number', '0650000101'),
           premierWalletNumber: await getSetting('premier_wallet_number', '0630000101'),
           merchantName: await getSetting('manual_merchant_name', 'FitPlan Somalia'),
+          supportPhone: await getSetting('support_phone', await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'))),
+          supportHours: await getSetting('support_hours', 'Sabti – Khamiis · 08:00 AM – 09:00 PM'),
           evcApiConfigured: evcConfig.configured,
           envAdminControlled: isEnvAdminPasscodeSet()
         },
@@ -1772,6 +1778,8 @@ CLINICAL RULES:
       const rawEdahab = sanitizeText(req.body?.edahabNumber, 24);
       const rawPremier = sanitizeText(req.body?.premierWalletNumber, 24);
       const merchantName = sanitizeText(req.body?.merchantName, 60);
+      const rawSupportPhone = sanitizeText(req.body?.supportPhone, 28) || rawEvc;
+      const rawSupportHours = sanitizeText(req.body?.supportHours, 80) || 'Sabti – Khamiis · 08:00 AM – 09:00 PM';
 
       const cleanEvc = sanitizePhone(rawEvc);
       if (!cleanEvc || cleanEvc.length < 6) {
@@ -1792,6 +1800,8 @@ CLINICAL RULES:
       await setSetting('edahab_number', rawEdahab);
       await setSetting('premier_wallet_number', rawPremier);
       await setSetting('manual_merchant_name', merchantName);
+      await setSetting('support_phone', rawSupportPhone);
+      await setSetting('support_hours', rawSupportHours);
 
       res.json({
         success: true,
@@ -1799,7 +1809,9 @@ CLINICAL RULES:
           receiverNumber: rawEvc,
           edahabNumber: rawEdahab,
           premierWalletNumber: rawPremier,
-          merchantName
+          merchantName,
+          supportPhone: rawSupportPhone,
+          supportHours: rawSupportHours
         }
       });
     } catch (err) {
