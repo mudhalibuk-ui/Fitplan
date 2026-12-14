@@ -2029,7 +2029,15 @@ CLINICAL RULES:
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     const distIndexPath = path.resolve(distPath, 'index.html');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('.html') || filePath.endsWith('sw.js') || filePath.endsWith('manifest.webmanifest')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       if (fs.existsSync(distIndexPath)) {

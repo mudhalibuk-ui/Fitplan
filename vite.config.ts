@@ -57,6 +57,8 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/assets/aistudio/**'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/assets\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -90,8 +92,11 @@ export default defineConfig(() => {
               urlPattern: /\/assets\/aistudio\/.*\.html/i,
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'fitplan-book-html-v2',
-                networkTimeoutSeconds: 3,
+                cacheName: 'fitplan-book-html-v3',
+                networkTimeoutSeconds: 4,
+                matchOptions: {
+                  ignoreSearch: true,
+                },
                 expiration: {
                   maxEntries: 5,
                   maxAgeSeconds: 60 * 60 * 24 * 7,
