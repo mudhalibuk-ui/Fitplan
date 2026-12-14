@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   CalendarClock,
   CheckCircle2,
   Clock,
@@ -15,6 +16,7 @@ import {
   Sparkles,
   Utensils,
 } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface PassPayload {
   passCode: string;
@@ -92,6 +94,7 @@ interface BaselineProfile {
 interface AiCheckinPortalProps {
   initialCode?: string;
   onBackToApp: () => void;
+  onOpenBookApp?: (passCode: string) => void;
 }
 
 const GOAL_LABELS: Record<string, string> = {
@@ -134,7 +137,7 @@ function formatDateSo(iso: string): string {
   });
 }
 
-export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiCheckinPortalProps) {
+export default function AiCheckinPortal({ initialCode = '', onBackToApp, onOpenBookApp }: AiCheckinPortalProps) {
   const [codeInput, setCodeInput] = useState<string>(initialCode.trim().toUpperCase());
   const [activeCode, setActiveCode] = useState<string>(initialCode.trim().toUpperCase());
   const [loading, setLoading] = useState<boolean>(Boolean(initialCode.trim()));
@@ -268,11 +271,12 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiChe
           </div>
 
           <div className="flex items-center gap-2">
+            <PWAInstallButton compact />
             {activeDiagnosis && (
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] hover:bg-[#10B981] hover:text-[#0F1E2E] font-bold text-xs transition"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] hover:bg-[#10B981] hover:text-[#0F1E2E] font-bold text-xs transition min-h-[44px]"
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Daabac / Save PDF</span>
@@ -281,7 +285,7 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiChe
             <button
               type="button"
               onClick={onBackToApp}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#152639] border border-slate-700 hover:border-[#10B981] text-slate-200 font-bold text-xs transition"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#152639] border border-slate-700 hover:border-[#10B981] text-slate-200 font-bold text-xs transition min-h-[44px]"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Ku Noqo App-ka</span>
@@ -412,6 +416,22 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp }: AiChe
                   </div>
                 </div>
               </div>
+
+              {onOpenBookApp && !passInfo.isExpired && (
+                <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-t border-slate-700/60 print:hidden">
+                  <div className="text-xs text-slate-300">
+                    <strong className="text-[#10B981]">Buuggaagii Maalinlaha Ahaa (App Mode):</strong> Fur jadwalka maanta &amp; buuggaaga buuxa isagoo diyaar ah.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenBookApp(passInfo.passCode)}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] font-extrabold text-xs sm:text-sm transition min-h-[44px] shrink-0"
+                  >
+                    <BookOpen className="w-4 h-4 shrink-0" />
+                    <span>Fur Buugga Maanta (App View)</span>
+                  </button>
+                </div>
+              )}
             </section>
 
             {/* Expired State */}

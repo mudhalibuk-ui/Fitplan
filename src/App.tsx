@@ -3,9 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import AdminPanel from './components/AdminPanel';
 import AiCheckinPortal from './components/AiCheckinPortal';
+import { OfflineIndicator } from './components/PWAInstallButton';
+import { usePWAInstall } from './pwa/usePWAInstall';
 
 function safeDecodeSegment(raw: string): string {
   try {
@@ -43,6 +46,11 @@ function getCheckinCodeFromLocation(): string | null {
     return safeDecodeSegment(raw).trim();
   }
   return null;
+}
+
+function getInitialPassParamFromLocation(): string {
+  if (typeof window === 'undefined') return '';
+  return (new URLSearchParams(window.location.search).get('pass') || '').trim();
 }
 
 class ViewErrorBoundary extends React.Component<
@@ -88,15 +96,39 @@ class ViewErrorBoundary extends React.Component<
 export default function App() {
   const [showAdmin, setShowAdmin] = useState<boolean>(isAdminLocation);
   const [checkinCode, setCheckinCode] = useState<string | null>(getCheckinCodeFromLocation);
+  const [bookPassCode, setBookPassCode] = useState<string>(getInitialPassParamFromLocation);
   const [adminToken, setAdminToken] = useState<string>('');
+  const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
+
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+
+  const postPwaStateToIframe = () => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    win.postMessage(
+      {
+        type: 'FITPLAN_PWA_STATE',
+        isInstallable,
+        isInstalled,
+        isIOS,
+      },
+      window.location.origin
+    );
+  };
+
+  useEffect(() => {
+    postPwaStateToIframe();
+  }, [isInstallable, isInstalled, isIOS]);
 
   useEffect(() => {
     const onHashOrPop = () => {
       setShowAdmin(isAdminLocation());
       setCheckinCode(getCheckinCodeFromLocation());
+      setBookPassCode(getInitialPassParamFromLocation());
     };
 
-    const onMessage = (ev: MessageEvent) => {
+    const onMessage = async (ev: MessageEvent) => {
       if (ev.origin !== window.location.origin) return;
       if (ev.data && ev.data.type === 'FITPLAN_OPEN_ADMIN') {
         window.history.pushState(null, '', '#admin');
@@ -108,6 +140,15 @@ export default function App() {
         window.history.pushState(null, '', nextUrl);
         setShowAdmin(false);
         setCheckinCode(code);
+      } else if (ev.data && ev.data.type === 'FITPLAN_QUERY_PWA_STATE') {
+        postPwaStateToIframe();
+      } else if (ev.data && ev.data.type === 'FITPLAN_TRIGGER_INSTALL') {
+        if (isInstallable) {
+          await install();
+          postPwaStateToIframe();
+        } else {
+          setShowInstallGuide(true);
+        }
       }
     };
 
@@ -119,9 +160,12 @@ export default function App() {
       window.removeEventListener('popstate', onHashOrPop);
       window.removeEventListener('message', onMessage);
     };
-  }, []);
+  }, [isInstallable, isInstalled, isIOS, install]);
 
   const showingSubView = showAdmin || checkinCode !== null;
+  const iframeSrc = bookPassCode
+    ? `/assets/aistudio/gemini-code-1796374329003_5455ff16.html?pass=${encodeURIComponent(bookPassCode)}`
+    : '/assets/aistudio/gemini-code-1796374329003_5455ff16.html';
 
   return (
     <div className="w-screen h-screen overflow-hidden bg-[#0F1E2E]">
@@ -159,6 +203,13 @@ export default function App() {
                 window.history.pushState(null, '', '/');
                 setCheckinCode(null);
               }}
+              onOpenBookApp={(passCode: string) => {
+                const clean = String(passCode || '').trim();
+                const nextUrl = clean ? `/?pass=${encodeURIComponent(clean)}` : '/';
+                window.history.pushState(null, '', nextUrl);
+                setBookPassCode(clean);
+                setCheckinCode(null);
+              }}
             />
           </ViewErrorBoundary>
         </div>
@@ -166,11 +217,73 @@ export default function App() {
 
       {!showingSubView && (
         <iframe
-          src="/assets/aistudio/gemini-code-1796374329003_5455ff16.html"
+          ref={iframeRef}
+          src={iframeSrc}
+          onLoad={postPwaStateToIframe}
           className="w-full h-full border-none"
           title="FitPlan — Qorshaha Nafaqada & Jimicsiga (1, 3 ama 6 Bilood)"
         />
       )}
+
+      {showInstallGuide && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div className="w-full max-w-sm rounded-3xl bg-[#152639] border border-slate-700 p-6 shadow-2xl text-[#F8FAFC] space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-xs font-extrabold text-[#10B981]">FitPlan App Mode</div>
+                <h3 className="text-lg font-extrabold mt-0.5">
+                  {isIOS ? 'Ku Dar Shaashadda iPhone / iPad' : 'Ku Dar Shaashadda Telefoonka'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowInstallGuide(false)}
+                aria-label="Xir"
+                className="min-h-[40px] min-w-[40px] rounded-xl bg-[#0F1E2E] border border-slate-700 flex items-center justify-center text-slate-300 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {isIOS ? (
+              <ol className="space-y-2 text-xs sm:text-sm text-slate-200 leading-relaxed list-decimal pl-4">
+                <li>
+                  Fur boggan adigoo adeegsanaya <strong>Safari</strong>, ka dibna taabo badhanka{' '}
+                  <strong>Share</strong> (sanduuqa falaarta sare leh).
+                </li>
+                <li>
+                  Hoos u rog oo dooro <strong>Add to Home Screen</strong>.
+                </li>
+                <li>
+                  Taabo <strong>Add</strong> — FitPlan wuxuu sidii App caadi ah ugu fadhiisanayaa shaashaddaada!
+                </li>
+              </ol>
+            ) : (
+              <ol className="space-y-2 text-xs sm:text-sm text-slate-200 leading-relaxed list-decimal pl-4">
+                <li>
+                  Taabo saddexda dhibcood (<strong>⋮</strong>) ee geeska sare ee Chrome/Browser-ka.
+                </li>
+                <li>
+                  Dooro <strong>Install app</strong> ama <strong>Add to Home screen</strong>.
+                </li>
+                <li>
+                  Hal taabasho ayaad maalin walba ku furaysaa buuggaaga — xitaa internet la’aan.
+                </li>
+              </ol>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowInstallGuide(false)}
+              className="w-full min-h-[44px] rounded-xl bg-[#10B981] hover:bg-emerald-400 text-[#0F1E2E] font-extrabold text-sm transition"
+            >
+              Waan Fahmay
+            </button>
+          </div>
+        </div>
+      )}
+
+      <OfflineIndicator />
     </div>
   );
 }

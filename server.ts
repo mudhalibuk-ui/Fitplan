@@ -1151,7 +1151,7 @@ A FitPlan client scanned their expiring QR pass to recalibrate their plan for th
 CLIENT BASELINE & PROGRESS:
 - Customer Name: ${pass.customer_name}
 - Gender: ${baselineProfile.gender || 'not specified'}
-- Female Status: ${baselineProfile.femaleStatus || 'none'}
+- Female Status: ${baselineProfile.femaleStatus || 'none'}${baselineProfile.femaleStatus === 'pregnant' && baselineProfile.pregnancyTrimester ? ` (${baselineProfile.pregnancyTrimester === 't1' ? '1st Trimester (Bilaha 1-3)' : baselineProfile.pregnancyTrimester === 't3' ? '3rd Trimester (Bilaha 7-9)' : '2nd Trimester (Bilaha 4-6)'})` : ''}${baselineProfile.femaleStatus === 'breastfeeding' ? ` (${baselineProfile.postpartumStage || '0-6m'}, ${baselineProfile.birthRecoveryType === 'csection' ? 'C-Section Recovery' : 'Vaginal Birth'}, Core Separation: ${baselineProfile.coreSeparationConcern || 'yes'})` : ''}
 - Goal: ${baselineProfile.goal || pass.goal || 'general fitness'}
 - Age / Birth Year: ${baselineProfile.birthYear || 'not specified'}
 - Height (cm): ${baselineProfile.height || 'not specified'}
@@ -1171,11 +1171,12 @@ CHECK-IN DIAGNOSTIC INPUTS:
 - Customer notes: ${notes || 'None'}
 
 CLINICAL RULES:
-1. If femaleStatus is 'pregnant' or 'breastfeeding', NEVER assign aggressive calorie deficits; prioritize maternal nutrition, iron, protein, hydration, and low-impact safe movement.
-2. Respect medical barriers (e.g., heart_condition -> low intensity only; knee_pain/back_pain -> joint-safe exercises).
-3. Calculate realistic daily calories, protein, carbs, fats, fiber, and water specifically recalibrated for their CURRENT weight (${currentWeightKg} kg) and the exact ${remainingDays} remaining days.
-4. Build 3 structured phases inside remainingSchedulePhases that span the exact ${remainingDays} remaining days cleanly (using Somali food options like canjeero qamadi, ukun, bariis, digaag, kalluun, hilib ari, oats, khudaar, and realistic portions).
-5. All text fields MUST be in natural, encouraging, clinically accurate Somali.`;
+1. If femaleStatus is 'pregnant', NEVER assign calorie deficits; respect pregnancy trimester (${baselineProfile.pregnancyTrimester || 't2'}), prioritize Folic Acid (600mcg), Iron (27mg), Calcium (1000mg), protein, hydration, strictly exclude jumping/prone/supine exercises, and explicitly advise consulting her doctor/midwife ("La tasho dhakhtarkaaga ama umulisada").
+2. If femaleStatus is 'breastfeeding', protect milk supply (never crash-diet; preserve +200 to +400 kcal for 0-6m stage), emphasize high protein (~1.65g/kg) for skin/muscle firming, extra water (+0.6-0.7L), Calcium/Iron, strictly replace crunches/sit-ups/jumping with diastasis-safe deep core recovery (diaphragmatic breathing, heel slides, pelvic tilts, glute bridges, bird-dog, Kegel) especially if C-Section or core separation is noted, and advise doctor clearance.
+3. Respect medical barriers (e.g., heart_condition -> low intensity only; knee_pain/back_pain -> joint-safe exercises).
+4. Calculate realistic daily calories, protein, carbs, fats, fiber, and water specifically recalibrated for their CURRENT weight (${currentWeightKg} kg) and the exact ${remainingDays} remaining days.
+5. Build 3 structured phases inside remainingSchedulePhases that span the exact ${remainingDays} remaining days cleanly (using Somali food options like canjeero qamadi, ukun, bariis, digaag, kalluun, hilib ari, oats, khudaar, and realistic portions).
+6. All text fields MUST be in natural, encouraging, clinically accurate Somali.`;
 
       const aiResponse = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
