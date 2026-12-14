@@ -255,22 +255,22 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp, onOpenB
     <div className="min-h-screen bg-[#0F1E2E] text-[#F8FAFC] pb-14 print:bg-white print:text-slate-900">
       {/* Top Bar */}
       <header className="sticky top-0 z-20 bg-[#0F1E2E]/95 backdrop-blur border-b border-slate-800 print:hidden">
-        <div className="max-w-4xl mx-auto px-4 py-3.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <span className="px-2.5 py-1 rounded-lg bg-[#10B981] text-[#0F1E2E] font-black text-xs tracking-wide">
+        <div className="max-w-4xl mx-auto px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="px-2.5 py-1 rounded-lg bg-[#10B981] text-[#0F1E2E] font-black text-xs tracking-wide shrink-0">
               FitPlan
             </span>
-            <div>
-              <h1 className="text-sm sm:text-base font-extrabold text-[#F8FAFC]">
-                FitPlan Check-in &amp; Dib-u-Habaynta Jadwalka
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-extrabold text-[#F8FAFC] truncate">
+                FitPlan Check-in &amp; Dib-u-Habayn
               </h1>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-slate-400 truncate">
                 FitPlan QR Pass • Xisaabinta Maalmaha Haray
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton compact />
             {activeDiagnosis && (
               <button
@@ -288,13 +288,13 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp, onOpenB
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#152639] border border-slate-700 hover:border-[#10B981] text-slate-200 font-bold text-xs transition min-h-[44px]"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Ku Noqo App-ka</span>
+              <span>Ku Noqo</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-4 pt-6 space-y-6">
+      <main className="max-w-4xl mx-auto px-3 sm:px-4 pt-4 sm:pt-6 space-y-5">
         {/* Pass Lookup Box (when no code or wanting to switch) */}
         {(!passInfo || !activeCode) && !loading && (
           <section className="bg-[#152639] border border-slate-700/70 rounded-2xl p-5 sm:p-6 space-y-4">

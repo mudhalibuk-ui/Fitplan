@@ -52,6 +52,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
@@ -84,10 +87,25 @@ export default defineConfig(() => {
               },
             },
             {
+              urlPattern: /\/assets\/aistudio\/.*\.html/i,
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'fitplan-book-html-v2',
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 5,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
               urlPattern: /\/assets\/.*/i,
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'fitplan-assets-cache',
+                cacheName: 'fitplan-assets-v2',
                 expiration: {
                   maxEntries: 40,
                   maxAgeSeconds: 60 * 60 * 24 * 30,

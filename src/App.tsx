@@ -163,12 +163,13 @@ export default function App() {
   }, [isInstallable, isInstalled, isIOS, install]);
 
   const showingSubView = showAdmin || checkinCode !== null;
+  const bookVersion = '20261214m';
   const iframeSrc = bookPassCode
-    ? `/assets/aistudio/gemini-code-1796374329003_5455ff16.html?pass=${encodeURIComponent(bookPassCode)}`
-    : '/assets/aistudio/gemini-code-1796374329003_5455ff16.html';
+    ? `/assets/aistudio/gemini-code-1796374329003_5455ff16.html?pass=${encodeURIComponent(bookPassCode)}&v=${bookVersion}`
+    : `/assets/aistudio/gemini-code-1796374329003_5455ff16.html?v=${bookVersion}`;
 
   return (
-    <div className="w-screen h-screen overflow-hidden bg-[#0F1E2E]">
+    <div className="w-full h-[100dvh] overflow-hidden bg-[#0F1E2E]">
       {showAdmin && (
         <div className="w-full h-full overflow-y-auto">
           <ViewErrorBoundary

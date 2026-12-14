@@ -116,13 +116,13 @@
     }
   </style>
 </head>
-<body class="min-h-screen flex flex-col items-center py-6 px-4 sm:py-10">
+<body class="min-h-screen flex flex-col items-center py-2.5 px-2 sm:py-9 sm:px-5 transition-colors duration-200">
 
   <div id="mainShell" class="w-full max-w-4xl transition-all duration-200">
-    <header class="no-print mb-6">
-      <div class="flex items-center justify-between gap-4 mb-3">
-        <span class="text-2xl font-extrabold tracking-tight text-offWhite whitespace-nowrap shrink-0">
-          Fit<span class="text-emeraldBrand">Plan</span>
+    <header class="no-print mb-3.5 sm:mb-5 px-0.5">
+      <div class="flex items-center justify-between gap-3 mb-2.5">
+        <span id="brandWordmark" class="text-xl sm:text-2xl font-extrabold tracking-tight text-offWhite whitespace-nowrap shrink-0 transition-colors">
+          Fit<span id="brandAccentSpan" class="text-emeraldBrand">Plan</span>
         </span>
         <div class="flex items-center gap-2 shrink-0">
           <button type="button" id="btnHeaderInstallApp"
@@ -135,7 +135,7 @@
         </div>
       </div>
 
-      <div class="w-full h-2 bg-navyLight rounded-full overflow-hidden border border-offWhite/10">
+      <div id="progressTrack" class="w-full h-2 bg-navyLight rounded-full overflow-hidden border border-offWhite/10">
         <div id="progressBar" class="h-full bg-gradient-to-r from-emeraldBrand to-amberBrand transition-all duration-300 ease-out" style="width: 25%;"></div>
       </div>
     </header>
@@ -149,16 +149,16 @@
       </button>
     </div>
 
-    <main id="appCard" class="print-card bg-navyLight border border-offWhite/15 rounded-3xl p-6 sm:p-8 shadow-2xl">
+    <main id="appCard" class="print-card bg-navyLight border border-offWhite/15 rounded-2xl sm:rounded-3xl p-4 sm:p-8 shadow-2xl">
     </main>
 
-    <footer class="no-print mt-5 flex flex-col sm:flex-row items-center justify-between gap-2.5 px-2 text-[11px] text-offWhite/55">
+    <footer id="mainFooter" class="no-print mt-6 flex flex-col sm:flex-row items-center justify-between gap-2.5 px-2 text-[11px] text-offWhite/55">
       <span>FitPlan · Qorshaha Nafaqada &amp; Jimicsiga</span>
       <div class="flex flex-wrap items-center justify-center gap-3">
         <button type="button" id="btnOpenSupportModal" class="font-bold text-emeraldBrand hover:text-emerald-300 underline underline-offset-2 transition">
           Adeegga Macaamiisha (Customer Service)
         </button>
-        <span class="text-offWhite/25">•</span>
+        <span id="footerDivider" class="text-offWhite/25">•</span>
         <button type="button" id="btnOpenTermsModal" class="font-bold text-amberBrand hover:text-amber-300 underline underline-offset-2 transition">
           Shuruudaha &amp; Caafimaadka (Terms)
         </button>
@@ -680,33 +680,113 @@
     }
 
     const REAL_FOOD_PHOTOS = {
-      cover_bg: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1200&q=85',
-      food_header: 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=640&q=85',
-      gym_header: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?auto=format&fit=crop&w=640&q=85',
-      canjeero_eggs: 'https://images.unsplash.com/photo-1525351484163-7529414342d8?auto=format&fit=crop&w=260&q=80',
-      bread_eggs: 'https://images.unsplash.com/photo-1482049016688-2d3e1b311543?auto=format&fit=crop&w=260&q=80',
-      oats_bowl: 'https://images.unsplash.com/photo-1517673132405-a56a62b18caf?auto=format&fit=crop&w=260&q=80',
-      beans_plate: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=260&q=80',
-      liver_plate: 'https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=260&q=80',
-      shake_plate: 'https://images.unsplash.com/photo-1553530666-ba11a7da3888?auto=format&fit=crop&w=260&q=80',
-      rice_chicken: 'https://images.unsplash.com/photo-1604908176997-125f25cc6f3d?auto=format&fit=crop&w=260&q=80',
-      pasta_meat: 'https://images.unsplash.com/photo-1621996346565-e3dbc646d9a9?auto=format&fit=crop&w=260&q=80',
-      qamadi_camel: 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=260&q=80',
-      soor_chicken: 'https://images.unsplash.com/photo-1598515214211-89d3c73ae83b?auto=format&fit=crop&w=260&q=80',
-      potato_chicken: 'https://images.unsplash.com/photo-1532550907401-a500c9a57435?auto=format&fit=crop&w=260&q=80',
-      rice_camel: 'https://images.unsplash.com/photo-1512058564366-18510be2db19?auto=format&fit=crop&w=260&q=80',
-      light_chicken: 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=260&q=80',
-      potato_meat: 'https://images.unsplash.com/photo-1529692236671-f1f6cf9683ba?auto=format&fit=crop&w=260&q=80'
+      cover_bg: '/src/assets/images/onboard_book_lifestyle_1797161459758.jpg',
+      food_header: '/src/assets/images/onboard_somali_meals_1797161458425.jpg',
+      gym_header: '/src/assets/images/workout_strength_core_1797265053907.jpg',
+      canjeero_eggs: '/src/assets/images/meal_canjeero_eggs_1797265051243.jpg',
+      bread_eggs: '/src/assets/images/meal_canjeero_eggs_1797265051243.jpg',
+      oats_bowl: '/src/assets/images/meal_oats_beans_1797265052025.jpg',
+      beans_plate: '/src/assets/images/meal_oats_beans_1797265052025.jpg',
+      liver_plate: '/src/assets/images/onboard_somali_meals_1797161458425.jpg',
+      shake_plate: '/src/assets/images/meal_oats_beans_1797265052025.jpg',
+      rice_chicken: '/src/assets/images/meal_rice_chicken_1797265051571.jpg',
+      pasta_meat: '/src/assets/images/meal_rice_chicken_1797265051571.jpg',
+      qamadi_camel: '/src/assets/images/onboard_somali_meals_1797161458425.jpg',
+      soor_chicken: '/src/assets/images/meal_rice_chicken_1797265051571.jpg',
+      potato_chicken: '/src/assets/images/meal_light_dinner_1797265053636.jpg',
+      rice_camel: '/src/assets/images/onboard_somali_meals_1797161458425.jpg',
+      light_chicken: '/src/assets/images/meal_light_dinner_1797265053636.jpg',
+      potato_meat: '/src/assets/images/meal_light_dinner_1797265053636.jpg'
     };
 
     const WORKOUT_PHOTOS = {
-      core: 'https://images.unsplash.com/photo-1571019614242-c5c5dee9f50b?auto=format&fit=crop&w=260&q=80',
-      burn: 'https://images.unsplash.com/photo-1517836357463-d25dfeac3438?auto=format&fit=crop&w=260&q=80',
-      legs: 'https://images.unsplash.com/photo-1574680096145-d05b474e2155?auto=format&fit=crop&w=260&q=80',
-      football: 'https://images.unsplash.com/photo-1579952363873-27f3bade9f55?auto=format&fit=crop&w=260&q=80',
-      recovery: 'https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?auto=format&fit=crop&w=260&q=80',
-      rest: 'https://images.unsplash.com/photo-1515377905703-c4788e51af15?auto=format&fit=crop&w=260&q=80'
+      core: '/src/assets/images/workout_strength_core_1797265053907.jpg',
+      burn: '/src/assets/images/onboard_workout_training_1797161457559.jpg',
+      legs: '/src/assets/images/workout_strength_core_1797265053907.jpg',
+      football: '/src/assets/images/onboard_workout_training_1797161457559.jpg',
+      recovery: '/src/assets/images/workout_cardio_recovery_1797265054556.jpg',
+      rest: '/src/assets/images/workout_cardio_recovery_1797265054556.jpg'
     };
+
+    const __fitplanInlinedImgCache = Object.create(null);
+    let __fitplanWarmPromise = null;
+
+    function compressImgToDataUrl(srcPath) {
+      return new Promise((resolve) => {
+        if (__fitplanInlinedImgCache[srcPath]) {
+          resolve(__fitplanInlinedImgCache[srcPath]);
+          return;
+        }
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        const timer = setTimeout(() => resolve(''), 3000);
+        img.onload = () => {
+          clearTimeout(timer);
+          try {
+            const isHero = srcPath.indexOf('onboard_') !== -1;
+            const maxW = isHero ? 820 : 320;
+            const scale = img.naturalWidth > maxW ? (maxW / img.naturalWidth) : 1;
+            const w = Math.max(1, Math.round(img.naturalWidth * scale));
+            const h = Math.max(1, Math.round(img.naturalHeight * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, w, h);
+              const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+              if (dataUrl && dataUrl.startsWith('data:image/')) {
+                __fitplanInlinedImgCache[srcPath] = dataUrl;
+                resolve(dataUrl);
+                return;
+              }
+            }
+          } catch (_e) {}
+          resolve('');
+        };
+        img.onerror = () => {
+          clearTimeout(timer);
+          resolve('');
+        };
+        img.src = srcPath;
+      });
+    }
+
+    function warmLocalBookImageCache() {
+      if (__fitplanWarmPromise) return __fitplanWarmPromise;
+      const allPaths = Array.from(new Set([
+        ...Object.values(REAL_FOOD_PHOTOS),
+        ...Object.values(WORKOUT_PHOTOS)
+      ]));
+      __fitplanWarmPromise = Promise.all(allPaths.map(p => compressImgToDataUrl(p)));
+      return __fitplanWarmPromise;
+    }
+
+    function inlineLocalBookImagesSync(htmlStr) {
+      let out = String(htmlStr || '');
+      const origin = (window.location && window.location.origin && window.location.origin !== 'null') ? window.location.origin : '';
+      const allPaths = Array.from(new Set([
+        ...Object.values(REAL_FOOD_PHOTOS),
+        ...Object.values(WORKOUT_PHOTOS)
+      ]));
+      allPaths.forEach((p) => {
+        const replacement = __fitplanInlinedImgCache[p] || (origin ? (origin + p) : p);
+        if (replacement && replacement !== p) {
+          out = out.split(p).join(replacement);
+        }
+      });
+      return out;
+    }
+
+    async function inlineLocalBookImages(htmlStr) {
+      try {
+        await Promise.race([
+          warmLocalBookImageCache(),
+          new Promise(r => setTimeout(r, 2500))
+        ]);
+      } catch (_e) {}
+      return inlineLocalBookImagesSync(htmlStr);
+    }
 
     const mealDatabase = {
       breakfast: [
@@ -1734,7 +1814,7 @@
           <div class="text-[11px] font-extrabold uppercase tracking-wider text-emeraldBrand mb-2">
             Nooca Cashada Habeenkii:
           </div>
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button type="button" data-dinner-pref="light"
               class="dinner-pref-btn py-2 px-3 rounded-xl border text-left text-xs font-bold transition ${heavyBlocked ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navyLight border-offWhite/15 text-offWhite/70'}">
               Cunto Fudud Kaliya
@@ -1806,7 +1886,7 @@
           <div class="text-[11px] font-extrabold uppercase tracking-wider text-emeraldBrand mb-2">
             1. Nooca Cashada Habeenkii:
           </div>
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button type="button" data-dinner-pref="light"
               class="dinner-pref-btn py-2.5 px-3 rounded-xl border text-left text-xs font-bold transition ${heavyBlocked ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navyLight border-offWhite/15 text-offWhite/70'}">
               Cunto Fudud Kaliya
@@ -2045,7 +2125,7 @@
           <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
             2. Supplements (Kaabista Nafaqada — Ikhtiyaari)
           </div>
-          <div class="grid grid-cols-2 gap-2 mb-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
             ${renderSingleOption('needsSupplements', 'no', '1', 'Maya — Cunto Dabiici Ah', 'Uma baahni supplements', state.needsSupplements === 'no', false)}
             ${renderSingleOption('needsSupplements', 'yes', '2', 'Haa — Ku Dar Supplements', isFemaleMaternal ? 'Kuwa ammaan u ah hooyada' : 'Ku dar kuwa yoolkayga', state.needsSupplements === 'yes', false)}
           </div>
@@ -2603,7 +2683,7 @@
           <div class="space-y-4 mb-4">
             <div>
               <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">1. Muddada Maalintii</div>
-              <div class="grid grid-cols-2 gap-2">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 ${renderSingleOption('duration', '20-30m', '1', '20 – 30 Daqiiqo', isPreg ? 'Ugu habboon uurka (Deggan)' : (isBf ? 'Ugu habboon hooyada & ilmaha' : 'Degdeg & kooban'), state.duration === '20-30m', false)}
                 ${renderSingleOption('duration', '45m', '2', '45 Daqiiqo', isPreg || isBf ? 'Dhexdhexaad & nasasho leh' : 'Dhexdhexaad & dheellitiran', state.duration === '45m', false)}
                 ${isPreg ? '' : renderSingleOption('duration', '1h', '3', '1 Saac (60m)', isBf ? 'Haddii waqti & tamar buuxda hayso' : 'Tababar buuxa', state.duration === '1h', false)}
@@ -2651,14 +2731,14 @@
               </div>
               <div>
                 <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-1.5">4. Saacadda Jimicsiga</div>
-                <div class="grid grid-cols-3 gap-1.5">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   ${[
                     { id: 'morning', label: `Subax (${getWorkoutTimeWindow('morning', state.duration || '45m').rangeStr})` },
                     { id: 'afternoon', label: `Galab (${getWorkoutTimeWindow('afternoon', state.duration || '45m').rangeStr})` },
                     { id: 'evening', label: `Fiid (${getWorkoutTimeWindow('evening', state.duration || '45m').rangeStr})` }
                   ].map(t => `
                     <button type="button" data-field="workoutTimeSlot" data-val="${t.id}" data-auto="0"
-                      class="single-opt-btn py-2.5 px-1.5 rounded-xl border-2 text-[10px] sm:text-[11px] font-bold text-center transition leading-tight ${state.workoutTimeSlot === t.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
+                      class="single-opt-btn py-2.5 px-3 rounded-xl border-2 text-xs font-bold text-left sm:text-center transition leading-snug ${state.workoutTimeSlot === t.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
                       ${t.label}
                     </button>
                   `).join('')}
@@ -2718,9 +2798,13 @@
         render: () => renderPreferencesFinalStep()
       },
       {
-        tag: 'Natiijada & Xirmooyinka FitPlan (1, 3 ama 6 Bilood) • 11/11',
-        title: 'Qorshahaagu Waa Diyaar — Dooro Xirmadaada!',
-        sub: 'Waxaa lagu xisaabiyey BMR, TDEE, BMI, Biyaha Maalinlaha ah, Fiber, iyo cuntooyinka aad dooratay. Dooro 1 Bil ($5), 3 Bilood ($10), ama 6 Bilood ($15).',
+        tag: () => state.isPaid ? `Buuggaaga FitPlan • ${getSelectedPlanInfo().label}` : 'Natiijada & Xirmooyinka FitPlan (1, 3 ama 6 Bilood) • 11/11',
+        title: () => state.isPaid
+          ? `Buugga Nafaqada & Jimicsiga — ${escapeHtmlText((state.fullName || 'Macmiilka FitPlan').trim())}`
+          : 'Qorshahaagu Waa Diyaar — Dooro Xirmadaada!',
+        sub: () => state.isPaid
+          ? 'Aqri jadwalkaaga maalinlaha ah si nadiif ah oo ballaaran, calaamadee cuntada iyo biyaha, ama u furo buugga PDF oo buuxa.'
+          : 'Waxaa lagu xisaabiyey BMR, TDEE, BMI, Biyaha Maalinlaha ah, Fiber, iyo cuntooyinka aad dooratay. Dooro 1 Bil ($5), 3 Bilood ($10), ama 6 Bilood ($15).',
         render: () => renderPlanAndPaywall()
       }
     ];
@@ -3036,8 +3120,9 @@
             isFridayHoliday: true,
             photoUrl: WORKOUT_PHOTOS.rest,
             sessionName: 'Fasax buuxa',
+            timeRangeText: 'Jimco Fasax',
+            durationLabel: 'Nasasho',
             timeSlot: '—',
-            durationLabel: '',
             focusNote: 'Nasasho buuxda • Biyo badan & cunto caafimaad leh',
             exerciseSteps: ['Nasasho buuxda', 'Biyo badan & cunto caafimaad leh'],
             safetyNote: ''
@@ -3051,8 +3136,9 @@
             isFridayHoliday: false,
             photoUrl: WORKOUT_PHOTOS.recovery,
             sessionName: 'Active Recovery',
+            timeRangeText: '15–20 daqiiqo',
+            durationLabel: 'Socod fudud',
             timeSlot: '15–20 daqiiqo',
-            durationLabel: '',
             focusNote: '1) Socod tartiib ah: 15 daqiiqo • 2) Kala-bixin fudud: 5 daqiiqo',
             exerciseSteps: ['1) Socod tartiib ah: 15 daqiiqo', '2) Kala-bixin fudud: 5 daqiiqo'],
             safetyNote: ''
@@ -3071,8 +3157,9 @@
             isFridayHoliday: false,
             photoUrl: wObj.photoUrl || WORKOUT_PHOTOS.core,
             sessionName: wObj.sessionTitle,
-            timeSlot: `${timeRangeOnly} • ${durName}`,
+            timeRangeText: timeRangeOnly,
             durationLabel: durName,
+            timeSlot: `${timeRangeOnly} • ${durName}`,
             focusNote: wObj.details,
             exerciseSteps: parsedWorkout.steps,
             safetyNote: parsedWorkout.tag
@@ -3118,6 +3205,58 @@
             </div>
             <div class="daily-info-pdf-conclusion">${goalConclusion}</div>
           </div>
+        `;
+      }
+
+      if (variant === 'app_light') {
+        return `
+          <section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+              <div>
+                <span class="inline-block text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded bg-[#13202E] text-[#F5B041]">Daily Information</span>
+                <h4 class="text-base sm:text-lg font-extrabold text-[#13202E] mt-1.5">
+                  Xogta Maalinlaha Ah (Cunto, Biyo &amp; Jimicsi)
+                </h4>
+              </div>
+              <span class="px-3 py-1 rounded-lg bg-[#ECFDF5] border border-[#84CC66] text-xs font-extrabold text-[#065F46] tabular-nums">
+                ${m.targetCalories} kcal / maalin
+              </span>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="text-[11px] text-slate-500 font-bold">Quraac + Cabitaan</div>
+                <div class="text-sm font-extrabold text-[#059669] mt-1 tabular-nums">${bSampleStats.kcalApprox} kcal · ${bSampleStats.pGrams}g P</div>
+                <div class="text-[11px] text-slate-600 mt-0.5 truncate">${escapeHtmlText(getPrimaryDrinkShortLabel())}</div>
+              </div>
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="text-[11px] text-slate-500 font-bold">Qado (Lunch)</div>
+                <div class="text-sm font-extrabold text-[#059669] mt-1 tabular-nums">${lSampleStats.kcalApprox} kcal · ${lSampleStats.pGrams}g P</div>
+                <div class="text-[11px] text-slate-600 mt-0.5">${lSampleStats.cGrams}g Carbs</div>
+              </div>
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="text-[11px] text-slate-500 font-bold">Casho (Dinner)</div>
+                <div class="text-sm font-extrabold text-[#059669] mt-1 tabular-nums">${dSampleStats.kcalApprox} kcal · ${dSampleStats.pGrams}g P</div>
+                <div class="text-[11px] text-slate-600 mt-0.5">${dSampleStats.cGrams}g Carbs</div>
+              </div>
+              <div class="p-3.5 rounded-xl bg-amber-50 border border-amber-300">
+                <div class="text-[11px] text-amber-800 font-bold">Jimicsi (${escapeHtmlText(exactRangeStr)})</div>
+                <div class="text-sm font-extrabold text-[#B45309] mt-1 tabular-nums">-${m.burnGoal} kcal la gubay</div>
+                <div class="text-[11px] text-amber-900/75 mt-0.5">${escapeHtmlText(durName)} · ${escapeHtmlText(locName)}</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs sm:text-[13px] bg-slate-50 border border-slate-200 rounded-xl p-4 text-slate-700 leading-relaxed">
+              <div>• <strong class="text-[#13202E]">Wadarta La Cunayo:</strong> <span class="text-[#059669] font-extrabold">${m.targetCalories} kcal</span> (${m.proteinGrams}g Borotiin • ${m.carbGrams}g Carbs • ${m.fatGrams}g Dufan • ${m.fiberGrams}g Fiber)</div>
+              <div>• <strong class="text-[#13202E]">Biyo &amp; Cabitaanno:</strong> <span class="text-[#059669] font-extrabold">${escapeHtmlText(m.waterLiters)}</span> (${m.waterGlasses} koob) • ${escapeHtmlText(drinksSummary)}</div>
+              <div>• <strong class="text-[#13202E]">Snacks &amp; Kaabis:</strong> ${escapeHtmlText(snacksLine)}${escapeHtmlText(suppLine)}</div>
+              <div>• <strong class="text-[#13202E]">Xadka Sonkorta &amp; Saliidda:</strong> Sonkor ${escapeHtmlText(m.sugarLimitShort)} • Saliid ${escapeHtmlText(m.oilLimitShort)}</div>
+            </div>
+
+            <div class="p-4 rounded-xl bg-[#13202E] text-white text-xs sm:text-[13px] leading-relaxed">
+              ${goalConclusion}
+            </div>
+          </section>
         `;
       }
 
@@ -3196,8 +3335,10 @@
       }[goalCode] || 'Caafimaad & Fayoqab Guud';
     }
 
-    function buildStandaloneBookHtml(m, bPool, lPool, dPool, workoutsByDay, avoidText, _genderLabel, _femaleStatusLabel, _barrierLabels, locName, durName, _daysPerWeekNum, day1Info, dayEndInfo, timeSlotLabel, planInfo) {
+    function buildStandaloneBookHtml(m, bPool, lPool, dPool, workoutsByDay, avoidText, _genderLabel, _femaleStatusLabel, _barrierLabels, locName, durName, _daysPerWeekNum, day1Info, dayEndInfo, timeSlotLabel, planInfo, forcedLayoutMode) {
       const activePlan = planInfo || getSelectedPlanInfo();
+      const autoMobileLayout = (typeof window !== 'undefined' && window.innerWidth <= 760) ? 'mobile' : 'a4';
+      const initialBookLayout = (forcedLayoutMode === 'mobile' || forcedLayoutMode === 'a4') ? forcedLayoutMode : autoMobileLayout;
       const personName = state.fullName && state.fullName.trim() ? state.fullName.trim() : 'Macmiilka FitPlan';
       const goalTitle = getGoalDisplayTitle(state.goal);
       const weightStatusLabel = m.isPregnant
@@ -3245,34 +3386,37 @@
 
               <div class="canva-rows-stack">
                 ${cData.mealRows.map(r => `
-                  <div class="canva-row-card ${r.isFridayHoliday ? 'friday-card' : ''}">
+                  <div class="canva-row-card food-row-card ${r.isFridayHoliday ? 'friday-card' : ''}">
                     <div class="col-day">
                       <div class="day-bold">${escapeHtmlText(r.weekdayName)}</div>
                       <div class="day-date">${escapeHtmlText(r.shortDate)}</div>
                     </div>
                     <div class="col-meal meal-cell">
-                      <img class="cell-thumb" src="${escapeAttr(r.breakfastPhoto)}" alt="Quraac" />
-                      <div class="cell-text">
+                      <span class="mobile-slot-tag tag-green">Quraac • 07:30–08:30 AM</span>
+                      <div class="meal-cell-head">
+                        <img class="cell-thumb" src="${escapeAttr(r.breakfastPhoto)}" alt="Quraac" />
                         <div class="cell-title">${escapeHtmlText(r.breakfastMeal.title)}</div>
-                        <div class="cell-sublines">${r.breakfastStats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}</div>
-                        <div class="cell-kcal green-kcal">${r.breakfastStats.pGrams}g P • ${r.breakfastStats.cGrams}g C • ${r.breakfastStats.kcalApprox} kcal</div>
                       </div>
+                      <div class="cell-sublines">${r.breakfastStats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}</div>
+                      <div class="cell-kcal green-kcal">${r.breakfastStats.pGrams}g P • ${r.breakfastStats.cGrams}g C • ${r.breakfastStats.kcalApprox} kcal</div>
                     </div>
                     <div class="col-meal meal-cell">
-                      <img class="cell-thumb" src="${escapeAttr(r.lunchPhoto)}" alt="Qado" />
-                      <div class="cell-text">
+                      <span class="mobile-slot-tag tag-green">Qado • 01:00–02:00 PM</span>
+                      <div class="meal-cell-head">
+                        <img class="cell-thumb" src="${escapeAttr(r.lunchPhoto)}" alt="Qado" />
                         <div class="cell-title">${escapeHtmlText(r.lunchMeal.title)}</div>
-                        <div class="cell-sublines">${r.lunchStats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}</div>
-                        <div class="cell-kcal green-kcal">${r.lunchStats.pGrams}g P • ${r.lunchStats.cGrams}g C • ${r.lunchStats.kcalApprox} kcal</div>
                       </div>
+                      <div class="cell-sublines">${r.lunchStats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}</div>
+                      <div class="cell-kcal green-kcal">${r.lunchStats.pGrams}g P • ${r.lunchStats.cGrams}g C • ${r.lunchStats.kcalApprox} kcal</div>
                     </div>
                     <div class="col-meal meal-cell">
-                      <img class="cell-thumb" src="${escapeAttr(r.dinnerPhoto)}" alt="Casho" />
-                      <div class="cell-text">
+                      <span class="mobile-slot-tag tag-green">Casho • 07:00–08:30 PM</span>
+                      <div class="meal-cell-head">
+                        <img class="cell-thumb" src="${escapeAttr(r.dinnerPhoto)}" alt="Casho" />
                         <div class="cell-title">${escapeHtmlText(r.dinnerMeal.title)}</div>
-                        <div class="cell-sublines">${r.dinnerStats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}</div>
-                        <div class="cell-kcal green-kcal">${r.dinnerStats.pGrams}g P • ${r.dinnerStats.cGrams}g C • ${r.dinnerStats.kcalApprox} kcal</div>
                       </div>
+                      <div class="cell-sublines">${r.dinnerStats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}</div>
+                      <div class="cell-kcal green-kcal">${r.dinnerStats.pGrams}g P • ${r.dinnerStats.cGrams}g C • ${r.dinnerStats.kcalApprox} kcal</div>
                     </div>
                   </div>
                 `).join('')}
@@ -3321,19 +3465,27 @@
 
               <div class="canva-rows-stack">
                 ${cData.workoutRows.map(w => `
-                  <div class="canva-row-card ${w.isFridayHoliday ? 'friday-card' : ''}">
+                  <div class="canva-row-card gym-row-card ${w.isFridayHoliday ? 'friday-card' : ''}">
                     <div class="col-day">
                       <div class="day-bold">${escapeHtmlText(w.weekdayName)}</div>
                       <div class="day-date">${escapeHtmlText(w.shortDate)}</div>
                     </div>
-                    <div class="col-wtype meal-cell">
-                      <img class="cell-thumb" src="${escapeAttr(w.photoUrl)}" alt="Tababar" />
-                      <div class="cell-title">${escapeHtmlText(w.sessionName)}</div>
+                    <div class="col-wtype">
+                      <span class="mobile-slot-tag tag-amber">Nooca Tababarka</span>
+                      <div class="meal-cell-head">
+                        <img class="cell-thumb" src="${escapeAttr(w.photoUrl)}" alt="Tababar" />
+                        <div class="cell-title">${escapeHtmlText(w.sessionName)}</div>
+                      </div>
                     </div>
                     <div class="col-wtime">
-                      <div class="amber-time">${escapeHtmlText(w.timeSlot)}</div>
+                      <span class="mobile-slot-tag tag-amber">Waqtiga &amp; Muddada</span>
+                      <div class="amber-time">
+                        <span class="time-pill">${escapeHtmlText(w.timeRangeText || w.timeSlot)}</span>
+                        ${w.durationLabel ? `<span class="dur-sub">${escapeHtmlText(w.durationLabel)}</span>` : ''}
+                      </div>
                     </div>
                     <div class="col-wdesc">
+                      <span class="mobile-slot-tag tag-slate">Faahfaahinta Tababarka</span>
                       <div class="desc-text">${(w.exerciseSteps || [w.focusNote]).map(stepLine => `<div class="desc-line">${escapeHtmlText(stepLine)}</div>`).join('')}${w.safetyNote ? `<div class="desc-safety">${escapeHtmlText(w.safetyNote)}</div>` : ''}</div>
                     </div>
                   </div>
@@ -3634,28 +3786,36 @@
       color: #FFFFFF;
       border-radius: 7px;
       padding: 8px 10px;
-      display: flex;
-      align-items: center;
       font-size: 9.8px;
       font-weight: 800;
       margin-bottom: 6px;
     }
-    .col-day { width: 15%; flex-shrink: 0; }
-    .col-meal { width: 28.33%; padding-right: 6px; }
-    .col-wtype { width: 25%; padding-right: 6px; }
-    .col-wtime { width: 19%; padding-right: 6px; }
-    .col-wdesc { width: 41%; }
+    .food-head, .food-row-card {
+      display: grid;
+      grid-template-columns: 74px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+      gap: 10px;
+      align-items: start;
+    }
+    .gym-head, .gym-row-card {
+      display: grid;
+      grid-template-columns: 74px minmax(0, 1.05fr) minmax(108px, 0.78fr) minmax(0, 1.55fr);
+      gap: 12px;
+      align-items: start;
+    }
+    .col-day, .col-meal, .col-wtype, .col-wtime, .col-wdesc {
+      min-width: 0;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
 
     .canva-rows-stack {
       display: flex;
       flex-direction: column;
-      gap: 4.5px;
+      gap: 5px;
       flex: 1;
     }
     .canva-row-card {
-      display: flex;
-      align-items: center;
-      padding: 5.5px 10px;
+      padding: 6.5px 10px;
       border-radius: 7px;
       background: #FFFFFF;
       border: 1px solid #E2E8F0;
@@ -3679,54 +3839,83 @@
     }
     .meal-cell {
       display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .meal-cell-head {
+      display: flex;
       align-items: center;
       gap: 7px;
+      min-width: 0;
     }
     .cell-thumb {
-      width: 34px;
-      height: 34px;
-      border-radius: 7px;
+      width: 30px;
+      height: 30px;
+      border-radius: 6px;
       object-fit: cover;
       flex-shrink: 0;
       border: 1px solid #CBD5E1;
       background: #E2E8F0;
     }
     .cell-title {
-      font-size: 9px;
+      font-size: 8.8px;
       font-weight: 800;
       color: #13202E;
-      line-height: 1.2;
+      line-height: 1.22;
+      min-width: 0;
     }
     .cell-sublines {
-      font-size: 7.4px;
+      font-size: 7.5px;
       color: #334155;
-      line-height: 1.22;
-      margin-top: 2px;
+      line-height: 1.25;
+      margin-top: 1px;
     }
     .cell-kcal {
-      font-size: 7.9px;
+      font-size: 7.8px;
       font-weight: 800;
       margin-top: 2px;
     }
     .green-kcal { color: #3F8F29; }
     .amber-time {
-      font-size: 9px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+    }
+    .time-pill {
+      display: inline-block;
+      background: #FEF3C7;
+      border: 1px solid #F5B041;
+      color: #92400E;
+      font-size: 8.5px;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 5px;
+      line-height: 1.3;
+      white-space: normal;
+    }
+    .dur-sub {
+      font-size: 8px;
       font-weight: 700;
-      color: #B45309;
+      color: #475569;
+      padding-left: 2px;
     }
     .desc-text {
       font-size: 8.2px;
       color: #334155;
-      line-height: 1.25;
+      line-height: 1.28;
     }
     .desc-line {
-      margin-bottom: 1px;
+      margin-bottom: 1.5px;
     }
     .desc-safety {
       font-size: 7.4px;
       font-weight: 700;
       color: #065F46;
       margin-top: 2px;
+    }
+    .mobile-slot-tag {
+      display: none;
     }
     .daily-info-pdf-box {
       background: #ECFDF5;
@@ -3897,18 +4086,244 @@
     .green-brand { color: #84CC66; }
     .amber-brand { color: #F5B041; }
 
+    .book-toolbar-no-print {
+      max-width: 210mm;
+      margin: 0 auto 12px auto;
+      background: #13202E;
+      color: #FFFFFF;
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border: 1px solid rgba(132, 204, 102, 0.45);
+    }
+    .book-toolbar-title {
+      font-size: 12px;
+      font-weight: 800;
+      color: #84CC66;
+    }
+    .book-toolbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .book-layout-btn, .book-print-btn {
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+      background: rgba(255, 255, 255, 0.08);
+      color: #F8FAFC;
+    }
+    body[data-book-layout="mobile"] .book-layout-btn[data-layout="mobile"],
+    body[data-book-layout="a4"] .book-layout-btn[data-layout="a4"] {
+      background: #84CC66;
+      border-color: #84CC66;
+      color: #13202E;
+    }
+    .book-print-btn {
+      background: #F5B041;
+      border-color: #F5B041;
+      color: #13202E;
+    }
+
+    body[data-book-layout="mobile"] {
+      padding: 10px;
+      background: #E2E8F0;
+    }
+    body[data-book-layout="mobile"] .cover-page,
+    body[data-book-layout="mobile"] .cover-inner,
+    body[data-book-layout="mobile"] .canva-page {
+      min-height: auto;
+      max-width: 560px;
+      border-radius: 14px;
+    }
+    body[data-book-layout="mobile"] .cover-inner {
+      padding: 20px 16px;
+    }
+    body[data-book-layout="mobile"] .cover-h1 {
+      font-size: 28px;
+    }
+    body[data-book-layout="mobile"] .cover-cards-grid,
+    body[data-book-layout="mobile"] .rules-columns,
+    body[data-book-layout="mobile"] .daily-info-pdf-grid {
+      grid-template-columns: 1fr;
+    }
+    body[data-book-layout="mobile"] .daily-info-pdf-box h3 {
+      font-size: 14px;
+    }
+    body[data-book-layout="mobile"] .daily-info-pdf-grid {
+      font-size: 12px;
+      line-height: 1.5;
+      gap: 6px;
+    }
+    body[data-book-layout="mobile"] .daily-info-pdf-conclusion {
+      font-size: 12px;
+      padding: 10px 12px;
+    }
+    body[data-book-layout="mobile"] .canva-banner {
+      min-height: 98px;
+    }
+    body[data-book-layout="mobile"] .canva-banner-title {
+      font-size: 20px;
+      max-width: 100%;
+    }
+    body[data-book-layout="mobile"] .canva-banner-sub {
+      max-width: 100%;
+      font-size: 11.5px;
+    }
+    body[data-book-layout="mobile"] .canva-body {
+      padding: 12px;
+    }
+    body[data-book-layout="mobile"] .canva-table-head {
+      display: none;
+    }
+    body[data-book-layout="mobile"] .canva-rows-stack {
+      gap: 12px;
+    }
+    body[data-book-layout="mobile"] .food-row-card,
+    body[data-book-layout="mobile"] .gym-row-card {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 10px;
+      padding: 14px;
+      border-radius: 12px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    body[data-book-layout="mobile"] .col-day {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 8px;
+      border-bottom: 1px solid #CBD5E1;
+    }
+    body[data-book-layout="mobile"] .day-bold {
+      font-size: 15px;
+    }
+    body[data-book-layout="mobile"] .day-date {
+      font-size: 12px;
+      font-weight: 700;
+    }
+    body[data-book-layout="mobile"] .mobile-slot-tag {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 3px 8px;
+      border-radius: 5px;
+      width: fit-content;
+      margin-bottom: 4px;
+    }
+    body[data-book-layout="mobile"] .tag-green { background: #ECFDF5; color: #065F46; border: 1px solid #A7F3D0; }
+    body[data-book-layout="mobile"] .tag-amber { background: #FEF3C7; color: #92400E; border: 1px solid #FDE68A; }
+    body[data-book-layout="mobile"] .tag-slate { background: #F1F5F9; color: #334155; border: 1px solid #CBD5E1; }
+    body[data-book-layout="mobile"] .col-meal,
+    body[data-book-layout="mobile"] .col-wtype,
+    body[data-book-layout="mobile"] .col-wtime,
+    body[data-book-layout="mobile"] .col-wdesc {
+      padding-top: 7px;
+      border-top: 1px dashed #CBD5E1;
+    }
+    body[data-book-layout="mobile"] .food-row-card .col-meal:first-of-type,
+    body[data-book-layout="mobile"] .gym-row-card .col-wtype {
+      border-top: none;
+      padding-top: 0;
+    }
+    body[data-book-layout="mobile"] .cell-thumb {
+      width: 44px;
+      height: 44px;
+      border-radius: 9px;
+    }
+    body[data-book-layout="mobile"] .cell-title {
+      font-size: 13.5px;
+      line-height: 1.3;
+    }
+    body[data-book-layout="mobile"] .cell-sublines {
+      font-size: 12px;
+      line-height: 1.48;
+    }
+    body[data-book-layout="mobile"] .cell-kcal {
+      font-size: 12px;
+      margin-top: 4px;
+    }
+    body[data-book-layout="mobile"] .time-pill {
+      font-size: 12px;
+      padding: 4px 10px;
+    }
+    body[data-book-layout="mobile"] .dur-sub {
+      font-size: 11.5px;
+    }
+    body[data-book-layout="mobile"] .desc-text {
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    body[data-book-layout="mobile"] .desc-safety {
+      font-size: 11px;
+      margin-top: 4px;
+    }
+    body[data-book-layout="mobile"] .rule-col-card {
+      min-height: auto;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    body[data-book-layout="mobile"] .rule-list {
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    body[data-book-layout="mobile"] .qr-book-card {
+      flex-direction: column;
+      align-items: flex-start;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    @media screen and (max-width: 760px) {
+      .cover-page, .cover-inner, .canva-page {
+        min-height: auto;
+      }
+      body[data-book-layout="a4"] .canva-page,
+      body[data-book-layout="a4"] .cover-page {
+        overflow-x: auto;
+      }
+    }
+
     @media print {
-      body { background: #FFFFFF; padding: 0; }
+      body { background: #FFFFFF !important; padding: 0 !important; }
+      .book-toolbar-no-print { display: none !important; }
       .cover-page, .canva-page {
-        margin: 0;
-        border-radius: 0;
-        max-width: 100%;
+        margin: 0 !important;
+        border-radius: 0 !important;
+        max-width: 100% !important;
         min-height: 281mm;
+      }
+      body[data-book-layout="mobile"] .cover-page,
+      body[data-book-layout="mobile"] .cover-inner,
+      body[data-book-layout="mobile"] .canva-page {
+        min-height: auto !important;
+      }
+      body[data-book-layout="mobile"] .canva-page {
+        margin-bottom: 8px !important;
       }
     }
   </style>
 </head>
-<body>
+<body data-book-layout="${initialBookLayout}">
+
+  <div class="book-toolbar-no-print">
+    <div class="book-toolbar-title">FitPlan Buugga PDF (${initialBookLayout === 'mobile' ? 'Qaabka Telefoonka' : 'Qaabka A4'})</div>
+    <div class="book-toolbar-actions">
+      <button type="button" class="book-layout-btn" data-layout="mobile" onclick="document.body.setAttribute('data-book-layout','mobile')">📱 Telefoon (Mobile PDF)</button>
+      <button type="button" class="book-layout-btn" data-layout="a4" onclick="document.body.setAttribute('data-book-layout','a4')">🖨 Computer (A4)</button>
+      <button type="button" class="book-print-btn" onclick="window.print()">⬇ Save as PDF</button>
+    </div>
+  </div>
 
   <section class="cover-page">
     <img class="cover-bg-img" src="${REAL_FOOD_PHOTOS.cover_bg}" alt="FitPlan Cover" />
@@ -4176,28 +4591,28 @@
       const dayEndInfo = getScheduleDayInfo(activePlan.totalDays);
 
       const heartNoticeHtml = hasHeart ? `
-        <div class="mb-4 p-3.5 rounded-2xl bg-red-500/15 border border-red-400/50 text-red-200 text-xs sm:text-sm leading-relaxed">
+        <div class="mb-4 p-4 rounded-2xl ${state.isPaid ? 'bg-red-50 border border-red-300 text-red-900 shadow-xs' : 'bg-red-500/15 border border-red-400/50 text-red-200'} text-xs sm:text-sm leading-relaxed">
           <strong>Fiiro Gaar Ah (${m.isPregnant ? 'Xaaladda Uurka & Wadnaha' : (m.isBreastfeeding ? 'Dhiig-yarida / Qalliinka C-Section' : 'Wadno Xanuun')}):</strong> Jadwalkan waxaa laga dhigay mid aad u deggan (Low-Intensity). Fadlan <strong>la tasho dhakhtarkaaga</strong> ka hor inta aadan bilaabin, isla markiibana jooji haddii aad dareento neef-tuur, dawakhaad, ama laab-xanuun.
         </div>
       ` : '';
 
       const femaleNoticeHtml = m.isPregnant ? `
-        <div class="mb-4 p-4 rounded-2xl bg-amberBrand/15 border-2 border-amberBrand/60 text-offWhite text-xs sm:text-sm leading-relaxed space-y-1.5">
-          <div class="font-extrabold text-amberBrand">Fiiro Gaar Ah (${escapeHtmlText(femaleStatusLabel)}) — La Tasho Dhakhtarkaaga!</div>
+        <div class="mb-4 p-4 sm:p-5 rounded-2xl ${state.isPaid ? 'bg-amber-50 border border-amber-300 text-slate-800 shadow-xs' : 'bg-amberBrand/15 border-2 border-amberBrand/60 text-offWhite'} text-xs sm:text-sm leading-relaxed space-y-1.5">
+          <div class="font-extrabold ${state.isPaid ? 'text-amber-900' : 'text-amberBrand'}">Fiiro Gaar Ah (${escapeHtmlText(femaleStatusLabel)}) — La Tasho Dhakhtarkaaga!</div>
           <p>
             Jadwalkan waxaa loo diyaariyey gaar ahaan hooyada uurka leh: <strong>Folic Acid ${m.folateTargetMcg}mcg</strong>, <strong>Bir ${m.ironTargetMg}mg</strong>, <strong>Calcium ${m.calciumTargetMg}mg</strong>, biyo <strong>${m.waterLiters}</strong>, &amp; jimicsi ammaan ah oo bilaa boodbood/dhabar-jiif ah.
           </p>
-          <p class="text-amberBrand font-semibold text-xs">
+          <p class="${state.isPaid ? 'text-amber-800' : 'text-amberBrand'} font-semibold text-xs">
             Fadlan la tasho dhakhtarkaaga ama umulisadaada ka hor inta aadan bilaabin qorshahan cunto ama jimicsi.
           </p>
         </div>
       ` : (m.isBreastfeeding ? `
-        <div class="mb-4 p-4 rounded-2xl bg-emeraldBrand/15 border-2 border-emeraldBrand/60 text-offWhite text-xs sm:text-sm leading-relaxed space-y-1.5">
-          <div class="font-extrabold text-emeraldBrand">Fiiro Gaar Ah (${escapeHtmlText(femaleStatusLabel)}) — Ilaalinta Caanaha &amp; Soo-Ururinta Caloosha</div>
+        <div class="mb-4 p-4 sm:p-5 rounded-2xl ${state.isPaid ? 'bg-emerald-50 border border-emerald-300 text-slate-800 shadow-xs' : 'bg-emeraldBrand/15 border-2 border-emeraldBrand/60 text-offWhite'} text-xs sm:text-sm leading-relaxed space-y-1.5">
+          <div class="font-extrabold ${state.isPaid ? 'text-emerald-900' : 'text-emeraldBrand'}">Fiiro Gaar Ah (${escapeHtmlText(femaleStatusLabel)}) — Ilaalinta Caanaha &amp; Soo-Ururinta Caloosha</div>
           <p>
             Jadwalkan wuxuu ilaaliyaa tayada &amp; badnaanta caanaha (<strong>${m.waterLiters} biyo</strong>, <strong>${m.proteinGrams}g borotiin</strong> oo adkeeya jirka &amp; maqaarka kala daatay, &amp; <strong>${m.calciumTargetMg}mg Calcium</strong>) iyadoo jimicsigu yahay <strong>Deep Core / Diastasis-Safe</strong> (bilaa crunches &amp; boodbood).
           </p>
-          <p class="text-amberBrand font-semibold text-xs">
+          <p class="${state.isPaid ? 'text-amber-800' : 'text-amberBrand'} font-semibold text-xs">
             ${m.birthRecoveryType === 'csection'
               ? 'Qalliin (C-Section): Sug fasaxa dhakhtarkaaga (badanaa 6–8 toddobaad) oo la tasho dhakhtarkaaga ka hor bilowga.'
               : 'Fadlan la tasho dhakhtarkaaga ama umulisada haddii aad dareento xanuun caloosha/miskaha ah.'}
@@ -4350,7 +4765,7 @@
             </div>
 
             <div class="relative rounded-xl border border-offWhite/15 bg-navyLight/60 p-3 overflow-hidden">
-              <div class="select-none pointer-events-none opacity-35 blur-[3px] grid grid-cols-3 gap-2 text-[11px]">
+              <div class="select-none pointer-events-none opacity-35 blur-[3px] grid grid-cols-1 sm:grid-cols-3 gap-1.5 sm:gap-2 text-[11px]">
                 <div>Maalinta 2aad: Quraac, Qado, Casho + Biyo...</div>
                 <div>Maalinta 3aad: Horumarinta Jimicsiga &amp; Macros...</div>
                 <div>Maalinta 4–${activePlan.totalDays}aad: Liiska Suuqa &amp; Swaps...</div>
@@ -4432,23 +4847,25 @@
             </div>
           </div>
 
-          <div class="bg-amberBrand/10 border-2 border-dashed border-amberBrand rounded-2xl p-5 mb-4">
-            <div class="flex items-center justify-between mb-2">
+          <div class="bg-amberBrand/10 border-2 border-dashed border-amberBrand rounded-2xl p-4 sm:p-5 mb-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h3 class="font-extrabold text-amberBrand text-base sm:text-lg">1. Dooro Xirmadaada (1, 3 ama 6 Bilood)</h3>
-              <span class="bg-amberBrand text-navy font-extrabold text-xs px-2.5 py-1 rounded-full">La Doortay: $${activePlan.priceUsd}</span>
+              <span class="bg-amberBrand text-navy font-extrabold text-xs px-2.5 py-1 rounded-full shrink-0">La Doortay: $${activePlan.priceUsd}</span>
             </div>
 
-            <div class="grid grid-cols-3 gap-2 mb-4">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-4">
               ${Object.values(PLAN_TIERS).map(tier => {
                 const isSel = state.selectedPlan === tier.id;
                 const isPopular = tier.id === '3m';
                 return `
                   <button type="button" data-plan-id="${tier.id}"
-                    class="plan-tier-btn relative p-3 rounded-2xl border-2 text-center transition ${isSel ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite shadow-md' : 'bg-navy border-offWhite/15 text-offWhite/75 hover:border-emeraldBrand/50'}">
-                    ${isPopular ? '<span class="block text-[9px] font-extrabold uppercase tracking-wider text-amberBrand mb-0.5">Ugu Iibka Badan</span>' : ''}
-                    <div class="text-xs font-extrabold">${tier.months === 1 ? 'Hal Bil' : tier.months + ' Bilood'}</div>
-                    <div class="text-xl font-extrabold ${isSel ? 'text-emeraldBrand' : 'text-amberBrand'} my-0.5">$${tier.priceUsd}</div>
-                    <div class="text-[10px] text-offWhite/65">${tier.totalDays} Maalmood</div>
+                    class="plan-tier-btn relative p-3.5 sm:p-3 rounded-2xl border-2 flex sm:flex-col items-center justify-between text-left sm:text-center gap-2 transition ${isSel ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite shadow-md' : 'bg-navy border-offWhite/15 text-offWhite/75 hover:border-emeraldBrand/50'}">
+                    <div>
+                      ${isPopular ? '<span class="inline-block sm:block text-[9px] font-extrabold uppercase tracking-wider text-amberBrand mb-0.5">Ugu Iibka Badan</span>' : ''}
+                      <div class="text-sm sm:text-xs font-extrabold">${tier.months === 1 ? 'Hal Bil (1 Month)' : tier.months + ' Bilood (' + tier.months + ' Months)'}</div>
+                      <div class="text-[11px] sm:text-[10px] text-offWhite/65">${tier.totalDays} Maalmood • ${tier.totalWeeks} Toddobaad</div>
+                    </div>
+                    <div class="text-2xl sm:text-xl font-extrabold ${isSel ? 'text-emeraldBrand' : 'text-amberBrand'} shrink-0">$${tier.priceUsd}</div>
                   </button>
                 `;
               }).join('')}
@@ -4458,17 +4875,17 @@
               Bixi <strong>$${activePlan.priceUsd} (hal mar oo keliya)</strong> xirmada <strong>${activePlan.label}</strong> adigoo adeegsanaya <strong>Manual Payment</strong> (EVC / eDahab / Premier) ama <strong>Hormuud EVC API</strong>.
             </p>
 
-            <div class="grid grid-cols-2 gap-2.5 mb-3.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-3.5">
               <button type="button" data-pay-method="manual"
-                class="pay-method-btn p-3 rounded-xl border-2 text-left transition ${state.paymentMethod === 'manual' ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
+                class="pay-method-btn p-3.5 sm:p-3 rounded-xl border-2 text-left transition ${state.paymentMethod === 'manual' ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
                 <div class="flex items-center justify-between gap-1">
                   <span class="text-xs font-extrabold text-emeraldBrand">Manual Payment</span>
-                  ${!state.hormuudConfig.evcApiConfigured ? '<span class="text-[9px] font-extrabold text-amberBrand">Toos</span>' : ''}
+                  ${!state.hormuudConfig.evcApiConfigured ? '<span class="text-[10px] font-extrabold text-amberBrand">Toos</span>' : ''}
                 </div>
                 <div class="text-[11px] text-offWhite/75 mt-0.5">U dir lambarka &amp; sheeg number-kaaga</div>
               </button>
               <button type="button" data-pay-method="evc_plus"
-                class="pay-method-btn p-3 rounded-xl border-2 text-left transition ${state.paymentMethod === 'evc_plus' ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
+                class="pay-method-btn p-3.5 sm:p-3 rounded-xl border-2 text-left transition ${state.paymentMethod === 'evc_plus' ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
                 <div class="text-xs font-extrabold text-amberBrand">EVC Plus API</div>
                 <div class="text-[11px] text-offWhite/75 mt-0.5">Codsi toos ah ($${activePlan.priceUsd})</div>
               </button>
@@ -4655,137 +5072,137 @@
         `;
       }
 
+      const dailyInfoAppLightHtml = renderDailyInfoSummaryHtml(m, d1BStats, d1LStats, d1DStats, drPool, locName, durName, timeWindow.rangeStr, 'app_light');
+      const timeRangeOnly = timeWindow.rangeStr;
+
       const chunkSize = 10;
       const totalChunksCount = Math.ceil(activePlan.totalDays / chunkSize);
       const chunkNumbers = Array.from({ length: totalChunksCount }, (_, i) => i + 1);
       const chunksHtml = chunkNumbers.map(chunkNum => {
         const chunkData = buildChunkScheduleData(chunkNum, chunkSize, m, workoutsByDay, bPool, lPool, dPool, timeSlotLabel, activePlan.totalDays);
         const pageNumStr = String(chunkNum).padStart(2, '0');
+        const gymPageNumStr = String(totalChunksCount + chunkNum).padStart(2, '0');
         return `
-          <section class="${chunkNum > 1 ? 'pdf-page-break' : ''} mt-6">
-            <div class="print-banner relative overflow-hidden bg-navy border border-emeraldBrand/40 border-b-2 border-b-emeraldBrand rounded-2xl p-4 sm:p-5 mb-4">
-              <img src="${REAL_FOOD_PHOTOS.food_header}" alt="Cunto" class="absolute top-0 right-0 w-3/5 h-full object-cover opacity-65 pointer-events-none" />
-              <div class="absolute inset-0 pointer-events-none" style="background: linear-gradient(90deg, #0F1E2E 0%, #0F1E2E 42%, rgba(15, 30, 46, 0.84) 66%, rgba(15, 30, 46, 0.36) 100%);"></div>
-              <div class="relative z-10">
-                <div class="flex items-center justify-between gap-2 mb-1.5">
-                  <span class="px-2.5 py-0.5 rounded-md bg-emeraldBrand text-navy text-[10px] font-black uppercase tracking-wider">FitPlan</span>
-                  <span class="px-2.5 py-0.5 rounded-md bg-navy/80 border border-offWhite/20 text-[10px] font-extrabold tracking-wider text-offWhite">BOGGA ${pageNumStr}</span>
-                </div>
-                <h3 class="text-base sm:text-lg font-extrabold text-offWhite drop-shadow-sm">
-                  Jadwal Cuntada — Maalmaha ${chunkData.startDay}–${chunkData.endDay} (${chunkData.dateRangeShort})
-                </h3>
-              </div>
-            </div>
-
-            <div class="mb-5">
-              <div class="overflow-x-auto rounded-2xl border border-offWhite/15 bg-navy">
-                <table class="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr class="bg-navyLight border-b border-offWhite/15 text-emeraldBrand">
-                      <th class="py-2.5 px-2.5 font-extrabold">Maalin &amp; Taariikh</th>
-                      <th class="py-2.5 px-2.5 font-extrabold">Quraac (07:30-08:30 AM)</th>
-                      <th class="py-2.5 px-2.5 font-extrabold">Qado (01:00-02:00 PM)</th>
-                      <th class="py-2.5 px-2.5 font-extrabold">Casho (07:00-08:30 PM)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${chunkData.mealRows.map(r => `
-                      <tr class="border-b border-offWhite/10 align-top ${r.isFridayHoliday ? 'bg-amberBrand/15' : ''}">
-                        <td class="py-2.5 px-2.5 font-bold text-offWhite whitespace-nowrap">
-                          <div>${r.weekdayName}</div>
-                          <div class="text-[10px] text-offWhite/65 font-normal">${r.shortDate}</div>
-                        </td>
-                        <td class="py-2.5 px-2.5 text-offWhite/90">
-                          <div class="flex items-start gap-2">
-                            <img src="${escapeAttr(r.breakfastPhoto)}" alt="Quraac" class="w-8 h-8 rounded-lg object-cover shrink-0 border border-offWhite/20 mt-0.5" />
-                            <div>
-                              <div class="font-bold text-offWhite">${escapeHtmlText(r.breakfastMeal.title)}</div>
-                              <div class="text-[10px] text-offWhite/75 space-y-0.5 mt-0.5">${r.breakfastStats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}</div>
-                              <div class="font-bold text-emeraldBrand text-[10px] mt-1">${r.breakfastStats.pGrams}g P • ${r.breakfastStats.cGrams}g C • ${r.breakfastStats.kcalApprox} kcal</div>
-                            </div>
-                          </div>
-                        </td>
-                        <td class="py-2.5 px-2.5 text-offWhite/90">
-                          <div class="flex items-start gap-2">
-                            <img src="${escapeAttr(r.lunchPhoto)}" alt="Qado" class="w-8 h-8 rounded-lg object-cover shrink-0 border border-offWhite/20 mt-0.5" />
-                            <div>
-                              <div class="font-bold text-offWhite">${escapeHtmlText(r.lunchMeal.title)}</div>
-                              <div class="text-[10px] text-offWhite/75 space-y-0.5 mt-0.5">${r.lunchStats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}</div>
-                              <div class="font-bold text-emeraldBrand text-[10px] mt-1">${r.lunchStats.pGrams}g P • ${r.lunchStats.cGrams}g C • ${r.lunchStats.kcalApprox} kcal</div>
-                            </div>
-                          </div>
-                        </td>
-                        <td class="py-2.5 px-2.5 text-offWhite/90">
-                          <div class="flex items-start gap-2">
-                            <img src="${escapeAttr(r.dinnerPhoto)}" alt="Casho" class="w-8 h-8 rounded-lg object-cover shrink-0 border border-offWhite/20 mt-0.5" />
-                            <div>
-                              <div class="font-bold text-offWhite">${escapeHtmlText(r.dinnerMeal.title)}</div>
-                              <div class="text-[10px] text-offWhite/75 space-y-0.5 mt-0.5">${r.dinnerStats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}</div>
-                              <div class="font-bold text-emeraldBrand text-[10px] mt-1">${r.dinnerStats.pGrams}g P • ${r.dinnerStats.cGrams}g C • ${r.dinnerStats.kcalApprox} kcal</div>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
-              </div>
-              ${m.hasSupplements ? `
-                <div class="mt-2.5 p-3 rounded-xl bg-emeraldBrand/10 border border-emeraldBrand/35 text-xs text-offWhite/90">
-                  <strong class="text-emeraldBrand">Supplements Maalinlaha Ah (${m.suppTotalGrams}g/maalin • ${m.suppCalories} kcal):</strong>
-                  ${escapeHtmlText(m.selectedSupplements.map(s => `${s.title} (${s.dailyGrams}g/maalin)`).join(' • '))}
-                </div>
-              ` : ''}
-            </div>
-
-            <div class="mb-4">
-              <div class="print-banner relative overflow-hidden bg-navy border border-amberBrand/40 border-b-2 border-b-amberBrand rounded-2xl p-4 mb-3">
-                <img src="${REAL_FOOD_PHOTOS.gym_header}" alt="Jimicsi" class="absolute top-0 right-0 w-3/5 h-full object-cover opacity-65 pointer-events-none" />
-                <div class="absolute inset-0 pointer-events-none" style="background: linear-gradient(90deg, #0F1E2E 0%, #0F1E2E 42%, rgba(15, 30, 46, 0.84) 66%, rgba(15, 30, 46, 0.36) 100%);"></div>
+          <section class="${chunkNum > 1 ? 'pdf-page-break' : ''} mt-6 space-y-5">
+            <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+              <div class="print-banner relative overflow-hidden bg-[#13202E] border-b-4 border-[#84CC66] p-4 sm:p-5">
+                <img src="${REAL_FOOD_PHOTOS.food_header}" alt="Cunto" class="absolute top-0 right-0 w-3/5 h-full object-cover opacity-65 pointer-events-none" />
+                <div class="absolute inset-0 pointer-events-none" style="background: linear-gradient(90deg, #13202E 0%, #13202E 42%, rgba(19, 32, 46, 0.84) 66%, rgba(19, 32, 46, 0.36) 100%);"></div>
                 <div class="relative z-10">
-                  <div class="flex items-center justify-between gap-2 mb-1">
-                    <span class="px-2.5 py-0.5 rounded-md bg-amberBrand text-navy text-[10px] font-black uppercase tracking-wider">FitPlan • Jimicsi</span>
-                    <span class="px-2.5 py-0.5 rounded-md bg-navy/80 border border-offWhite/20 text-[10px] font-bold text-amberBrand">${escapeHtmlText(locName)}</span>
+                  <div class="flex items-center justify-between gap-2 mb-1.5">
+                    <span class="px-2.5 py-0.5 rounded-md bg-[#84CC66] text-[#13202E] text-[10px] font-black uppercase tracking-wider">FitPlan</span>
+                    <span class="px-2.5 py-0.5 rounded-md bg-[#13202E]/85 border border-white/25 text-[10px] font-extrabold tracking-wider text-white">BOGGA ${pageNumStr}</span>
                   </div>
-                  <h4 class="text-sm sm:text-base font-extrabold text-offWhite drop-shadow-sm">
+                  <h3 class="text-lg sm:text-xl font-extrabold text-white">
+                    Jadwal Cuntada — Maalmaha ${chunkData.startDay}–${chunkData.endDay}
+                  </h3>
+                  <p class="text-xs font-bold text-[#84CC66] mt-0.5">${chunkData.dateRangeShort}</p>
+                </div>
+              </div>
+
+              <div class="p-3.5 sm:p-5 space-y-3">
+                <div class="hidden md:grid grid-cols-[90px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-3 bg-[#13202E] text-white rounded-xl px-4 py-2.5 text-xs font-extrabold">
+                  <div>Maalin</div>
+                  <div>Quraac · 07:30–08:30 AM</div>
+                  <div>Qado · 01:00–02:00 PM</div>
+                  <div>Casho · 07:00–08:30 PM</div>
+                </div>
+
+                <div class="space-y-3">
+                  ${chunkData.mealRows.map((r, rIdx) => `
+                    <div class="rounded-xl border p-4 ${r.isFridayHoliday ? 'bg-amber-100/85 border-amber-300' : (rIdx % 2 === 1 ? 'bg-slate-50 border-slate-200' : 'bg-white border-slate-200')}">
+                      <div class="grid grid-cols-1 md:grid-cols-[90px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-4 items-start">
+                        <div class="flex md:block items-center justify-between pb-2.5 md:pb-0 border-b md:border-b-0 border-slate-200">
+                          <div class="text-sm font-extrabold text-[#13202E]">${escapeHtmlText(r.weekdayName)}</div>
+                          <div class="text-xs font-semibold text-slate-500">${escapeHtmlText(r.shortDate)}</div>
+                        </div>
+
+                        ${[
+                          { tag: 'Quraac • 07:30–08:30 AM', photo: r.breakfastPhoto, meal: r.breakfastMeal, stats: r.breakfastStats },
+                          { tag: 'Qado • 01:00–02:00 PM', photo: r.lunchPhoto, meal: r.lunchMeal, stats: r.lunchStats },
+                          { tag: 'Casho • 07:00–08:30 PM', photo: r.dinnerPhoto, meal: r.dinnerMeal, stats: r.dinnerStats }
+                        ].map((mCol, mIdx) => `
+                          <div class="min-w-0 space-y-1.5 ${mIdx > 0 ? 'pt-3 md:pt-0 border-t md:border-t-0 border-dashed border-slate-200' : ''}">
+                            <span class="md:hidden inline-block px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-extrabold text-emerald-800 uppercase">${mCol.tag}</span>
+                            <div class="flex items-center gap-2.5">
+                              <img src="${escapeAttr(mCol.photo)}" alt="${escapeAttr(mCol.meal.title)}" class="w-11 h-11 md:w-9 md:h-9 rounded-lg object-cover shrink-0 border border-slate-200" />
+                              <div class="text-sm md:text-xs font-extrabold text-[#13202E] leading-snug min-w-0">${escapeHtmlText(mCol.meal.title)}</div>
+                            </div>
+                            <div class="text-xs md:text-[11px] text-slate-600 space-y-0.5 leading-relaxed">
+                              ${mCol.stats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}
+                            </div>
+                            <div class="text-xs md:text-[11px] font-extrabold text-[#059669] tabular-nums">
+                              ${mCol.stats.pGrams}g P • ${mCol.stats.cGrams}g C • ${mCol.stats.kcalApprox} kcal
+                            </div>
+                          </div>
+                        `).join('')}
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+
+                ${m.hasSupplements ? `
+                  <div class="p-3.5 rounded-xl bg-emerald-50 border border-[#84CC66] text-xs text-[#13202E]">
+                    <strong class="text-emerald-800">Supplements Maalinlaha Ah (${m.suppTotalGrams}g/maalin • ${m.suppCalories} kcal):</strong>
+                    ${escapeHtmlText(m.selectedSupplements.map(s => `${s.title} (${s.dailyGrams}g/maalin)`).join(' • '))}
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+
+            <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+              <div class="print-banner relative overflow-hidden bg-[#13202E] border-b-4 border-[#F5B041] p-4 sm:p-5">
+                <img src="${REAL_FOOD_PHOTOS.gym_header}" alt="Jimicsi" class="absolute top-0 right-0 w-3/5 h-full object-cover opacity-65 pointer-events-none" />
+                <div class="absolute inset-0 pointer-events-none" style="background: linear-gradient(90deg, #13202E 0%, #13202E 42%, rgba(19, 32, 46, 0.84) 66%, rgba(19, 32, 46, 0.36) 100%);"></div>
+                <div class="relative z-10">
+                  <div class="flex items-center justify-between gap-2 mb-1.5">
+                    <span class="px-2.5 py-0.5 rounded-md bg-[#F5B041] text-[#13202E] text-[10px] font-black uppercase tracking-wider">FitPlan · Jimicsi</span>
+                    <span class="px-2.5 py-0.5 rounded-md bg-[#13202E]/85 border border-white/25 text-[10px] font-extrabold text-white">BOGGA ${gymPageNumStr}</span>
+                  </div>
+                  <h4 class="text-lg sm:text-xl font-extrabold text-white">
                     Jadwal Jimicsiga — Maalmaha ${chunkData.startDay}–${chunkData.endDay}
                   </h4>
+                  <p class="text-xs font-bold text-[#F5B041] mt-0.5">${escapeHtmlText(locName)} · ${escapeHtmlText(timeRangeOnly)}</p>
                 </div>
               </div>
-              <div class="overflow-x-auto rounded-2xl border border-offWhite/15 bg-navy">
-                <table class="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr class="bg-navyLight border-b border-offWhite/15 text-amberBrand">
-                      <th class="py-2.5 px-2.5 font-extrabold">Maalin &amp; Taariikh</th>
-                      <th class="py-2.5 px-2.5 font-extrabold">Nooca Tababarka</th>
-                      <th class="py-2.5 px-2.5 font-extrabold">Waqtiga &amp; Muddada</th>
-                      <th class="py-2.5 px-2.5 font-extrabold">Faahfaahin (Mid-Mid)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${chunkData.workoutRows.map(w => `
-                      <tr class="border-b border-offWhite/10 align-top ${w.isFridayHoliday ? 'bg-amberBrand/15' : ''}">
-                        <td class="py-2.5 px-2.5 font-bold text-offWhite whitespace-nowrap">
-                          <div>${w.weekdayName}</div>
-                          <div class="text-[10px] text-offWhite/65 font-normal">${w.shortDate}</div>
-                        </td>
-                        <td class="py-2.5 px-2.5 font-bold ${w.isFridayHoliday ? 'text-amberBrand' : 'text-emeraldBrand'}">
-                          <div class="flex items-center gap-2">
-                            <img src="${escapeAttr(w.photoUrl)}" alt="Jimicsi" class="w-8 h-8 rounded-lg object-cover shrink-0 border border-offWhite/20" />
-                            <span>${w.sessionName}</span>
-                          </div>
-                        </td>
-                        <td class="py-2.5 px-2.5 text-amberBrand font-semibold whitespace-nowrap">
-                          ${w.timeSlot}
-                        </td>
-                        <td class="py-2.5 px-2.5 text-offWhite/90">
-                          <div class="space-y-0.5">${(w.exerciseSteps || [w.focusNote]).map(st => `<div>${escapeHtmlText(st)}</div>`).join('')}</div>
-                          ${w.safetyNote ? `<div class="text-[10px] font-bold text-emeraldBrand mt-1">${escapeHtmlText(w.safetyNote)}</div>` : ''}
-                        </td>
-                      </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
+
+              <div class="p-3.5 sm:p-5 space-y-3">
+                <div class="hidden md:grid grid-cols-[90px_minmax(0,1.05fr)_minmax(130px,0.8fr)_minmax(0,1.6fr)] gap-3 bg-[#13202E] text-white rounded-xl px-4 py-2.5 text-xs font-extrabold">
+                  <div>Maalin</div>
+                  <div>Nooca Tababarka</div>
+                  <div>Waqtiga &amp; Muddada</div>
+                  <div>Faahfaahin (Mid-Mid)</div>
+                </div>
+
+                <div class="space-y-3">
+                  ${chunkData.workoutRows.map((w, wIdx) => `
+                    <div class="rounded-xl border p-4 ${w.isFridayHoliday ? 'bg-amber-100/85 border-amber-300' : (wIdx % 2 === 1 ? 'bg-slate-50 border-slate-200' : 'bg-white border-slate-200')}">
+                      <div class="grid grid-cols-1 md:grid-cols-[90px_minmax(0,1.05fr)_minmax(130px,0.8fr)_minmax(0,1.6fr)] gap-3.5 items-start">
+                        <div class="flex md:block items-center justify-between pb-2.5 md:pb-0 border-b md:border-b-0 border-slate-200">
+                          <div class="text-sm font-extrabold text-[#13202E]">${escapeHtmlText(w.weekdayName)}</div>
+                          <div class="text-xs font-semibold text-slate-500">${escapeHtmlText(w.shortDate)}</div>
+                        </div>
+
+                        <div class="min-w-0 flex items-center gap-2.5">
+                          <img src="${escapeAttr(w.photoUrl)}" alt="Jimicsi" class="w-11 h-11 md:w-9 md:h-9 rounded-lg object-cover shrink-0 border border-slate-200" />
+                          <div class="text-sm md:text-xs font-extrabold ${w.isFridayHoliday ? 'text-amber-800' : 'text-[#13202E]'} leading-snug min-w-0">${escapeHtmlText(w.sessionName)}</div>
+                        </div>
+
+                        <div class="min-w-0 flex flex-wrap md:flex-col items-center md:items-start gap-2 md:gap-1">
+                          <span class="inline-block px-2.5 py-1 rounded-md bg-amber-100 border border-amber-300 text-amber-900 text-xs font-extrabold leading-tight">
+                            ${escapeHtmlText(w.timeRangeText || w.timeSlot)}
+                          </span>
+                          ${w.durationLabel ? `<span class="text-xs font-bold text-slate-500">${escapeHtmlText(w.durationLabel)}</span>` : ''}
+                        </div>
+
+                        <div class="min-w-0 text-xs text-slate-700 space-y-1 leading-relaxed pt-2 md:pt-0 border-t md:border-t-0 border-dashed border-slate-200">
+                          ${(w.exerciseSteps || [w.focusNote]).map(st => `<div>${escapeHtmlText(st)}</div>`).join('')}
+                          ${w.safetyNote ? `<div class="text-[11px] font-bold text-[#059669] pt-0.5">${escapeHtmlText(w.safetyNote)}</div>` : ''}
+                        </div>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
               </div>
             </div>
           </section>
@@ -4838,91 +5255,105 @@
       );
 
       const todayAppViewHtml = `
-        <div class="space-y-4">
-          <div class="bg-navy border-2 border-emeraldBrand/45 rounded-2xl p-4 sm:p-5 space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div class="text-xs font-extrabold text-emeraldBrand">Buugga Maalinlaha Ah · Sida App</div>
-                <h3 class="text-lg sm:text-xl font-extrabold text-offWhite mt-0.5 tabular-nums">
-                  Maalinta ${activeBookDay} / ${activePlan.totalDays} · ${escapeHtmlText(activeMealRow.weekdayName)} (${escapeHtmlText(activeMealRow.shortDate)})
-                </h3>
-              </div>
-              <div class="flex items-center gap-1.5">
-                <button type="button" id="btnPrevBookDay" ${activeBookDay <= 1 ? 'disabled' : ''}
-                  class="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-navyLight border border-offWhite/15 text-offWhite font-extrabold text-sm disabled:opacity-35 hover:border-emeraldBrand transition">
-                  ←
-                </button>
-                ${activeBookDay !== todayDayIdx ? `
-                  <button type="button" id="btnJumpTodayBookDay"
-                    class="min-h-[44px] px-3.5 rounded-xl bg-amberBrand/20 border border-amberBrand/50 text-amberBrand font-extrabold text-xs hover:bg-amberBrand hover:text-navy transition whitespace-nowrap">
-                    Maanta (${todayDayIdx})
-                  </button>
-                ` : ''}
-                <button type="button" id="btnNextBookDay" ${activeBookDay >= activePlan.totalDays ? 'disabled' : ''}
-                  class="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-navyLight border border-offWhite/15 text-offWhite font-extrabold text-sm disabled:opacity-35 hover:border-emeraldBrand transition">
-                  →
-                </button>
-              </div>
-            </div>
-
-            <div class="flex items-center gap-1.5 overflow-x-auto pb-1">
-              ${dayPillNums.map(dNum => {
-                const isActiveDay = dNum === activeBookDay;
-                const dTrack = allTrackersMap[String(dNum)] || {};
-                const dDone = [dTrack.breakfast, dTrack.lunch, dTrack.dinner, dTrack.workout].filter(Boolean).length === 4;
-                const isTodayTag = dNum === todayDayIdx;
-                return `
-                  <button type="button" data-book-day="${dNum}"
-                    class="book-day-pill-btn min-h-[44px] px-3.5 rounded-xl border text-xs font-extrabold tabular-nums whitespace-nowrap shrink-0 transition ${
-                      isActiveDay
-                        ? 'bg-emeraldBrand text-navy border-emeraldBrand shadow'
-                        : (dDone
-                          ? 'bg-emeraldBrand/15 text-emeraldBrand border-emeraldBrand/40'
-                          : 'bg-navyLight text-offWhite/80 border-offWhite/15 hover:border-emeraldBrand/60')
-                    }">
-                    ${isTodayTag && !isActiveDay ? `M${dNum}•Maanta` : `Maalin ${dNum}`}${dDone ? ' ✓' : ''}
-                  </button>
-                `;
-              }).join('')}
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <div class="p-3.5 rounded-2xl bg-navyLight border border-offWhite/15 space-y-2">
-                <div class="flex items-center justify-between text-xs">
-                  <span class="font-bold text-offWhite/75">Horumarka Maalinta ${activeBookDay}</span>
-                  <span class="font-extrabold text-emeraldBrand tabular-nums">${dayTasksCompleted} / 4 Hawlood (${dayProgressPct}%)</span>
-                </div>
-                <div class="w-full h-2.5 rounded-full bg-navy overflow-hidden border border-offWhite/10">
-                  <div class="h-full bg-gradient-to-r from-emeraldBrand to-amberBrand transition-all duration-200" style="width: ${dayProgressPct}%"></div>
-                </div>
-              </div>
-
-              <div class="p-3.5 rounded-2xl bg-navyLight border border-emeraldBrand/35 flex items-center justify-between gap-3">
+        <div class="space-y-5">
+          <section class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+            <div class="relative overflow-hidden bg-[#13202E] border-b-4 border-[#84CC66] p-5 sm:p-6">
+              <img src="${REAL_FOOD_PHOTOS.food_header}" alt="FitPlan Maanta" class="absolute top-0 right-0 w-3/5 h-full object-cover opacity-55 pointer-events-none" />
+              <div class="absolute inset-0 pointer-events-none" style="background: linear-gradient(90deg, #13202E 0%, #13202E 45%, rgba(19, 32, 46, 0.85) 70%, rgba(19, 32, 46, 0.45) 100%);"></div>
+              <div class="relative z-10 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div class="text-xs font-bold text-offWhite/75">Biyaha Maanta (250ml/koob)</div>
-                  <div class="text-base font-extrabold text-emeraldBrand tabular-nums mt-0.5">
-                    ${dayTracker.waterGlasses} / ${m.waterGlasses} koob
+                  <div class="flex items-center gap-2 mb-1.5">
+                    <span class="px-2.5 py-0.5 rounded bg-[#84CC66] text-[#13202E] text-[10px] font-black uppercase tracking-wider">FitPlan App</span>
+                    <span class="text-xs font-bold text-[#F5B041]">Maalinta ${activeBookDay} / ${activePlan.totalDays}</span>
+                  </div>
+                  <h3 class="text-xl sm:text-2xl font-extrabold text-white tabular-nums">
+                    ${escapeHtmlText(activeMealRow.weekdayName)} · ${escapeHtmlText(activeMealRow.shortDate)}
+                  </h3>
+                  <p class="text-xs font-semibold text-[#84CC66] mt-0.5">
+                    ${escapeHtmlText(state.fullName || 'Macmiilka FitPlan')} · ${escapeHtmlText(getGoalDisplayTitle(state.goal))}
+                  </p>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <button type="button" id="btnPrevBookDay" ${activeBookDay <= 1 ? 'disabled' : ''}
+                    class="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-white/15 border border-white/25 text-white font-extrabold text-sm disabled:opacity-35 hover:bg-white/25 transition">
+                    ←
+                  </button>
+                  ${activeBookDay !== todayDayIdx ? `
+                    <button type="button" id="btnJumpTodayBookDay"
+                      class="min-h-[44px] px-3.5 rounded-xl bg-[#F5B041] text-[#13202E] font-extrabold text-xs hover:bg-amber-300 transition whitespace-nowrap">
+                      Maanta (${todayDayIdx})
+                    </button>
+                  ` : ''}
+                  <button type="button" id="btnNextBookDay" ${activeBookDay >= activePlan.totalDays ? 'disabled' : ''}
+                    class="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-white/15 border border-white/25 text-white font-extrabold text-sm disabled:opacity-35 hover:bg-white/25 transition">
+                    →
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="p-4 sm:p-6 space-y-4">
+              <div class="flex items-center gap-2 overflow-x-auto pb-1">
+                ${dayPillNums.map(dNum => {
+                  const isActiveDay = dNum === activeBookDay;
+                  const dTrack = allTrackersMap[String(dNum)] || {};
+                  const dDone = [dTrack.breakfast, dTrack.lunch, dTrack.dinner, dTrack.workout].filter(Boolean).length === 4;
+                  const isTodayTag = dNum === todayDayIdx;
+                  return `
+                    <button type="button" data-book-day="${dNum}"
+                      class="book-day-pill-btn min-h-[44px] px-3.5 rounded-xl border text-xs font-extrabold tabular-nums whitespace-nowrap shrink-0 transition ${
+                        isActiveDay
+                          ? 'bg-[#13202E] text-white border-[#13202E] shadow-sm'
+                          : (dDone
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-emerald-400')
+                      }">
+                      ${isTodayTag && !isActiveDay ? `M${dNum} • Maanta` : `Maalin ${dNum}`}${dDone ? ' ✓' : ''}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <div class="flex items-center justify-between text-xs sm:text-[13px]">
+                    <span class="font-bold text-slate-600">Horumarka Maalinta ${activeBookDay}</span>
+                    <span class="font-extrabold text-[#059669] tabular-nums">${dayTasksCompleted} / 4 Hawlood (${dayProgressPct}%)</span>
+                  </div>
+                  <div class="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden">
+                    <div class="h-full bg-gradient-to-r from-[#10B981] to-[#F59E0B] transition-all duration-200" style="width: ${dayProgressPct}%"></div>
                   </div>
                 </div>
-                <div class="flex items-center gap-2 shrink-0">
-                  <button type="button" id="btnWaterMinus"
-                    class="min-h-[44px] min-w-[44px] rounded-xl bg-navy border border-offWhite/20 hover:border-amberBrand text-offWhite font-extrabold text-lg transition">
-                    −
-                  </button>
-                  <button type="button" id="btnWaterPlus"
-                    class="min-h-[44px] min-w-[44px] rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-lg transition">
-                    +
-                  </button>
+
+                <div class="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between gap-3">
+                  <div>
+                    <div class="text-xs font-bold text-slate-600">Biyaha Maanta (250ml/koob)</div>
+                    <div class="text-base sm:text-lg font-extrabold text-[#059669] tabular-nums mt-0.5">
+                      ${dayTracker.waterGlasses} / ${m.waterGlasses} koob
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" id="btnWaterMinus"
+                      class="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-slate-300 hover:border-amber-500 text-[#13202E] font-extrabold text-lg transition">
+                      −
+                    </button>
+                    <button type="button" id="btnWaterPlus"
+                      class="min-h-[44px] min-w-[44px] rounded-xl bg-[#059669] hover:bg-emerald-700 text-white font-extrabold text-lg transition shadow-sm">
+                      +
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          </section>
 
-          <div class="grid grid-cols-1 gap-3">
+          <div class="space-y-4">
             ${[
               {
                 key: 'breakfast',
-                label: 'Quraac · 07:30 – 08:30 AM',
+                badge: 'Quraac',
+                time: '07:30 – 08:30 AM',
                 title: activeMealRow.breakfastMeal.title,
                 photo: activeMealRow.breakfastPhoto,
                 lines: activeMealRow.breakfastStats.breakdownLines,
@@ -4931,7 +5362,8 @@
               },
               {
                 key: 'lunch',
-                label: 'Qado · 01:00 – 02:00 PM',
+                badge: 'Qado',
+                time: '01:00 – 02:00 PM',
                 title: activeMealRow.lunchMeal.title,
                 photo: activeMealRow.lunchPhoto,
                 lines: activeMealRow.lunchStats.breakdownLines,
@@ -4940,7 +5372,8 @@
               },
               {
                 key: 'dinner',
-                label: 'Casho · 07:00 – 08:30 PM',
+                badge: 'Casho',
+                time: '07:00 – 08:30 PM',
                 title: activeMealRow.dinnerMeal.title,
                 photo: activeMealRow.dinnerPhoto,
                 lines: activeMealRow.dinnerStats.breakdownLines,
@@ -4948,223 +5381,280 @@
                 done: dayTracker.dinner
               }
             ].map(item => `
-              <div class="p-4 rounded-2xl border-2 transition ${item.done ? 'bg-emeraldBrand/10 border-emeraldBrand/60' : 'bg-navy border-offWhite/15'}">
-                <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div class="flex items-start gap-3">
-                    <img src="${escapeAttr(item.photo)}" alt="${escapeAttr(item.title)}" referrerpolicy="no-referrer"
-                      class="w-14 h-14 rounded-xl object-cover shrink-0 border border-offWhite/20" />
-                    <div class="space-y-1">
-                      <div class="text-xs font-extrabold text-emeraldBrand">${item.label}</div>
-                      <h4 class="text-sm sm:text-base font-extrabold text-offWhite">${escapeHtmlText(item.title)}</h4>
-                      <ul class="space-y-0.5 text-xs text-offWhite/85">
+              <article class="rounded-2xl border p-5 sm:p-6 shadow-sm transition ${
+                item.done
+                  ? 'bg-emerald-50/75 border-emerald-300 border-l-4 border-l-[#059669]'
+                  : 'bg-white border-slate-200 border-l-4 border-l-[#84CC66]'
+              }">
+                <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                  <div class="flex items-start gap-4 min-w-0">
+                    <img src="${escapeAttr(item.photo)}" alt="${escapeAttr(item.title)}"
+                      class="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover shrink-0 border border-slate-200 shadow-xs" />
+                    <div class="space-y-2 min-w-0">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-900 text-[11px] font-extrabold uppercase tracking-wide">${item.badge}</span>
+                        <span class="text-xs font-bold text-slate-500">${item.time}</span>
+                      </div>
+                      <h4 class="text-base sm:text-lg font-extrabold text-[#13202E] leading-snug">${escapeHtmlText(item.title)}</h4>
+                      <ul class="space-y-1 text-[13px] sm:text-sm text-slate-700 leading-relaxed">
                         ${item.lines.map(ln => `<li>• ${escapeHtmlText(ln)}</li>`).join('')}
                       </ul>
-                      <div class="text-[11px] font-bold text-amberBrand pt-0.5 tabular-nums">${escapeHtmlText(item.statsLine)}</div>
+                      <div class="inline-block px-3 py-1 rounded-lg bg-slate-100 text-xs font-extrabold text-[#059669] tabular-nums">
+                        ${escapeHtmlText(item.statsLine)}
+                      </div>
                     </div>
                   </div>
                   <button type="button" data-task-key="${item.key}" data-book-day="${activeBookDay}"
-                    class="tracker-task-btn min-h-[44px] px-4 py-2.5 rounded-xl font-extrabold text-xs transition whitespace-nowrap shrink-0 ${
+                    class="tracker-task-btn min-h-[44px] px-5 py-2.5 rounded-xl font-extrabold text-xs sm:text-sm transition whitespace-nowrap shrink-0 ${
                       item.done
-                        ? 'bg-emeraldBrand text-navy'
-                        : 'bg-navyLight border border-emeraldBrand/45 text-emeraldBrand hover:bg-emeraldBrand hover:text-navy'
+                        ? 'bg-[#059669] text-white shadow-sm'
+                        : 'bg-[#13202E] text-white hover:bg-[#059669]'
                     }">
                     ${item.done ? '✓ Waan Cunay' : 'Calaamadee ✓'}
                   </button>
                 </div>
-              </div>
+              </article>
             `).join('')}
 
-            <div class="p-4 rounded-2xl border-2 transition ${dayTracker.workout ? 'bg-emeraldBrand/10 border-emeraldBrand/60' : 'bg-navy border-amberBrand/40'}">
-              <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                <div class="flex items-start gap-3">
-                  <img src="${escapeAttr(activeWorkoutRow.photoUrl || WORKOUT_PHOTOS.core)}" alt="${escapeAttr(activeWorkoutRow.sessionName)}" referrerpolicy="no-referrer"
-                    class="w-14 h-14 rounded-xl object-cover shrink-0 border border-amberBrand/35" />
-                  <div class="space-y-1.5">
-                    <div class="text-xs font-extrabold text-amberBrand">
-                      Jimicsiga · ${escapeHtmlText(activeWorkoutRow.timeSlot)} ${activeWorkoutRow.isFridayHoliday ? '' : `• -${m.burnGoal} kcal`}
+            <article class="rounded-2xl border p-5 sm:p-6 shadow-sm transition ${
+              dayTracker.workout
+                ? 'bg-emerald-50/75 border-emerald-300 border-l-4 border-l-[#059669]'
+                : 'bg-white border-slate-200 border-l-4 border-l-[#F5B041]'
+            }">
+              <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                <div class="flex items-start gap-4 min-w-0">
+                  <img src="${escapeAttr(activeWorkoutRow.photoUrl || WORKOUT_PHOTOS.core)}" alt="${escapeAttr(activeWorkoutRow.sessionName)}"
+                    class="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover shrink-0 border border-amber-200 shadow-xs" />
+                  <div class="space-y-2 min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="px-2.5 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[11px] font-extrabold uppercase tracking-wide">Jimicsiga</span>
+                      <span class="px-2.5 py-0.5 rounded-md bg-amber-50 border border-amber-300 text-xs font-extrabold text-amber-900">${escapeHtmlText(activeWorkoutRow.timeRangeText || activeWorkoutRow.timeSlot)}</span>
+                      ${activeWorkoutRow.durationLabel ? `<span class="text-xs font-bold text-slate-500">${escapeHtmlText(activeWorkoutRow.durationLabel)}</span>` : ''}
+                      ${activeWorkoutRow.isFridayHoliday ? '' : `<span class="text-xs font-extrabold text-[#B45309]">· -${m.burnGoal} kcal</span>`}
                     </div>
-                    <h4 class="text-sm sm:text-base font-extrabold text-offWhite">${escapeHtmlText(activeWorkoutRow.sessionName)}</h4>
-                    <div class="space-y-1 text-xs text-offWhite/90">
+                    <h4 class="text-base sm:text-lg font-extrabold text-[#13202E] leading-snug">${escapeHtmlText(activeWorkoutRow.sessionName)}</h4>
+                    <div class="space-y-1.5 text-[13px] sm:text-sm text-slate-700 leading-relaxed">
                       ${(activeWorkoutRow.exerciseSteps || [activeWorkoutRow.focusNote]).map(st => `<div>${escapeHtmlText(st)}</div>`).join('')}
                     </div>
-                    ${activeWorkoutRow.safetyNote ? `<div class="text-[11px] font-bold text-emeraldBrand">${escapeHtmlText(activeWorkoutRow.safetyNote)}</div>` : ''}
+                    ${activeWorkoutRow.safetyNote ? `<div class="text-xs font-bold text-[#059669] pt-0.5">${escapeHtmlText(activeWorkoutRow.safetyNote)}</div>` : ''}
                   </div>
                 </div>
                 <button type="button" data-task-key="workout" data-book-day="${activeBookDay}"
-                  class="tracker-task-btn min-h-[44px] px-4 py-2.5 rounded-xl font-extrabold text-xs transition whitespace-nowrap shrink-0 ${
+                  class="tracker-task-btn min-h-[44px] px-5 py-2.5 rounded-xl font-extrabold text-xs sm:text-sm transition whitespace-nowrap shrink-0 ${
                     dayTracker.workout
-                      ? 'bg-emeraldBrand text-navy'
-                      : 'bg-amberBrand/20 border border-amberBrand/60 text-amberBrand hover:bg-amberBrand hover:text-navy'
+                      ? 'bg-[#059669] text-white shadow-sm'
+                      : 'bg-[#F59E0B] text-[#13202E] hover:bg-amber-400'
                   }">
                   ${dayTracker.workout ? '✓ Waan Dhammeeyay' : 'Calaamadee ✓'}
                 </button>
               </div>
-            </div>
+            </article>
           </div>
 
-          <div class="p-4 rounded-2xl bg-navy border border-offWhite/15 text-xs space-y-1.5">
-            <div class="font-extrabold text-emeraldBrand">Snacks, Supplements &amp; Waxyaabaha Laga Fogaado</div>
-            <p class="text-offWhite/85">• <strong>Snacks (${m.snackDrinkCalories} kcal):</strong> ${escapeHtmlText(sPool.map(i => i.title).join(' • '))}</p>
-            ${m.hasSupplements ? `<p class="text-offWhite/85">• <strong>Supplements (${m.suppTotalGrams}g):</strong> ${escapeHtmlText(m.selectedSupplements.map(s => `${s.title} (${s.dailyGrams}g)`).join(' • '))}</p>` : ''}
-            <p class="text-amberBrand">• <strong>Ka Fogow:</strong> ${escapeHtmlText(avoidText)}</p>
-          </div>
+          <section class="p-5 sm:p-6 rounded-2xl bg-white border border-slate-200 shadow-sm text-xs sm:text-[13px] space-y-2 leading-relaxed">
+            <div class="font-extrabold text-[#13202E] text-sm sm:text-base">Snacks, Supplements &amp; Waxyaabaha Laga Fogaado</div>
+            <p class="text-slate-700">• <strong class="text-[#13202E]">Snacks (${m.snackDrinkCalories} kcal):</strong> ${escapeHtmlText(sPool.map(i => i.title).join(' • '))}</p>
+            ${m.hasSupplements ? `<p class="text-slate-700">• <strong class="text-[#13202E]">Supplements (${m.suppTotalGrams}g):</strong> ${escapeHtmlText(m.selectedSupplements.map(s => `${s.title} (${s.dailyGrams}g)`).join(' • '))}</p>` : ''}
+            <p class="text-amber-800 font-semibold">• <strong>Ka Fogow:</strong> ${escapeHtmlText(avoidText)}</p>
+          </section>
 
-          ${dailyInfoWebHtml}
+          ${dailyInfoAppLightHtml}
+
+          <div class="no-print grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+            <button type="button" data-book-mode="tools"
+              class="book-mode-btn min-h-[44px] py-2.5 px-3 rounded-xl bg-[#13202E] text-white font-extrabold text-xs transition flex items-center justify-center gap-1.5">
+              📄 PDF &amp; QR Pass
+            </button>
+            <button type="button" data-book-mode="full"
+              class="book-mode-btn min-h-[44px] py-2.5 px-3 rounded-xl bg-white border border-slate-300 text-[#13202E] hover:border-emerald-500 font-extrabold text-xs transition flex items-center justify-center gap-1.5">
+              📖 Buugga Buuxa
+            </button>
+            <a href="https://wa.me/?text=${waSaveBookText}" target="_blank" rel="noopener"
+              class="col-span-2 sm:col-span-1 min-h-[44px] py-2.5 px-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 hover:bg-emerald-100 font-extrabold text-xs flex items-center justify-center text-center transition">
+              💬 U Dir WhatsApp-kaaga
+            </a>
+          </div>
         </div>
       `;
+
+      const toolsTabHtml = `
+        <div class="no-print space-y-4">
+          <div class="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 border-t-4 border-t-[#84CC66] shadow-sm space-y-3.5">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div>
+                <div class="text-sm font-extrabold text-[#13202E]">Buuggaaga Sida App &amp; PDF U Adeegso</div>
+                <p class="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  Telefoonkaaga waxaa loo diyaariyey PDF qaabka telefoonka ah (Mobile-First Cards) si uu u weynaado una fududaado akhrisku, ama qaabka A4 kombiyuutarka.
+                </p>
+              </div>
+              <button type="button" id="btnInstallPwaBook"
+                class="${pwaBridgeState.isInstalled ? 'hidden ' : ''}min-h-[44px] py-2.5 px-4 rounded-xl bg-[#059669] hover:bg-emerald-700 text-white font-extrabold text-xs transition whitespace-nowrap shrink-0 shadow-sm">
+                📲 Ku Dar Shaashadda (App)
+              </button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button type="button" id="btnDownloadPdf"
+                class="min-h-[46px] py-2.5 px-3.5 rounded-xl bg-[#F59E0B] hover:bg-amber-400 text-[#13202E] font-extrabold text-xs transition shadow-xs">
+                📱 Soo Degso PDF (Telefoon / Mobile)
+              </button>
+              <button type="button" id="btnDownloadPdfA4"
+                class="min-h-[46px] py-2.5 px-3.5 rounded-xl bg-slate-100 border border-slate-300 hover:bg-slate-200 text-[#13202E] font-extrabold text-xs transition">
+                🖨 Soo Degso PDF (A4 Computer)
+              </button>
+              <button type="button" id="btnPrintPdf"
+                class="min-h-[46px] py-2.5 px-3.5 rounded-xl bg-[#13202E] hover:bg-slate-800 text-white font-extrabold text-xs transition">
+                ⬇ Daabac / Save as PDF Hadda
+              </button>
+              <a href="https://wa.me/?text=${waSaveBookText}" target="_blank" rel="noopener"
+                class="min-h-[46px] py-2.5 px-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 hover:bg-emerald-100 font-extrabold text-xs flex items-center justify-center text-center transition">
+                💬 U Dir Link-ga WhatsApp-kaaga
+              </a>
+            </div>
+            <div id="pdfStatusNotice" class="hidden"></div>
+          </div>
+
+          ${state.passInfo && state.passInfo.passCode ? `
+            <div class="bg-[#13202E] border-2 border-[#84CC66] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center gap-4 text-white shadow-sm">
+              ${state.passInfo.qrDataUrl ? `
+                <div class="bg-white p-2 rounded-xl shrink-0">
+                  <img src="${escapeAttr(state.passInfo.qrDataUrl)}" alt="FitPlan Check-in QR Code" class="w-24 h-24 sm:w-28 sm:h-28 block" />
+                </div>
+              ` : ''}
+              <div class="flex-1 text-center sm:text-left space-y-1.5">
+                <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs">
+                  <span class="px-2 py-0.5 rounded bg-[#84CC66] text-[#13202E] font-black uppercase text-[10px]">FitPlan QR Pass</span>
+                  <span class="font-mono font-bold text-[#F5B041]">${escapeHtmlText(state.passInfo.passCode)}</span>
+                </div>
+                <h4 class="text-sm sm:text-base font-extrabold text-white">
+                  Haddii Jadwalku Kugu Adkaado — FitPlan Dib U Habee!
+                </h4>
+                <p class="text-xs text-slate-200 leading-relaxed">
+                  QR Code-kan wuxuu shaqaynayaa <strong>${state.passInfo.totalDays} maalmood</strong> (wuxuu dhacayaa <strong>${escapeHtmlText(formatPassExpiryDate(state.passInfo.expiresAt))}</strong>). Scan garee ama guji badhanka si FitPlan kuugu xisaabiyo maalmaha haray.
+                </p>
+                <div class="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
+                  <button type="button" id="btnOpenAiCheckin" data-pass-code="${escapeAttr(state.passInfo.passCode)}"
+                    class="min-h-[44px] px-4 py-2 rounded-xl bg-[#84CC66] hover:bg-emerald-400 text-[#13202E] font-extrabold text-xs transition">
+                    🔄 Fur FitPlan Check-in (${state.passInfo.remainingDays} Maalmood Haray) →
+                  </button>
+                  <span class="text-[11px] text-slate-300 tabular-nums">
+                    ${state.passInfo.recalibrationsRemaining}/${state.passInfo.maxRecalibrations} fursadood
+                  </span>
+                </div>
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <span class="text-slate-700">
+              <strong class="text-[#059669]">Adeegga Macaamiisha:</strong> ${escapeHtmlText(state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101')}
+            </span>
+            <div class="flex flex-wrap items-center gap-3">
+              <button type="button" class="open-support-modal font-bold text-[#059669] hover:underline min-h-[36px]">La Xiriir Support</button>
+              <button type="button" class="open-terms-modal font-bold text-[#B45309] hover:underline min-h-[36px]">Shuruudaha</button>
+              <button type="button" id="btnRestart" class="font-bold text-slate-600 hover:text-[#13202E] min-h-[36px]">↺ Su'aalo Cusub</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const activeTab = (state.bookViewMode === 'full' || state.bookViewMode === 'tools') ? state.bookViewMode : 'today';
 
       return `
         ${heartNoticeHtml}
         ${femaleNoticeHtml}
 
-        <div class="no-print mb-5 space-y-3">
-          <div class="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-navy border border-offWhite/15">
+        <div class="no-print mb-4 sticky top-1.5 z-20">
+          <div class="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-white/95 backdrop-blur border border-slate-200 shadow-md">
             <button type="button" data-book-mode="today"
-              class="book-mode-btn min-h-[44px] py-2.5 px-3 rounded-xl font-extrabold text-xs sm:text-sm transition ${
-                state.bookViewMode !== 'full'
-                  ? 'bg-emeraldBrand text-navy shadow'
-                  : 'text-offWhite/75 hover:text-offWhite'
+              class="book-mode-btn min-h-[42px] py-2 px-2 rounded-xl font-extrabold text-[11px] sm:text-xs transition truncate ${
+                activeTab === 'today'
+                  ? 'bg-[#13202E] text-white shadow-sm'
+                  : 'text-slate-600 hover:text-[#13202E]'
               }">
-              📱 Maanta (App Mode)
+              📱 Maanta
             </button>
             <button type="button" data-book-mode="full"
-              class="book-mode-btn min-h-[44px] py-2.5 px-3 rounded-xl font-extrabold text-xs sm:text-sm transition ${
-                state.bookViewMode === 'full'
-                  ? 'bg-amberBrand text-navy shadow'
-                  : 'text-offWhite/75 hover:text-offWhite'
+              class="book-mode-btn min-h-[42px] py-2 px-2 rounded-xl font-extrabold text-[11px] sm:text-xs transition truncate ${
+                activeTab === 'full'
+                  ? 'bg-[#13202E] text-white shadow-sm'
+                  : 'text-slate-600 hover:text-[#13202E]'
               }">
-              📖 Buugga Buuxa (${activePlan.totalDays} Maalmood)
+              📖 Buugga (${activePlan.totalDays}m)
             </button>
-          </div>
-
-          <div class="p-4 rounded-2xl bg-navy border-2 border-emeraldBrand/45 space-y-3">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <div class="text-xs font-extrabold text-emeraldBrand">Buuggaaga Sida App U Adeegso (Ha Lumin PDF!)</div>
-                <p class="text-[11px] text-offWhite/75 mt-0.5">
-                  Ku dar shaashadda telefoonka ama u dir WhatsApp-kaaga si hal taabasho aad ugu furto maalin kasta xitaa internet la’aan.
-                </p>
-              </div>
-              <button type="button" id="btnInstallPwaBook"
-                class="${pwaBridgeState.isInstalled ? 'hidden ' : ''}min-h-[44px] py-2.5 px-4 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs transition whitespace-nowrap shrink-0">
-                📲 Ku Dar Shaashadda (App)
-              </button>
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <a href="https://wa.me/?text=${waSaveBookText}" target="_blank" rel="noopener"
-                class="min-h-[44px] py-2.5 px-3 rounded-xl bg-emeraldBrand/15 border border-emeraldBrand/45 text-emeraldBrand hover:bg-emeraldBrand hover:text-navy font-extrabold text-xs flex items-center justify-center text-center transition">
-                💬 U Dir WhatsApp-kaaga
-              </a>
-              <button type="button" id="btnDownloadPdf"
-                class="min-h-[44px] py-2.5 px-3 rounded-xl bg-amberBrand hover:bg-amber-400 text-navy font-extrabold text-xs transition">
-                ⬇ Soo Degso PDF Buuxa
-              </button>
-              <button type="button" id="btnPrintPdf"
-                class="min-h-[44px] py-2.5 px-3 rounded-xl bg-navyLight border border-offWhite/20 hover:border-emeraldBrand text-offWhite font-extrabold text-xs transition">
-                🖨 Daabac / Save PDF
-              </button>
-            </div>
-            <div id="pdfStatusNotice" class="hidden"></div>
-          </div>
-
-          <div class="p-3 rounded-xl bg-navy border border-offWhite/15 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span class="text-offWhite/80">
-              <strong class="text-emeraldBrand">Adeegga Macaamiisha:</strong> ${escapeHtmlText(state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101')}
-            </span>
-            <div class="flex items-center gap-3">
-              <button type="button" class="open-support-modal font-bold text-emeraldBrand hover:underline">La Xiriir Support</button>
-              <button type="button" class="open-terms-modal font-bold text-amberBrand hover:underline">Shuruudaha</button>
-              <button type="button" id="btnRestart" class="font-bold text-offWhite/65 hover:text-offWhite">↺ Su'aalo Cusub</button>
-            </div>
+            <button type="button" data-book-mode="tools"
+              class="book-mode-btn min-h-[42px] py-2 px-2 rounded-xl font-extrabold text-[11px] sm:text-xs transition truncate ${
+                activeTab === 'tools'
+                  ? 'bg-[#13202E] text-white shadow-sm'
+                  : 'text-slate-600 hover:text-[#13202E]'
+              }">
+              📄 PDF &amp; QR
+            </button>
           </div>
         </div>
 
-        ${state.passInfo && state.passInfo.passCode ? `
-          <div class="no-print bg-navy border-2 border-emeraldBrand/50 rounded-2xl p-4 sm:p-5 mb-5 flex flex-col sm:flex-row items-center gap-4">
-            ${state.passInfo.qrDataUrl ? `
-              <div class="bg-white p-2 rounded-xl shrink-0">
-                <img src="${escapeAttr(state.passInfo.qrDataUrl)}" alt="FitPlan Check-in QR Code" class="w-24 h-24 sm:w-28 sm:h-28 block" />
-              </div>
-            ` : ''}
-            <div class="flex-1 text-center sm:text-left space-y-1.5">
-              <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs">
-                <span class="font-extrabold text-emeraldBrand">FitPlan QR Pass</span>
-                <span class="text-offWhite/35">·</span>
-                <span class="font-mono font-bold text-amberBrand">${escapeHtmlText(state.passInfo.passCode)}</span>
-              </div>
-              <h4 class="text-sm sm:text-base font-extrabold text-offWhite">
-                Haddii Jadwalku Kugu Adkaado — FitPlan Dib U Habee!
-              </h4>
-              <p class="text-xs text-offWhite/80 leading-relaxed">
-                QR Code-kan wuxuu shaqaynayaa <strong>${state.passInfo.totalDays} maalmood</strong> (wuxuu dhacayaa <strong>${escapeHtmlText(formatPassExpiryDate(state.passInfo.expiresAt))}</strong>). Scan garee ama guji badhanka si FitPlan kuugu xisaabiyo maalmaha haray.
-              </p>
-              <div class="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                <button type="button" id="btnOpenAiCheckin" data-pass-code="${escapeAttr(state.passInfo.passCode)}"
-                  class="min-h-[44px] px-4 py-2 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs transition">
-                  🔄 Fur FitPlan Check-in (${state.passInfo.remainingDays} Maalmood Haray) →
-                </button>
-                <span class="text-[11px] text-offWhite/65 tabular-nums">
-                  ${state.passInfo.recalibrationsRemaining}/${state.passInfo.maxRecalibrations} fursadood
-                </span>
-              </div>
+        ${activeTab === 'today' ? todayAppViewHtml : (activeTab === 'tools' ? toolsTabHtml : `
+          <div class="no-print mb-4 flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-white border border-slate-200 shadow-xs">
+            <span class="text-xs font-extrabold text-[#13202E]">Buugga Buuxa (${activePlan.totalDays} Maalmood)</span>
+            <div class="flex items-center gap-2">
+              <button type="button" id="btnDownloadPdf" class="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#F59E0B] text-[#13202E] font-extrabold text-xs">⬇ Soo Degso PDF</button>
+              <button type="button" id="btnPrintPdf" class="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#13202E] text-white font-extrabold text-xs">🖨 Save PDF</button>
             </div>
           </div>
-        ` : ''}
+          <div id="pdfStatusNotice" class="hidden mb-4"></div>
 
-        ${state.bookViewMode !== 'full' ? todayAppViewHtml : `
-          <div class="print-banner pdf-avoid-break relative overflow-hidden bg-navy border-2 border-emeraldBrand/50 rounded-3xl p-5 sm:p-6 mb-5">
+          <div class="print-banner pdf-avoid-break relative overflow-hidden bg-[#13202E] border-b-4 border-[#84CC66] rounded-2xl p-5 sm:p-6 mb-5 text-white shadow-sm">
             <img src="${REAL_FOOD_PHOTOS.cover_bg}" alt="Cover" class="absolute inset-0 w-full h-full object-cover opacity-28 pointer-events-none" />
-            <div class="absolute inset-0 pointer-events-none" style="background: linear-gradient(180deg, rgba(15, 30, 46, 0.86) 0%, rgba(15, 30, 46, 0.78) 50%, rgba(15, 30, 46, 0.96) 100%);"></div>
+            <div class="absolute inset-0 pointer-events-none" style="background: linear-gradient(180deg, rgba(19, 32, 46, 0.86) 0%, rgba(19, 32, 46, 0.78) 50%, rgba(19, 32, 46, 0.96) 100%);"></div>
             <div class="relative z-10">
-              <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-offWhite/15">
-                <span class="px-3 py-1 rounded-lg bg-emeraldBrand text-navy font-extrabold text-xs">FitPlan</span>
-                <span class="text-[11px] font-extrabold text-amberBrand">
+              <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-white/15">
+                <span class="px-3 py-1 rounded-lg bg-[#84CC66] text-[#13202E] font-extrabold text-xs">FitPlan</span>
+                <span class="text-[11px] font-extrabold text-[#F5B041]">
                   BMI ${m.bmi} (${m.bmiLabel}) · ${genderLabel}
                 </span>
               </div>
 
-              <h3 class="print-amber text-xl sm:text-2xl font-extrabold text-offWhite mb-1">
+              <h3 class="print-amber text-xl sm:text-2xl font-extrabold text-white mb-1">
                 Buugga Nafaqada &amp; Jimicsiga — ${escapeHtmlText(state.fullName || 'Macmiilka FitPlan')}
               </h3>
-              <p class="text-xs text-emeraldBrand font-bold mb-4">
+              <p class="text-xs text-[#84CC66] font-bold mb-4">
                 Jadwal ${activePlan.totalDays} Maalmood (${day1Info.shortDate} – ${dayEndInfo.shortDateWithYear}) · ${getGoalDisplayTitle(state.goal)} · ${m.estimatedTimelineText}
               </p>
 
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div class="print-box bg-navy/90 border border-offWhite/15 rounded-2xl p-3 text-center">
-                  <div class="print-emerald text-base sm:text-lg font-extrabold text-emeraldBrand tabular-nums">${m.targetCalories} kcal</div>
-                  <div class="print-muted text-[11px] text-offWhite/65">Kaloorka Maalinta</div>
+                <div class="print-box bg-[#13202E]/90 border border-white/15 rounded-xl p-3 text-center">
+                  <div class="print-emerald text-base sm:text-lg font-extrabold text-[#84CC66] tabular-nums">${m.targetCalories} kcal</div>
+                  <div class="print-muted text-[11px] text-slate-300">Kaloorka Maalinta</div>
                 </div>
-                <div class="print-box bg-navy/90 border border-offWhite/15 rounded-2xl p-3 text-center">
-                  <div class="print-amber text-base sm:text-lg font-extrabold text-amberBrand tabular-nums">${m.isPregnant ? `${m.folateTargetMcg}mcg` : `-${m.burnGoal} kcal`}</div>
-                  <div class="print-muted text-[11px] text-offWhite/65">${m.isPregnant ? `Folic · ${m.ironTargetMg}mg Bir` : 'Gubashada Tababarka'}</div>
+                <div class="print-box bg-[#13202E]/90 border border-white/15 rounded-xl p-3 text-center">
+                  <div class="print-amber text-base sm:text-lg font-extrabold text-[#F5B041] tabular-nums">${m.isPregnant ? `${m.folateTargetMcg}mcg` : `-${m.burnGoal} kcal`}</div>
+                  <div class="print-muted text-[11px] text-slate-300">${m.isPregnant ? `Folic · ${m.ironTargetMg}mg Bir` : 'Gubashada Tababarka'}</div>
                 </div>
-                <div class="print-box bg-navy/90 border border-offWhite/15 rounded-2xl p-3 text-center">
-                  <div class="print-emerald text-xs sm:text-sm font-extrabold text-emeraldBrand tabular-nums">${m.proteinGrams}g P · ${m.carbGrams}g C · ${m.fatGrams}g F</div>
-                  <div class="print-muted text-[11px] text-offWhite/65">Fiber ${m.fiberGrams}g / maalin</div>
+                <div class="print-box bg-[#13202E]/90 border border-white/15 rounded-xl p-3 text-center">
+                  <div class="print-emerald text-xs sm:text-sm font-extrabold text-[#84CC66] tabular-nums">${m.proteinGrams}g P · ${m.carbGrams}g C · ${m.fatGrams}g F</div>
+                  <div class="print-muted text-[11px] text-slate-300">Fiber ${m.fiberGrams}g / maalin</div>
                 </div>
-                <div class="print-box bg-navy/90 border border-emeraldBrand/45 rounded-2xl p-3 text-center">
-                  <div class="print-emerald text-base sm:text-lg font-extrabold text-emeraldBrand tabular-nums">${m.waterLiters}</div>
-                  <div class="print-muted text-[11px] text-offWhite/75">Biyo (~${m.waterGlasses} koob/m)</div>
+                <div class="print-box bg-[#13202E]/90 border border-[#84CC66]/55 rounded-xl p-3 text-center">
+                  <div class="print-emerald text-base sm:text-lg font-extrabold text-[#84CC66] tabular-nums">${m.waterLiters}</div>
+                  <div class="print-muted text-[11px] text-slate-200">Biyo (~${m.waterGlasses} koob/m)</div>
                 </div>
               </div>
             </div>
           </div>
 
-          ${dailyInfoWebHtml}
+          ${dailyInfoAppLightHtml}
 
           ${chunksHtml}
 
-          <div class="print-box bg-navy border border-emeraldBrand/35 rounded-2xl p-4 mt-5 text-xs space-y-2">
-            <div class="font-extrabold text-emeraldBrand text-sm">Liiska Suuqa &amp; Beddelka Cuntooyinka (Food Swaps)</div>
-            <p class="text-offWhite/85">• <strong>Adeegga Muhiimka Ah:</strong> ${escapeHtmlText(groceryItems.join(' • '))}</p>
-            <p class="text-offWhite/85">• <strong>Beddelka Borotiinka:</strong> 150g Digaag = 160g Kalluun = 3 Ukun + 80g Digir</p>
-            <p class="text-offWhite/85">• <strong>Beddelka Karbs-ka:</strong> 150g Bariis = 150g Baasto = 200g Baradho • 100g Canjeero Qamadi = 70g Rooti Qamadi</p>
-            ${m.isPregnant ? `<p class="text-amberBrand font-semibold">• <strong>Daryeelka Uurka (${escapeHtmlText(m.pregnancyTrimesterLabel)}):</strong> Ka fogow hilib/ukun/kalluun aan si buuxda u bislaan &amp; caano aan la karkarin; <strong>la tasho dhakhtarkaaga ama umulisada</strong> ka hor bilowga jadwalkan.</p>` : ''}
-            ${m.isBreastfeeding ? `<p class="text-emeraldBrand font-semibold">• <strong>Nuujinta &amp; Caloosha (${escapeHtmlText(m.postpartumStageLabel)}):</strong> Ha samayn Crunches/Sit-ups ama gaajo daran (Crash Diet); cab 1 koob biyo nuujin kasta, qaado ${m.proteinGrams}g Borotiin maqaarka &amp; murqaha ah, una <strong>la tasho dhakhtarkaaga</strong> (${escapeHtmlText(m.birthRecoveryLabel)}).</p>` : ''}
+          <div class="print-box bg-white border border-slate-200 rounded-2xl p-5 mt-5 text-xs sm:text-[13px] space-y-2 shadow-sm text-slate-700 leading-relaxed">
+            <div class="font-extrabold text-[#13202E] text-sm sm:text-base">Liiska Suuqa &amp; Beddelka Cuntooyinka (Food Swaps)</div>
+            <p>• <strong class="text-[#13202E]">Adeegga Muhiimka Ah:</strong> ${escapeHtmlText(groceryItems.join(' • '))}</p>
+            <p>• <strong class="text-[#13202E]">Beddelka Borotiinka:</strong> 150g Digaag = 160g Kalluun = 3 Ukun + 80g Digir</p>
+            <p>• <strong class="text-[#13202E]">Beddelka Karbs-ka:</strong> 150g Bariis = 150g Baasto = 200g Baradho • 100g Canjeero Qamadi = 70g Rooti Qamadi</p>
+            ${m.isPregnant ? `<p class="text-amber-800 font-semibold">• <strong>Daryeelka Uurka (${escapeHtmlText(m.pregnancyTrimesterLabel)}):</strong> Ka fogow hilib/ukun/kalluun aan si buuxda u bislaan &amp; caano aan la karkarin; <strong>la tasho dhakhtarkaaga ama umulisada</strong> ka hor bilowga jadwalkan.</p>` : ''}
+            ${m.isBreastfeeding ? `<p class="text-[#059669] font-semibold">• <strong>Nuujinta &amp; Caloosha (${escapeHtmlText(m.postpartumStageLabel)}):</strong> Ha samayn Crunches/Sit-ups ama gaajo daran (Crash Diet); cab 1 koob biyo nuujin kasta, qaado ${m.proteinGrams}g Borotiin maqaarka &amp; murqaha ah, una <strong>la tasho dhakhtarkaaga</strong> (${escapeHtmlText(m.birthRecoveryLabel)}).</p>` : ''}
           </div>
-        `}
+        `)}
       `;
     }
 
@@ -5809,39 +6299,54 @@
         });
       }
 
+      async function handleStandAloneBookDownload(layoutOverride, triggerBtn) {
+        const activePlan = getSelectedPlanInfo();
+        const m = calculateScienceMetrics();
+        const bPool = getSelectedMeals('breakfast');
+        const lPool = getSelectedMeals('lunch');
+        const dPool = getSelectedMeals('dinner');
+        const workoutsByDay = buildCustomWorkouts();
+        const avoidText = state.avoid || 'Sonkor cad, cabitaanada macaan, iyo cuntooyinka shiilan ee badan';
+        const genderLabel = m.isFemale ? 'Dumar (Jadwalka Dumarka)' : 'Rag (Jadwalka Ragga)';
+        const femaleStatusLabel = m.isFemale
+          ? ({ none: 'Xaalad caadi ah', pregnant: `Uur leh — ${m.pregnancyTrimesterLabel}`, breastfeeding: `Nuujinaysa — ${m.postpartumStageLabel} • ${m.birthRecoveryLabel}` }[state.femaleStatus] || 'Xaalad caadi ah')
+          : 'Ma khuseeyo (Rag)';
+        const barrierLabels = (state.barriers.length ? state.barriers : ['none']).map(b => ({
+          none: m.isPregnant ? 'Uur caadi ah' : (m.isBreastfeeding ? 'Soo-kabasho caadi ah' : 'Caqabad la’aan'),
+          knee_pain: 'Jilbo xanuun',
+          back_pain: (m.isPregnant || m.isBreastfeeding) ? 'Dhabar/Garbo/Miskaha xanuun' : 'Dhabar xanuun',
+          heart_condition: m.isPregnant ? 'Neeftuur/Dhiig-kar/Sonkorow' : (m.isBreastfeeding ? 'Dhiig-yari/Daal/Qalliin C-Section' : 'Wadno xanuun')
+        }[b])).join(', ');
+        const locName = { home: 'Guriga', pitch: 'Garoonka', gym: 'Gym-ka', hybrid: 'Isku-dhaf' }[state.location] || 'Guriga';
+        const durName = { '20-30m': '20–30 daqiiqo', '45m': '45 daqiiqo', '1h': '1 saac', '1.5-2h': '1.5–2 saac' }[state.duration] || '45 daqiiqo';
+        const daysPerWeekNum = Number(state.daysPerWeek || 5);
+        const timeSlotLabel = getWorkoutTimeWindow(state.workoutTimeSlot, state.duration).fullLabel;
+        const day1Info = getScheduleDayInfo(1);
+        const dayEndInfo = getScheduleDayInfo(activePlan.totalDays);
+
+        if (triggerBtn) triggerBtn.disabled = true;
+        const prevLabel = triggerBtn ? triggerBtn.textContent : '';
+        if (triggerBtn) triggerBtn.textContent = 'Diyaarinta Buugga...';
+        const rawDoc = buildStandaloneBookHtml(
+          m, bPool, lPool, dPool, workoutsByDay, avoidText,
+          genderLabel, femaleStatusLabel, barrierLabels, locName, durName, daysPerWeekNum, day1Info, dayEndInfo, timeSlotLabel, activePlan, layoutOverride
+        );
+        const htmlDoc = await inlineLocalBookImages(rawDoc);
+        if (triggerBtn) {
+          triggerBtn.disabled = false;
+          triggerBtn.textContent = prevLabel;
+        }
+        triggerDirectBookDownload(htmlDoc);
+      }
+
       const btnDownloadPdf = document.getElementById('btnDownloadPdf');
       if (btnDownloadPdf) {
-        btnDownloadPdf.addEventListener('click', () => {
-          const activePlan = getSelectedPlanInfo();
-          const m = calculateScienceMetrics();
-          const bPool = getSelectedMeals('breakfast');
-          const lPool = getSelectedMeals('lunch');
-          const dPool = getSelectedMeals('dinner');
-          const workoutsByDay = buildCustomWorkouts();
-          const avoidText = state.avoid || 'Sonkor cad, cabitaanada macaan, iyo cuntooyinka shiilan ee badan';
-          const genderLabel = m.isFemale ? 'Dumar (Jadwalka Dumarka)' : 'Rag (Jadwalka Ragga)';
-          const femaleStatusLabel = m.isFemale
-            ? ({ none: 'Xaalad caadi ah', pregnant: `Uur leh — ${m.pregnancyTrimesterLabel}`, breastfeeding: `Nuujinaysa — ${m.postpartumStageLabel} • ${m.birthRecoveryLabel}` }[state.femaleStatus] || 'Xaalad caadi ah')
-            : 'Ma khuseeyo (Rag)';
-          const barrierLabels = (state.barriers.length ? state.barriers : ['none']).map(b => ({
-            none: m.isPregnant ? 'Uur caadi ah' : (m.isBreastfeeding ? 'Soo-kabasho caadi ah' : 'Caqabad la’aan'),
-            knee_pain: 'Jilbo xanuun',
-            back_pain: (m.isPregnant || m.isBreastfeeding) ? 'Dhabar/Garbo/Miskaha xanuun' : 'Dhabar xanuun',
-            heart_condition: m.isPregnant ? 'Neeftuur/Dhiig-kar/Sonkorow' : (m.isBreastfeeding ? 'Dhiig-yari/Daal/Qalliin C-Section' : 'Wadno xanuun')
-          }[b])).join(', ');
-          const locName = { home: 'Guriga', pitch: 'Garoonka', gym: 'Gym-ka', hybrid: 'Isku-dhaf' }[state.location] || 'Guriga';
-          const durName = { '20-30m': '20–30 daqiiqo', '45m': '45 daqiiqo', '1h': '1 saac', '1.5-2h': '1.5–2 saac' }[state.duration] || '45 daqiiqo';
-          const daysPerWeekNum = Number(state.daysPerWeek || 5);
-          const timeSlotLabel = getWorkoutTimeWindow(state.workoutTimeSlot, state.duration).fullLabel;
-          const day1Info = getScheduleDayInfo(1);
-          const dayEndInfo = getScheduleDayInfo(activePlan.totalDays);
+        btnDownloadPdf.addEventListener('click', () => handleStandAloneBookDownload(undefined, btnDownloadPdf));
+      }
 
-          const htmlDoc = buildStandaloneBookHtml(
-            m, bPool, lPool, dPool, workoutsByDay, avoidText,
-            genderLabel, femaleStatusLabel, barrierLabels, locName, durName, daysPerWeekNum, day1Info, dayEndInfo, timeSlotLabel, activePlan
-          );
-          triggerDirectBookDownload(htmlDoc);
-        });
+      const btnDownloadPdfA4 = document.getElementById('btnDownloadPdfA4');
+      if (btnDownloadPdfA4) {
+        btnDownloadPdfA4.addEventListener('click', () => handleStandAloneBookDownload('a4', btnDownloadPdfA4));
       }
 
       const btnPrintPdf = document.getElementById('btnPrintPdf');
@@ -5871,10 +6376,11 @@
           const day1Info = getScheduleDayInfo(1);
           const dayEndInfo = getScheduleDayInfo(activePlan.totalDays);
 
-          const htmlDoc = buildStandaloneBookHtml(
+          const rawDoc = buildStandaloneBookHtml(
             m, bPool, lPool, dPool, workoutsByDay, avoidText,
             genderLabel, femaleStatusLabel, barrierLabels, locName, durName, daysPerWeekNum, day1Info, dayEndInfo, timeSlotLabel, activePlan
           );
+          const htmlDoc = inlineLocalBookImagesSync(rawDoc);
           openPrintableBookWindow(htmlDoc);
         });
       }
@@ -5882,9 +6388,10 @@
       document.querySelectorAll('.book-mode-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           const mode = btn.getAttribute('data-book-mode');
-          if (mode === 'today' || mode === 'full') {
+          if (mode === 'today' || mode === 'full' || mode === 'tools') {
             state.bookViewMode = mode;
             render();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
           }
         });
       });
@@ -6134,8 +6641,8 @@
       const isLast = idx === ONBOARDING_SLIDES.length - 1;
 
       return `
-        <div id="onboardingTouchZone" class="animate-card grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          <div class="lg:col-span-6 relative rounded-2xl overflow-hidden bg-navy border border-offWhite/10 min-h-[240px] sm:min-h-[300px] lg:min-h-[430px]">
+        <div id="onboardingTouchZone" class="animate-card grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-stretch">
+          <div class="lg:col-span-6 relative rounded-2xl overflow-hidden bg-navy border border-offWhite/10 min-h-[210px] sm:min-h-[300px] lg:min-h-[430px]">
             <img
               src="${escapeAttr(slide.image)}"
               alt="${escapeAttr(slide.imageAlt)}"
@@ -6156,12 +6663,12 @@
 
           <div class="lg:col-span-6 flex flex-col justify-between">
             <div>
-              <div class="grid grid-cols-4 gap-1 p-1 bg-navy rounded-xl border border-offWhite/10 mb-5">
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 bg-navy rounded-xl border border-offWhite/10 mb-4 sm:mb-5">
                 ${ONBOARDING_SLIDES.map((s, i) => `
                   <button
                     type="button"
                     data-slide-idx="${i}"
-                    class="onboard-tab-btn py-2 px-1.5 rounded-lg text-[11px] font-bold transition whitespace-nowrap truncate ${
+                    class="onboard-tab-btn py-2 px-2 rounded-lg text-[11px] font-bold transition whitespace-nowrap truncate ${
                       i === idx
                         ? 'bg-emeraldBrand text-navy'
                         : 'text-offWhite/65 hover:text-offWhite'
@@ -6310,6 +6817,48 @@
       } catch (_err) {}
     }
 
+    function applyReaderTheme(isLightReader) {
+      const brandWordmark = document.getElementById('brandWordmark');
+      const brandAccentSpan = document.getElementById('brandAccentSpan');
+      const stepBadgeEl = document.getElementById('stepBadge');
+      const headerInstallBtn = document.getElementById('btnHeaderInstallApp');
+      const isInstallHidden = headerInstallBtn ? headerInstallBtn.classList.contains('hidden') : true;
+      const progressTrack = document.getElementById('progressTrack');
+      const card = document.getElementById('appCard');
+      const footer = document.getElementById('mainFooter');
+      const footerDivider = document.getElementById('footerDivider');
+      const supportFooterBtn = document.getElementById('btnOpenSupportModal');
+      const termsFooterBtn = document.getElementById('btnOpenTermsModal');
+
+      if (isLightReader) {
+        document.body.style.backgroundColor = '#EEF2F6';
+        document.body.style.color = '#13202E';
+        if (brandWordmark) brandWordmark.className = 'text-xl sm:text-2xl font-extrabold tracking-tight text-[#13202E] whitespace-nowrap shrink-0 transition-colors';
+        if (brandAccentSpan) brandAccentSpan.className = 'text-[#059669]';
+        if (stepBadgeEl) stepBadgeEl.className = 'text-xs sm:text-sm font-extrabold text-[#059669] tabular-nums whitespace-nowrap shrink-0';
+        if (headerInstallBtn) headerInstallBtn.className = `${isInstallHidden ? 'hidden ' : ''}px-3 py-1.5 rounded-xl bg-amber-100 border border-amber-400 text-amber-900 hover:bg-amber-200 font-extrabold text-[11px] transition whitespace-nowrap shrink-0 min-h-[36px]`;
+        if (progressTrack) progressTrack.className = 'w-full h-2 bg-slate-200 rounded-full overflow-hidden';
+        if (card) card.className = 'print-card bg-transparent border-0 shadow-none p-0';
+        if (footer) footer.className = 'no-print mt-8 flex flex-col sm:flex-row items-center justify-between gap-2.5 px-2 text-xs text-slate-600';
+        if (footerDivider) footerDivider.className = 'text-slate-300';
+        if (supportFooterBtn) supportFooterBtn.className = 'font-bold text-[#059669] hover:text-emerald-700 underline underline-offset-2 transition';
+        if (termsFooterBtn) termsFooterBtn.className = 'font-bold text-[#B45309] hover:text-amber-700 underline underline-offset-2 transition';
+      } else {
+        document.body.style.backgroundColor = '#0F1E2E';
+        document.body.style.color = '#F8FAFC';
+        if (brandWordmark) brandWordmark.className = 'text-xl sm:text-2xl font-extrabold tracking-tight text-offWhite whitespace-nowrap shrink-0 transition-colors';
+        if (brandAccentSpan) brandAccentSpan.className = 'text-emeraldBrand';
+        if (stepBadgeEl) stepBadgeEl.className = 'text-xs sm:text-sm font-semibold text-amberBrand tabular-nums whitespace-nowrap shrink-0';
+        if (headerInstallBtn) headerInstallBtn.className = `${isInstallHidden ? 'hidden ' : ''}px-3 py-1.5 rounded-xl bg-amberBrand/15 border border-amberBrand/45 text-amberBrand hover:bg-amberBrand hover:text-navy font-extrabold text-[11px] transition whitespace-nowrap shrink-0 min-h-[36px]`;
+        if (progressTrack) progressTrack.className = 'w-full h-2 bg-navyLight rounded-full overflow-hidden border border-offWhite/10';
+        if (card) card.className = 'print-card bg-navyLight border border-offWhite/15 rounded-2xl sm:rounded-3xl p-4 sm:p-8 shadow-2xl';
+        if (footer) footer.className = 'no-print mt-6 flex flex-col sm:flex-row items-center justify-between gap-2.5 px-2 text-[11px] text-offWhite/55';
+        if (footerDivider) footerDivider.className = 'text-offWhite/25';
+        if (supportFooterBtn) supportFooterBtn.className = 'font-bold text-emeraldBrand hover:text-emerald-300 underline underline-offset-2 transition';
+        if (termsFooterBtn) termsFooterBtn.className = 'font-bold text-amberBrand hover:text-amber-300 underline underline-offset-2 transition';
+      }
+    }
+
     function render() {
       const shellEl = document.getElementById('mainShell');
       const stepBadgeEl = document.getElementById('stepBadge');
@@ -6317,8 +6866,9 @@
       const card = document.getElementById('appCard');
 
       if (state.showOnboarding) {
+        applyReaderTheme(false);
         if (shellEl) {
-          shellEl.classList.remove('max-w-xl');
+          shellEl.classList.remove('max-w-xl', 'max-w-3xl', 'max-w-5xl');
           shellEl.classList.add('max-w-4xl');
         }
         const slideIdx = Math.max(0, Math.min(ONBOARDING_SLIDES.length - 1, state.onboardingSlide || 0));
@@ -6332,8 +6882,9 @@
       }
 
       if (state.isCalculatingPlan) {
+        applyReaderTheme(false);
         if (shellEl) {
-          shellEl.classList.remove('max-w-4xl');
+          shellEl.classList.remove('max-w-4xl', 'max-w-3xl', 'max-w-5xl');
           shellEl.classList.add('max-w-xl');
         }
         if (stepBadgeEl) stepBadgeEl.textContent = 'Diyaarinta Qorshaha...';
@@ -6343,8 +6894,9 @@
       }
 
       if (state.isRestoringPass) {
+        applyReaderTheme(false);
         if (shellEl) {
-          shellEl.classList.remove('max-w-4xl');
+          shellEl.classList.remove('max-w-4xl', 'max-w-3xl', 'max-w-5xl');
           shellEl.classList.add('max-w-xl');
         }
         if (stepBadgeEl) stepBadgeEl.textContent = 'Furitaanka Buugga...';
@@ -6358,16 +6910,21 @@
         return;
       }
 
+      const isPaidBookReader = Boolean(state.isPaid && state.step >= steps.length - 1);
+      applyReaderTheme(isPaidBookReader);
+
       if (state.isPaid) {
         persistUnlockedBook();
+        warmLocalBookImageCache();
       }
 
       if (shellEl) {
-        if (state.isPaid) {
-          shellEl.classList.remove('max-w-xl');
+        shellEl.classList.remove('max-w-xl', 'max-w-2xl', 'max-w-3xl', 'max-w-4xl', 'max-w-5xl');
+        if (isPaidBookReader) {
+          shellEl.classList.add(state.bookViewMode === 'full' ? 'max-w-5xl' : 'max-w-2xl');
+        } else if (state.isPaid) {
           shellEl.classList.add('max-w-4xl');
         } else {
-          shellEl.classList.remove('max-w-4xl');
           shellEl.classList.add('max-w-xl');
         }
       }
@@ -6379,7 +6936,9 @@
 
       if (stepBadgeEl) {
         stepBadgeEl.textContent =
-          state.step < totalSteps ? `Tallaabada ${state.step + 1} / ${totalSteps}` : `Qorshaha ${activePlan.label}`;
+          isPaidBookReader
+            ? `Buugga · ${activePlan.label}`
+            : (state.step < totalSteps ? `Tallaabada ${state.step + 1} / ${totalSteps}` : `Qorshaha ${activePlan.label}`);
       }
       if (progressBarEl) progressBarEl.style.width = `${percent}%`;
 
@@ -6391,20 +6950,24 @@
       const stepTitleText = typeof current.title === 'function' ? current.title() : current.title;
       const stepSubText = typeof current.sub === 'function' ? current.sub() : current.sub;
 
-      card.innerHTML = `
-        <div class="animate-card">
-          <span class="inline-block text-xs font-extrabold uppercase tracking-wider text-emeraldBrand mb-2">
-            ${stepTagText}
-          </span>
-          <h2 class="text-xl sm:text-2xl font-extrabold text-offWhite leading-snug mb-2">
-            ${stepTitleText}
-          </h2>
-          <p class="text-xs sm:text-sm text-offWhite/70 leading-relaxed mb-5">
-            ${stepSubText}
-          </p>
-          ${stepBodyHtml}
-        </div>
-      `;
+      if (isPaidBookReader) {
+        card.innerHTML = `<div class="animate-card">${stepBodyHtml}</div>`;
+      } else {
+        card.innerHTML = `
+          <div class="animate-card">
+            <span class="inline-block text-xs font-extrabold uppercase tracking-wider text-emeraldBrand mb-2">
+              ${stepTagText}
+            </span>
+            <h2 class="text-xl sm:text-2xl font-extrabold text-offWhite leading-snug mb-2">
+              ${stepTitleText}
+            </h2>
+            <p class="text-xs sm:text-sm text-offWhite/70 leading-relaxed mb-5">
+              ${stepSubText}
+            </p>
+            ${stepBodyHtml}
+          </div>
+        `;
+      }
 
       attachEvents();
       trackVisitorFunnel();
