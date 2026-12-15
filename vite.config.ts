@@ -92,7 +92,7 @@ export default defineConfig(() => {
               urlPattern: /\/assets\/aistudio\/.*\.html/i,
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'fitplan-book-html-v3',
+                cacheName: 'fitplan-book-html-v4',
                 networkTimeoutSeconds: 4,
                 matchOptions: {
                   ignoreSearch: true,
@@ -110,9 +110,9 @@ export default defineConfig(() => {
               urlPattern: /\/assets\/.*/i,
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'fitplan-assets-v2',
+                cacheName: 'fitplan-assets-v3',
                 expiration: {
-                  maxEntries: 40,
+                  maxEntries: 80,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
                 },
                 cacheableResponse: {

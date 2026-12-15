@@ -359,56 +359,6 @@
       alert('Taabo menu-ga browser-ka (Add to Home Screen) si FitPlan ugu fadhiisato shaashaddaada.');
     }
 
-    const _fp3dThumbsCache = {};
-    let _fp3dLastReq = { poseKeys: [], gender: 'rag' };
-    let _fp3dRetryTimers = [];
-
-    function apply3DThumbToDom(poseKey, gKey, url) {
-      if (!url) return;
-      document.querySelectorAll(`img[data-fp-3d-thumb="${poseKey}"][data-fp-3d-gender="${gKey}"]`).forEach((imgEl) => {
-        imgEl.src = url;
-        imgEl.classList.remove('hidden', 'opacity-0');
-      });
-      document.querySelectorAll(`[data-fp-3d-placeholder="${poseKey}"][data-fp-3d-gender="${gKey}"]`).forEach((phEl) => {
-        phEl.classList.add('hidden');
-      });
-    }
-
-    function send3DThumbRequest(poseKeys, gender) {
-      try {
-        if (!window.parent || window.parent === window) return;
-        const gKey = gender === 'dumar' ? 'dumar' : 'rag';
-        const missing = (poseKeys || []).filter((k) => k && !_fp3dThumbsCache[`${k}_${gKey}`]);
-        if (!missing.length) return;
-        window.parent.postMessage(
-          { type: 'FITPLAN_REQUEST_3D_THUMBS', poseKeys: missing, gender: gKey },
-          window.location.origin
-        );
-      } catch (_e) {}
-    }
-
-    function request3DThumbnails(poseKeys, gender) {
-      const gKey = gender === 'dumar' ? 'dumar' : 'rag';
-      const uniqueKeys = Array.from(new Set((poseKeys || []).filter(Boolean)));
-      _fp3dLastReq = { poseKeys: uniqueKeys, gender: gKey };
-
-      // Paint any already-cached thumbnails immediately
-      uniqueKeys.forEach((k) => {
-        const cached = _fp3dThumbsCache[`${k}_${gKey}`];
-        if (cached) apply3DThumbToDom(k, gKey, cached);
-      });
-
-      send3DThumbRequest(uniqueKeys, gKey);
-
-      // Schedule automatic retries in case parent shell is still initializing
-      _fp3dRetryTimers.forEach((t) => clearTimeout(t));
-      _fp3dRetryTimers = [350, 1100, 2400].map((delay) =>
-        setTimeout(() => {
-          send3DThumbRequest(_fp3dLastReq.poseKeys, _fp3dLastReq.gender);
-        }, delay)
-      );
-    }
-
     window.addEventListener('message', (ev) => {
       if (ev.origin !== window.location.origin) return;
       if (ev.data && ev.data.type === 'FITPLAN_PWA_STATE') {
@@ -426,18 +376,6 @@
             }
           }
         }
-      } else if (ev.data && ev.data.type === 'FITPLAN_3D_BRIDGE_READY') {
-        if (_fp3dLastReq.poseKeys && _fp3dLastReq.poseKeys.length) {
-          send3DThumbRequest(_fp3dLastReq.poseKeys, _fp3dLastReq.gender);
-        }
-      } else if (ev.data && ev.data.type === 'FITPLAN_3D_THUMBS_READY' && ev.data.thumbs) {
-        const gKey = ev.data.gender === 'dumar' ? 'dumar' : 'rag';
-        Object.keys(ev.data.thumbs).forEach((poseKey) => {
-          const url = ev.data.thumbs[poseKey];
-          if (!url) return;
-          _fp3dThumbsCache[`${poseKey}_${gKey}`] = url;
-          apply3DThumbToDom(poseKey, gKey, url);
-        });
       } else if (ev.data && ev.data.type === 'FITPLAN_3D_EXERCISE_TOGGLED') {
         const dNum = Number(ev.data.dayNum);
         const exIdx = Number(ev.data.exIdx);
@@ -1651,7 +1589,19 @@
       let focusAreas = ['Jirka oo dhan', 'Dheelli-tirka'];
       let defaultSec = 30;
 
-      if (low.includes('squat') || low.includes('leg press') || low.includes('thruster') || low.includes('extension')) {
+      if (low.includes('leg press')) {
+        poseKey = 'legpress';
+        cue = 'Cagaha si buuxda u saar birta, jilbaha ha qufulin';
+        instruction = 'Fadhiiso mashiinka Leg Press adigoo dhabarka si fiican ugu tiirinaya. Birta si xakamaysan kor ugu riix adigoon jilbaha si buuxda u qufulin, ka dibna tartiib hoos ugu soo celi.';
+        steps = [
+          'Dhabarka iyo miskaha si buuxda kursiga ugu dheji, cagaha u kala fogee ballaca garbaha.',
+          'Cidhibta birta ku riix oo lugaha fidi adigoo jilbaha wax yar jilicsan ku haynaya.',
+          'Si tartiib ah hoos ugu soo celi ilaa jilbuhu sameeyaan 90°, ka dibna ku celi.'
+        ];
+        muscles = ['quads', 'glutes'];
+        focusAreas = ['Bowdyaha (Quads)', 'Miskaha (Glutes)'];
+        defaultSec = 40;
+      } else if (low.includes('squat') || low.includes('thruster') || low.includes('extension')) {
         poseKey = 'squat';
         cue = 'Miskaha gadaal u riix, dhabarkana toosi';
         instruction = 'Lugaha u kala fogee ballaca garbaha, gacmaha hore u fidi si aad isu dheelli tirto. Miskaha gadaal & hoos u deji sidii adigoo kursi ku fadhiisanaya, ka dibna cidhibta ka soo kac.';
@@ -1675,6 +1625,18 @@
         muscles = ['quads', 'glutes', 'calves'];
         focusAreas = ['Bowdyaha', 'Miskaha', 'Dheelli-tirka Lugaha'];
         defaultSec = 40;
+      } else if (low.includes('calf') || low.includes('ankle')) {
+        poseKey = 'calfraise';
+        cue = 'Suulasha cagaha kor isugu qaad, 1 ilbiriqsi kor ku hay';
+        instruction = 'Toos u istaag adigoo cagaha isku dhowaynaya. Cidhibta si tartiib ah kor ugu qaad ilaa aad ku istaagto suulasha cagaha, hay 1 ilbiriqsi, ka dibna tartiib hoos ugu soo deji.';
+        steps = [
+          'Toos u istaag adigoo dhabarka toosinaya (haddii loo baahdo gidaar taabo).',
+          'Cidhibta kor u qaad ilaa aad dareento adkaanta murqaha kubka (Calves).',
+          'Si deggan hoos ugu soo deji adigoon degdegin.'
+        ];
+        muscles = ['calves', 'legs'];
+        focusAreas = ['Kubka (Calves)', 'Canqawga'];
+        defaultSec = 35;
       } else if (low.includes('bridge') || low.includes('hip thrust') || low.includes('pelvic tilt')) {
         poseKey = 'bridge';
         cue = 'Miskaha kor u qaad 2 ilbiriqsi adigoo adkaynaya';
@@ -1687,9 +1649,21 @@
         muscles = ['glutes', 'core', 'back'];
         focusAreas = ['Miskaha (Glutes)', 'Dhabarka Hoose', 'Caloosha'];
         defaultSec = 40;
-      } else if (low.includes('push-up') || low.includes('pushup') || low.includes('chest press') || low.includes('bench press') || low.includes('incline dumbbell')) {
+      } else if (low.includes('chest press') || low.includes('bench press') || low.includes('incline dumbbell')) {
+        poseKey = 'chestpress';
+        cue = 'Xabadka u soo dhowee, garbaha hoos u dhig oo kor u riix';
+        instruction = 'Ku jiifso kursiga (ama mashiinka Chest Press), garbaha gadaal u qabso. Culayska si xakamaysan kor ama hore ugu riix ilaa gacmuhu toosaan, ka dibna si tartiib ah dib ugu soo celi.';
+        steps = [
+          'Dhabarka iyo garbaha si fiican kursiga ugu dheji, cagaha dhulka ku xooji.',
+          'Culayska si xooggan kor/hore ugu riix adigoo neefta soo saaraya.',
+          'Si tartiib ah (2–3 ilbiriqsi) dib ugu soo celi ilaa xusulladu la sinmaan xabadka.'
+        ];
+        muscles = ['chest', 'shoulders', 'arms'];
+        focusAreas = ['Xabadka (Chest)', 'Garbaha Hore', 'Gacmaha (Triceps)'];
+        defaultSec = 40;
+      } else if (low.includes('push-up') || low.includes('pushup')) {
         poseKey = 'pushup';
-        cue = 'Xabadka u soo dhowee, garbaha hoos u dhig oo xakamay';
+        cue = 'Xabadka dhulka u soo dhowee, jirka hal xarriiq ka dhig';
         instruction = 'Gacmaha dhig ballaca garbaha wax yar ka ballaaran, jirkaaga oo dhan toosi. Xabadka si deggan hoos ugu deji adigoo xusullada xakamaynaya, ka dibna kor isugu riix.';
         steps = [
           'Gacmaha dhulka (ama gidaarka/jilbaha) ku qabso iyagoo la siman garbaha.',
@@ -1699,29 +1673,65 @@
         muscles = ['chest', 'arms', 'shoulders', 'core'];
         focusAreas = ['Xabadka (Chest)', 'Gacmaha (Triceps)', 'Garbaha & Caloosha'];
         defaultSec = 35;
-      } else if (low.includes('dip') || low.includes('pushdown') || low.includes('lateral') || low.includes('shoulder press') || low.includes('arm raise') || low.includes('arm circle')) {
-        poseKey = 'dip';
-        cue = 'Gacmaha si buuxda u xakamay, garbaha ha kor u qaadin';
-        instruction = 'Gacmaha si xakamaysan kor u qaad ama hoos u riix adigoo dareemaya murqaha garbaha iyo gacmaha hoose (Triceps). Dhaqdhaqaaqu ha ahaado mid deggan oo aan rux lahayn.';
+      } else if (low.includes('lateral')) {
+        poseKey = 'lateral';
+        cue = 'Gacmaha dhinacyada kor ugu qaad ilaa heerka garabka';
+        instruction = 'Toos u istaag adigoo dumbbells-ka dhinacyada ku haya. Gacmaha dhinacyada kor ugu qaad iyagoo xusulladu wax yar dabacsan yihiin ilaa ay la sinmaan garbaha, ka dibna tartiib hoos ugu deji.';
         steps = [
-          'Dhabarka toosi, garbaha hoos u deji (ha u soo dhowayn dhegaha).',
-          'Gacmaha kor u qaad ama xusulka laab si xakamaysan ilaa dhererka garabka.',
-          'Si tartiib ah ugu soo celi booskii bilowga adigoo muruqa haynaya.'
+          'Toos u istaag, calooshana yar adkee si aadan dhabarka u ruxin.',
+          'Labada gacan dhinacyada kor ugu qaad ilaa ay la sinmaan dhererka garbaha.',
+          'Hal ilbiriqsi kor ku hay, ka dibna si tartiib ah hoos ugu soo celi.'
+        ];
+        muscles = ['shoulders', 'arms'];
+        focusAreas = ['Garbaha Dhinaca (Side Delts)', 'Gacmaha'];
+        defaultSec = 35;
+      } else if (low.includes('shoulder press') || low.includes('arm raise') || low.includes('arm circle')) {
+        poseKey = 'shoulderpress';
+        cue = 'Culayska si toosan madaxa korkiisa kor ugu riix';
+        instruction = 'Fadhiiso ama toos u istaag adigoo dhabarka toosinaya. Gacmaha ka bilow heerka garbaha, si xakamaysan madaxa korkiisa kor ugu riix, ka dibna si tartiib ah ugu soo celi heerka garbaha.';
+        steps = [
+          'Dhabarka toosi, gacmaha ku qabso heerka garbaha iyadoo calaacushu hore u jeeddo.',
+          'Si toosan kor ugu riix adigoo neefta soo saaraya oo aan dhabarka qalloocin.',
+          'Si tartiib ah hoos ugu soo celi ilaa xusulladu ku soo noqdaan 90°.'
+        ];
+        muscles = ['shoulders', 'arms'];
+        focusAreas = ['Garbaha (Shoulders)', 'Gacmaha Hoose (Triceps)'];
+        defaultSec = 40;
+      } else if (low.includes('dip') || low.includes('pushdown')) {
+        poseKey = 'dip';
+        cue = 'Xusullada gadaal u laab, garbaha hoos u dhig oo xakamay';
+        instruction = 'Gacmaha ku qabso geeska kursiga ama xadhigga Triceps. Hoos u deg ama hoos u riix adigoo dareemaya murqaha gacmaha dambe (Triceps), ka dibna si xakamaysan kor ugu soo kac.';
+        steps = [
+          'Gacmaha si adag u qabso, garbaha hoos u deji (ha u soo dhowayn dhegaha).',
+          'Xusullada gadaal u laab ilaa 90° adigoo jirka u dhowaynaya kursiga.',
+          'Gacmaha ku riix oo ku soo noqo booskii bilowga adigoo muruqa Triceps adkaynaya.'
         ];
         muscles = ['arms', 'shoulders'];
-        focusAreas = ['Gacmaha Hoose (Triceps)', 'Garbaha (Shoulders)'];
+        focusAreas = ['Gacmaha Dambe (Triceps)', 'Garbaha'];
         defaultSec = 35;
-      } else if (low.includes('row') || low.includes('pulldown')) {
+      } else if (low.includes('pulldown')) {
+        poseKey = 'pulldown';
+        cue = 'Birta u soo jiid xabadka sare adigoo dhabarka isku soo ururinaya';
+        instruction = 'Fadhiiso mashiinka Lat Pulldown, birta ka qabso wax yar ka ballaaran garbaha. Xusullada hoos iyo gadaal u soo jiid ilaa birtu u soo dhowaato xabadka sare, ka dibna tartiib kor ugu sii daa.';
+        steps = [
+          'Fadhiiso oo bowdyaha ku xooji suufka, xabadka kor u fur.',
+          'Birta hoos ugu soo jiid dhanka xabadka sare adigoo murqaha dhabarka (Lats) adkaynaya.',
+          'Si tartiib ah kor ugu sii daa ilaa gacmuhu si buuxda u fidsamaan.'
+        ];
+        muscles = ['back', 'arms', 'shoulders'];
+        focusAreas = ['Dhabarka Ballaaran (Lats)', 'Gacmaha (Biceps)', 'Garbaha Dambe'];
+        defaultSec = 40;
+      } else if (low.includes('row')) {
         poseKey = 'row';
         cue = 'Xusulka gadaal u soo jiid adigoo isku soo ururinaya dhabarka';
-        instruction = 'Dhabarka toosi oo xabadka fur. Xusullada gadaal u soo jiid adigoo labada garab dhabarka isugu soo dhowaynaya, hay hal ilbiriqsi, ka dibna tartiib hore u fidi.';
+        instruction = 'Dhabarka toosi oo xabadka fur. Xusullada gadaal u soo jiid dhanka feeraha adigoo labada garab dhabarka isugu soo dhowaynaya, hay hal ilbiriqsi, ka dibna tartiib hore u fidi.';
         steps = [
           'Fadhiiso ama yar foorarso adigoo dhabarka si buuxda u toosinaya.',
           'Xusullada dhinacyada jirka ku soo jiid si murqaha dhabarku u shaqeeyaan.',
           'Si deggan hore ugu sii daa adigoon dhabarka qalloocin.'
         ];
         muscles = ['back', 'arms', 'shoulders'];
-        focusAreas = ['Dhabarka Sare (Lats)', 'Gacmaha (Biceps)', 'Garbaha'];
+        focusAreas = ['Dhabarka Dhexe (Lats)', 'Gacmaha (Biceps)', 'Garbaha'];
         defaultSec = 40;
       } else if (low.includes('curl')) {
         poseKey = 'curl';
@@ -1735,9 +1745,21 @@
         muscles = ['arms'];
         focusAreas = ['Gacmaha Hore (Biceps)', 'Curcurka'];
         defaultSec = 35;
-      } else if (low.includes('deadlift') || low.includes('superman') || low.includes('cat-cow')) {
+      } else if (low.includes('cat-cow')) {
+        poseKey = 'catcow';
+        cue = 'Dhabarka si tartiib ah kor ugu qallooci, ka dibna hoos u deji';
+        instruction = 'Jilbaha iyo gacmaha dhulka dhig (qaabka miiska). Neef qaado adigoo caloosha hoos u dejinaya xabadkana furaya, ka dibna neefta soo saar adigoo dhabarka kor ugu soo qalloocinaya.';
+        steps = [
+          'Gacmaha dhig garbaha hoostooda, jilbahana miskaha hoostooda.',
+          'Neef qaado oo xabadka hore u fur (Cow), ka dibna neefta soo saar oo dhabarka kor u qaad (Cat).',
+          'Si deggan oo neefsiga la socota ugu celceli 30–40 ilbiriqsi.'
+        ];
+        muscles = ['back', 'core'];
+        focusAreas = ['Dabacsanaanta Dhabarka', 'Caloosha'];
+        defaultSec = 35;
+      } else if (low.includes('deadlift') || low.includes('superman')) {
         poseKey = 'hinge';
-        cue = 'Dhabarka toosi, murqaha miskaha & dhabarka si deggan u dhaqaaji';
+        cue = 'Dhabarka toosi, miskaha gadaal u riix oo bowdyaha dambe dareen';
         instruction = 'Miskaha gadaal u riix adigoo jilbaha wax yar jilcinaya dhabarkana toosinaya, ka dibna miskaha hore u soo riix adigoo murqaha dambe ee bowdyaha iyo dhabarka adkaynaya.';
         steps = [
           'Dhabarka si toosan u ilaali, calooshana yar adkee.',
@@ -1745,7 +1767,7 @@
           'Miskaha hore u soo riix oo ku soo noqo istaag toosan.'
         ];
         muscles = ['back', 'glutes', 'quads'];
-        focusAreas = ['Dhabarka Hoose', 'Miskaha & Bowdyaha Dambe'];
+        focusAreas = ['Bowdyaha Dambe (Hamstrings)', 'Miskaha', 'Dhabarka Hoose'];
         defaultSec = 40;
       } else if (low.includes('bird-dog')) {
         poseKey = 'birddog';
@@ -1783,7 +1805,19 @@
         muscles = ['glutes', 'quads'];
         focusAreas = ['Dhinacyada Miskaha', 'Bowdyaha Dibadda'];
         defaultSec = 35;
-      } else if (low.includes('plank') || low.includes('pallof') || low.includes('russian twist')) {
+      } else if (low.includes('russian twist')) {
+        poseKey = 'twist';
+        cue = 'Dhabarka toosi, dhinacyada u wareeji dhexda adigoo caloosha adkaynaya';
+        instruction = 'Ku fadhiiso gogosha adigoo wax yar gadaal u tiirsanaya jilbahana laabaya. Gacmaha isku qabso oo jirka sare midig iyo bidix u wareeji si deggan adigoo dareemaya murqaha dhinacyada caloosha.';
+        steps = [
+          'Ku fadhiiso gogosha, jilbaha laab, dhabarkana toosi.',
+          'Caloosha adkee oo garbaha midig u wareeji, ka dibna bidix u wareeji.',
+          'Dhaqdhaqaaqu ha ahaado mid deggan oo xakamaysan adigoo si joogto ah u neefsanaya.'
+        ];
+        muscles = ['core'];
+        focusAreas = ['Dhinacyada Caloosha (Obliques)', 'Caloosha (Abs)'];
+        defaultSec = 35;
+      } else if (low.includes('plank') || low.includes('pallof')) {
         poseKey = 'plank';
         cue = 'Caloosha & miskaha adkee, jirka hal xarriiq oo toosan ka dhig';
         instruction = 'Xusullada dhulka dhig iyagoo la siman garbaha, jirkaagana hal xarriiq oo toosan ka dhig madaxa ilaa cidhibta. Caloosha gudaha u soo jiid si joogto ahna u neefso.';
@@ -1831,7 +1865,7 @@
         muscles = ['quads', 'calves', 'core'];
         focusAreas = ['Wadnaha & Gubashada Baruurta', 'Lugaha', 'Adkeysiga'];
         defaultSec = 60;
-      } else if (low.includes('stretch') || low.includes('kala-bixin') || low.includes('nasasho') || low.includes('biyo') || low.includes('calf') || low.includes('ankle')) {
+      } else if (low.includes('stretch') || low.includes('kala-bixin') || low.includes('nasasho') || low.includes('biyo')) {
         poseKey = 'stretch';
         cue = 'Si tartiib ah u kala bixi murqaha 20–30 ilbiriqsi neefso';
         instruction = 'Si deggan u fidi murqaha adigoon xanuun daran dareemin. Boos kasta ku hay 20–30 ilbiriqsi adigoo neef dheer qaadanaya si murquhu u debcaan.';
@@ -1840,7 +1874,7 @@
           'Ha boodboodin — si deggan u hay 20 ilbiriqsi dhinac kasta.',
           'Neef dheer qaado oo biyo cab tababarka ka dib.'
         ];
-        muscles = ['back', 'shoulders', 'quads'];
+        muscles = ['back', 'shoulders', 'core'];
         focusAreas = ['Debcinta Murqaha', 'Soo-Kabashada Jirka'];
         defaultSec = 30;
       }
@@ -1860,7 +1894,8 @@
         muscles,
         focusAreas,
         defaultSec,
-        poseKey
+        poseKey,
+        imageUrl: `/assets/exercises/${poseKey}.jpg`
       };
     }
 
@@ -6795,18 +6830,9 @@
 
               ${activeWorkoutRow.isFridayHoliday ? `
                 <div class="rounded-2xl bg-[#F6F8FA] border border-slate-200 p-4 flex items-center gap-4">
-                  <div class="relative w-[108px] h-[72px] rounded-xl overflow-hidden shrink-0 border border-slate-200 bg-[#F3F6FA]">
-                    ${(() => {
-                      const cachedUrl = _fp3dThumbsCache[`breathing_${gKey3d}`] || '';
-                      return `
-                        <img data-fp-3d-thumb="breathing" data-fp-3d-gender="${gKey3d}" ${cachedUrl ? `src="${escapeAttr(cachedUrl)}"` : ''} alt="3D Neefsi"
-                          class="w-full h-full object-cover transition-opacity duration-300 ${cachedUrl ? '' : 'hidden opacity-0'}" />
-                        <div data-fp-3d-placeholder="breathing" data-fp-3d-gender="${gKey3d}"
-                          class="${cachedUrl ? 'hidden' : ''} absolute inset-0 flex items-center justify-center bg-[#F3F6FA]">
-                          <div class="w-5 h-5 rounded-full border-2 border-[#0D9488] border-t-transparent animate-spin"></div>
-                        </div>
-                      `;
-                    })()}
+                  <div class="relative w-[108px] h-[78px] rounded-2xl overflow-hidden shrink-0 border border-slate-200 bg-[#EEF2F6] flex items-center justify-center">
+                    <img src="/assets/exercises/breathing.jpg" alt="Jimco Nasasho &amp; Neefsi" loading="lazy"
+                      class="w-full h-full object-contain" />
                   </div>
                   <div class="text-xs sm:text-[13px] text-slate-700 leading-relaxed">
                     <div class="font-extrabold text-[#13202E]">Jimco Nasasho &amp; Kala-Bixin Fudud</div>
@@ -6817,19 +6843,13 @@
                 <div class="divide-y divide-slate-100">
                   ${parsedTodayExercises.map((exInfo, exIdx) => {
                     const exDone = dayTracker.workout || Boolean(dayTracker.exerciseDone && dayTracker.exerciseDone[exIdx]);
-                    const cachedThumb = _fp3dThumbsCache[`${exInfo.poseKey}_${gKey3d}`] || '';
                     return `
                       <div class="py-3 first:pt-1 last:pb-1 flex items-center gap-3.5 sm:gap-4 transition">
                         <button type="button" data-ex-idx="${exIdx}"
                           class="open-exercise-modal-btn flex items-center gap-3.5 sm:gap-4 flex-1 min-w-0 text-left group">
-                          <div class="relative w-[100px] h-[68px] sm:w-[118px] sm:h-[78px] rounded-2xl overflow-hidden shrink-0 border border-slate-200 bg-[#F3F6FA] group-hover:border-[#0D9488] transition">
-                            <img data-fp-3d-thumb="${escapeAttr(exInfo.poseKey)}" data-fp-3d-gender="${gKey3d}" ${cachedThumb ? `src="${escapeAttr(cachedThumb)}"` : ''} alt="${escapeAttr(exInfo.title)}"
-                              class="w-full h-full object-cover transition-opacity duration-300 ${cachedThumb ? '' : 'hidden opacity-0'}" />
-                            <div data-fp-3d-placeholder="${escapeAttr(exInfo.poseKey)}" data-fp-3d-gender="${gKey3d}"
-                              class="${cachedThumb ? 'hidden' : ''} absolute inset-0 flex items-center justify-center bg-[#F3F6FA]">
-                              <div class="w-5 h-5 rounded-full border-2 border-[#0D9488] border-t-transparent animate-spin"></div>
-                            </div>
-                            <span class="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-md bg-[#13202E]/80 text-white text-[9px] font-black tracking-wider">3D</span>
+                          <div class="relative w-[106px] h-[78px] sm:w-[126px] sm:h-[92px] rounded-2xl overflow-hidden shrink-0 border border-slate-200 bg-[#EEF2F6] group-hover:border-[#0D9488] transition flex items-center justify-center">
+                            <img src="${escapeAttr(exInfo.imageUrl)}" alt="${escapeAttr(exInfo.title)}" loading="lazy"
+                              class="w-full h-full object-contain" />
                           </div>
                           <div class="min-w-0 flex-1 space-y-1">
                             <div class="text-sm sm:text-base font-extrabold text-[#13202E] leading-snug group-hover:text-[#0D9488] transition">
@@ -6860,7 +6880,7 @@
                 <div class="pt-2 space-y-3">
                   <button type="button" data-ex-idx="0"
                     class="open-exercise-modal-btn w-full min-h-[50px] py-3 px-6 rounded-full bg-[#0D9488] hover:bg-[#0F766E] text-white font-extrabold text-sm sm:text-base shadow-sm transition active:scale-[0.99]">
-                    ▶ Bilow Jimicsiga (Arag 3D &amp; Saacadda)
+                    ▶ Bilow Jimicsiga &amp; Saacadda
                   </button>
 
                   <div class="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">
@@ -6927,11 +6947,8 @@
                           </ol>
                         </div>
                       ` : `
-                        <div class="w-full h-[210px] sm:h-[230px] p-2 relative">
-                          ${buildExercise2PoseSvg(mInfo.poseKey, state.gender)}
-                          <div class="absolute top-3 left-3 text-[11px] font-extrabold text-[#0D9488] bg-white/90 px-2.5 py-1 rounded-full border border-slate-200">
-                            ${escapeHtmlText(mInfo.reps)}
-                          </div>
+                        <div class="w-full h-[230px] sm:h-[260px] bg-[#EEF2F6] flex items-center justify-center relative">
+                          <img src="${escapeAttr(mInfo.imageUrl)}" alt="${escapeAttr(mInfo.title)}" class="w-full h-full object-contain" />
                         </div>
                       `)}
                     </div>
@@ -6939,7 +6956,7 @@
                     <div class="grid grid-cols-3 gap-1 p-1 rounded-full bg-slate-100">
                       <button type="button" data-modal-tab="2d"
                         class="fp-modal-tab-btn min-h-[40px] rounded-full text-xs font-extrabold transition ${mTab === '2d' ? 'bg-[#0D9488] text-white shadow-xs' : 'text-slate-600 hover:text-[#13202E]'}">
-                        2D
+                        Sawirka
                       </button>
                       <button type="button" data-modal-tab="muscle"
                         class="fp-modal-tab-btn min-h-[40px] rounded-full text-xs font-extrabold transition ${mTab === 'muscle' ? 'bg-[#0D9488] text-white shadow-xs' : 'text-slate-600 hover:text-[#13202E]'}">
@@ -8039,21 +8056,6 @@
           }
         });
       });
-
-      const today3dImgs = document.querySelectorAll('img[data-fp-3d-thumb]');
-      if (today3dImgs.length > 0) {
-        const keysToFetch = [];
-        let gKeyFromDom = state.gender === 'dumar' ? 'dumar' : 'rag';
-        today3dImgs.forEach((imgEl) => {
-          const k = imgEl.getAttribute('data-fp-3d-thumb');
-          const g = imgEl.getAttribute('data-fp-3d-gender');
-          if (k) keysToFetch.push(k);
-          if (g) gKeyFromDom = g;
-        });
-        if (keysToFetch.length > 0) {
-          request3DThumbnails(keysToFetch, gKeyFromDom);
-        }
-      }
 
       document.querySelectorAll('.open-exercise-modal-btn').forEach(btn => {
         btn.addEventListener('click', () => {

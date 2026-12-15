@@ -9,12 +9,7 @@ import AdminPanel from './components/AdminPanel';
 import AiCheckinPortal from './components/AiCheckinPortal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { Workout3DModal } from './components/Workout3DModal';
-import { renderExerciseThumbnails3D } from './components/workout3d/thumbnailRenderer';
-import type {
-  AthleteGender,
-  ExercisePoseKey,
-  Workout3DModalPayload,
-} from './components/workout3d/types';
+import type { Workout3DModalPayload } from './components/workout3d/types';
 import { usePWAInstall } from './pwa/usePWAInstall';
 
 function safeDecodeSegment(raw: string): string {
@@ -170,29 +165,6 @@ export default function App() {
         const p = ev.data.payload as Workout3DModalPayload;
         if (Array.isArray(p.exercises) && p.exercises.length > 0) {
           setWorkout3DPayload(p);
-        }
-      } else if (ev.data && ev.data.type === 'FITPLAN_REQUEST_3D_THUMBS') {
-        const poseKeys = Array.isArray(ev.data.poseKeys)
-          ? (ev.data.poseKeys as ExercisePoseKey[])
-          : [];
-        const gender: AthleteGender = ev.data.gender === 'dumar' ? 'dumar' : 'rag';
-        const replyWin = (ev.source as Window | null) || iframeRef.current?.contentWindow;
-        if (poseKeys.length > 0 && replyWin) {
-          requestAnimationFrame(() => {
-            const thumbs = renderExerciseThumbnails3D(poseKeys, gender);
-            try {
-              replyWin.postMessage(
-                {
-                  type: 'FITPLAN_3D_THUMBS_READY',
-                  gender,
-                  thumbs,
-                },
-                window.location.origin,
-              );
-            } catch {
-              // ignore detached iframe
-            }
-          });
         }
       }
     };

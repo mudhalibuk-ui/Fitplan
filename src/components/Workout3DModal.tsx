@@ -1,6 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -11,17 +9,13 @@ import {
   Plus,
   RotateCcw,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
-import { createAthleteRig, type AthleteRig } from './workout3d/athleteRig';
 import {
-  applyExerciseAnimation,
-  getCameraPresetPosition,
-  getExerciseSceneConfig,
-} from './workout3d/exerciseAnimations';
-import { createStudioStage, detectSoftwareWebGL } from './workout3d/studioStage';
-import type {
-  CameraPresetKey,
-  Workout3DModalPayload,
+  getExerciseImageUrl,
+  MUSCLE_SOMALI_DETAILS,
+  type Workout3DModalPayload,
 } from './workout3d/types';
 
 interface Workout3DModalProps {
@@ -30,7 +24,7 @@ interface Workout3DModalProps {
   onToggleExerciseDone: (dayNum: number, exIdx: number, totalEx: number) => void;
 }
 
-type ModalTab = '3d' | 'muscle' | 'howto';
+type ModalTab = 'visual' | 'muscle' | 'howto';
 
 function formatSeconds(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -47,31 +41,29 @@ export function Workout3DModal({
   const [activeIdx, setActiveIdx] = useState<number>(() =>
     Math.max(0, Math.min(payload.exercises.length - 1, payload.activeIndex || 0)),
   );
-  const [activeTab, setActiveTab] = useState<ModalTab>('3d');
-  const [cameraPreset, setCameraPreset] = useState<CameraPresetKey>('threeQuarter');
-  const [speedMultiplier, setSpeedMultiplier] = useState<0.65 | 1>(1);
-  const [isAnimPlaying, setIsAnimPlaying] = useState<boolean>(true);
+  const [activeTab, setActiveTab] = useState<ModalTab>('visual');
+  const [isZoomed, setIsZoomed] = useState<boolean>(false);
+  const [imgFailed, setImgFailed] = useState<boolean>(false);
   const [localDoneMap, setLocalDoneMap] = useState<Record<number, boolean>>(
     () => ({ ...payload.exerciseDone }),
   );
-  const [webglUnavailable, setWebglUnavailable] = useState<boolean>(false);
 
   const exercise = payload.exercises[activeIdx] || payload.exercises[0];
   const isCurrentDone = payload.workoutDone || Boolean(localDoneMap[activeIdx]);
+  const imageUrl = exercise ? exercise.imageUrl || getExerciseImageUrl(exercise.poseKey) : '';
 
-  // Workout countdown timer state
   const [timerPresetSec, setTimerPresetSec] = useState<number>(exercise?.defaultSec || 30);
   const [timerRemaining, setTimerRemaining] = useState<number>(exercise?.defaultSec || 30);
   const [timerRunning, setTimerRunning] = useState<boolean>(false);
 
-  // Sync timer defaults & ideal camera angle whenever the user switches exercises
+  // Sync timer defaults & reset zoom/error whenever exercise switches
   useEffect(() => {
     if (!exercise) return;
-    const cfg = getExerciseSceneConfig(exercise.poseKey);
-    setCameraPreset(cfg.defaultCamera);
     setTimerPresetSec(exercise.defaultSec || 30);
     setTimerRemaining(exercise.defaultSec || 30);
     setTimerRunning(false);
+    setIsZoomed(false);
+    setImgFailed(false);
   }, [activeIdx, exercise?.poseKey, exercise?.defaultSec]);
 
   // Countdown timer interval
@@ -88,217 +80,6 @@ export function Workout3DModal({
     }, 1000);
     return () => window.clearInterval(id);
   }, [timerRunning]);
-
-  // Refs shared with the single WebGL animation loop (avoids recreating WebGL context on tab/exercise switch)
-  const canvasMountRef = useRef<HTMLDivElement | null>(null);
-  const exerciseRef = useRef(exercise);
-  const activeTabRef = useRef<ModalTab>(activeTab);
-  const speedRef = useRef<number>(speedMultiplier);
-  const animPlayingRef = useRef<boolean>(isAnimPlaying);
-  const desiredCamPosRef = useRef(new THREE.Vector3(2.2, 1.35, 2.2));
-  const desiredTargetRef = useRef(new THREE.Vector3(0, 0.85, 0));
-  const needsCameraSnapRef = useRef<boolean>(true);
-  const userDraggingRef = useRef<boolean>(false);
-  const rigRef = useRef<AthleteRig | null>(null);
-
-  exerciseRef.current = exercise;
-  activeTabRef.current = activeTab;
-  speedRef.current = speedMultiplier;
-  animPlayingRef.current = isAnimPlaying;
-
-  // Update camera preset target whenever preset or exercise changes
-  useEffect(() => {
-    if (!exercise) return;
-    const cfg = getExerciseSceneConfig(exercise.poseKey);
-    getCameraPresetPosition(cameraPreset, cfg.cameraDistance, cfg.targetY, desiredCamPosRef.current);
-    desiredTargetRef.current.set(0, cfg.targetY, 0);
-    needsCameraSnapRef.current = true;
-  }, [cameraPreset, exercise?.poseKey]);
-
-  // Apply muscle highlighting mode live on the 3D rig whenever tab or exercise changes
-  useEffect(() => {
-    const rig = rigRef.current;
-    if (!rig || !exercise) return;
-    rig.setMuscleHighlightMode(activeTab === 'muscle', exercise.muscles);
-  }, [activeTab, exercise]);
-
-  // Main Three.js Scene Lifecycle — single WebGLRenderer for the entire modal session
-  useEffect(() => {
-    const mount = canvasMountRef.current;
-    if (!mount) return;
-
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: true,
-        alpha: false,
-        powerPreference: 'default',
-        failIfMajorPerformanceCaveat: false,
-      });
-    } catch {
-      try {
-        renderer = new THREE.WebGLRenderer({
-          antialias: false,
-          alpha: false,
-          failIfMajorPerformanceCaveat: false,
-        });
-      } catch {
-        setWebglUnavailable(true);
-        return;
-      }
-    }
-
-    const isSw = detectSoftwareWebGL(renderer);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSw ? 1 : 2));
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
-    renderer.shadowMap.enabled = !isSw;
-    if (!isSw) {
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    }
-
-    const initialW = Math.max(280, mount.clientWidth || 440);
-    const initialH = Math.max(220, mount.clientHeight || 290);
-    renderer.setSize(initialW, initialH, false);
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
-    renderer.domElement.style.display = 'block';
-    renderer.domElement.style.touchAction = 'none';
-    mount.innerHTML = '';
-    mount.appendChild(renderer.domElement);
-
-    const stage = createStudioStage(renderer, !isSw);
-    const rig = createAthleteRig(payload.gender);
-    rigRef.current = rig;
-    stage.scene.add(rig.joints.root);
-
-    const camera = new THREE.PerspectiveCamera(36, initialW / initialH, 0.1, 40);
-    const initCfg = getExerciseSceneConfig(exerciseRef.current.poseKey);
-    getCameraPresetPosition(
-      initCfg.defaultCamera,
-      initCfg.cameraDistance,
-      initCfg.targetY,
-      desiredCamPosRef.current,
-    );
-    desiredTargetRef.current.set(0, initCfg.targetY, 0);
-    camera.position.copy(desiredCamPosRef.current);
-
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.08;
-    controls.enablePan = false;
-    controls.minDistance = 1.85;
-    controls.maxDistance = 5.2;
-    controls.minPolarAngle = 0.32;
-    controls.maxPolarAngle = Math.PI * 0.485;
-    controls.target.copy(desiredTargetRef.current);
-    controls.update();
-
-    const onControlStart = () => {
-      userDraggingRef.current = true;
-      needsCameraSnapRef.current = false;
-    };
-    const onControlEnd = () => {
-      userDraggingRef.current = false;
-    };
-    controls.addEventListener('start', onControlStart);
-    controls.addEventListener('end', onControlEnd);
-
-    // Apply initial muscle highlight if needed
-    rig.setMuscleHighlightMode(
-      activeTabRef.current === 'muscle',
-      exerciseRef.current.muscles,
-    );
-
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.max(200, Math.floor(entry.contentRect.width));
-        const h = Math.max(180, Math.floor(entry.contentRect.height));
-        camera.aspect = w / h;
-        camera.updateProjectionMatrix();
-        renderer.setSize(w, h, false);
-      }
-    });
-    resizeObserver.observe(mount);
-
-    let disposed = false;
-    let rafId = 0;
-    let animElapsed = 0;
-    let lastTs = performance.now();
-
-    const scheduleNext = (cb: () => void) => {
-      if (isSw) {
-        // Software-WebGL pacing so the main thread stays crisp & responsive
-        rafId = requestAnimationFrame(() => {
-          window.setTimeout(() => {
-            if (!disposed) cb();
-          }, 16);
-        });
-      } else {
-        rafId = requestAnimationFrame(cb);
-      }
-    };
-
-    const tick = () => {
-      if (disposed) return;
-
-      const now = performance.now();
-      const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
-
-      const ex = exerciseRef.current;
-      const cfg = getExerciseSceneConfig(ex.poseKey);
-      stage.setFloorMode(cfg.usesMat);
-
-      if (animPlayingRef.current) {
-        animElapsed += rawDt * speedRef.current;
-      }
-
-      applyExerciseAnimation(rig, ex.poseKey, animElapsed, cfg.usesMat);
-
-      // Gentle auto-orbit in Murqaha (Muscle Focus) tab so user sees front & back muscles clearly
-      controls.autoRotate = activeTabRef.current === 'muscle' && !userDraggingRef.current;
-      controls.autoRotateSpeed = 1.65;
-
-      // Smooth damped camera preset transitions when user clicks 3/4, Dhinac, or Hore
-      if (needsCameraSnapRef.current && !userDraggingRef.current) {
-        const lambda = 6.5;
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredCamPosRef.current.x, lambda, rawDt);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredCamPosRef.current.y, lambda, rawDt);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredCamPosRef.current.z, lambda, rawDt);
-
-        controls.target.x = THREE.MathUtils.damp(controls.target.x, desiredTargetRef.current.x, lambda, rawDt);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, desiredTargetRef.current.y, lambda, rawDt);
-        controls.target.z = THREE.MathUtils.damp(controls.target.z, desiredTargetRef.current.z, lambda, rawDt);
-
-        if (camera.position.distanceTo(desiredCamPosRef.current) < 0.025) {
-          needsCameraSnapRef.current = false;
-        }
-      }
-
-      controls.update();
-      renderer.render(stage.scene, camera);
-
-      scheduleNext(tick);
-    };
-
-    scheduleNext(tick);
-
-    return () => {
-      disposed = true;
-      cancelAnimationFrame(rafId);
-      resizeObserver.disconnect();
-      controls.removeEventListener('start', onControlStart);
-      controls.removeEventListener('end', onControlEnd);
-      controls.dispose();
-      rig.dispose();
-      stage.dispose();
-      renderer.dispose();
-      rigRef.current = null;
-      if (mount) mount.innerHTML = '';
-    };
-  }, [payload.gender]);
 
   // Escape key closes modal
   useEffect(() => {
@@ -331,19 +112,26 @@ export function Workout3DModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/65 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="w-full max-w-lg bg-white text-[#13202E] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[94dvh] flex flex-col">
+        {/* Mobile grab handle */}
+        <div className="sm:hidden pt-2.5 pb-0.5 flex justify-center shrink-0">
+          <div className="w-10 h-1.5 rounded-full bg-slate-200" />
+        </div>
+
         {/* Top Modal Header */}
-        <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-slate-100 shrink-0">
+        <div className="flex items-center justify-between gap-3 px-5 pt-3 sm:pt-4 pb-3 border-b border-slate-100 shrink-0">
           <div className="min-w-0">
-            <div className="text-[11px] font-extrabold text-[#0D9488] uppercase tracking-wider">
-              Maalinta {payload.dayNum} · 3D Hagaha Jimicsiga
+            <div className="text-xs font-semibold text-[#0D9488] flex items-center gap-1.5 truncate">
+              <span>Maalinta {payload.dayNum}</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-slate-500 font-medium">{exercise.reps || `${timerPresetSec}s`}</span>
             </div>
-            <h3 className="text-base sm:text-lg font-black text-[#13202E] leading-tight truncate">
+            <h3 className="text-base sm:text-lg font-extrabold text-[#13202E] leading-snug truncate">
               {exercise.title}
             </h3>
           </div>
@@ -351,7 +139,7 @@ export function Workout3DModal({
             type="button"
             onClick={onClose}
             aria-label="Xir"
-            className="min-h-[40px] min-w-[40px] rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center shrink-0 transition"
+            className="min-h-[44px] min-w-[44px] rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center shrink-0 transition"
           >
             <X className="w-5 h-5" />
           </button>
@@ -359,85 +147,107 @@ export function Workout3DModal({
 
         {/* Scrollable Content */}
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
-          {/* 3D Interactive Stage Container (kept mounted across 3D & Muscle tabs!) */}
-          <div className="relative rounded-2xl bg-[#F3F6FA] border border-slate-200 overflow-hidden">
-            <div
-              className={
-                activeTab === 'howto'
-                  ? 'hidden'
-                  : 'relative w-full h-[250px] sm:h-[285px] select-none'
-              }
-            >
-              {webglUnavailable ? (
-                <div className="w-full h-full flex items-center justify-center p-6 text-center text-sm text-slate-600 font-semibold">
-                  Browser-kan ma taageerayo 3D WebGL. Fadlan ka akhriso tallaabooyinka hoose.
+          {/* Anatomical Exercise Guide Stage */}
+          <div className="rounded-2xl bg-[#EEF2F6] border border-slate-200 overflow-hidden">
+            {activeTab === 'visual' && (
+              <div className="relative">
+                <div
+                  className="relative w-full aspect-[4/3] max-h-[300px] bg-[#EEF2F6] flex items-center justify-center overflow-hidden cursor-pointer select-none"
+                  onClick={() => setIsZoomed((z) => !z)}
+                >
+                  {imgFailed ? (
+                    <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-2 bg-slate-100 text-slate-600">
+                      <div className="text-sm font-bold text-[#13202E]">{exercise.title}</div>
+                      <p className="text-xs leading-relaxed max-w-xs">{exercise.cue}</p>
+                    </div>
+                  ) : (
+                    <img
+                      src={imageUrl}
+                      alt={`${exercise.title} — sawirka jimicsiga iyo murqaha shaqaynaya`}
+                      referrerPolicy="no-referrer"
+                      onError={() => setImgFailed(true)}
+                      className={`w-full h-full object-contain transition-transform duration-200 ease-out ${
+                        isZoomed ? 'scale-140' : 'scale-100'
+                      }`}
+                    />
+                  )}
+
+                  {!imgFailed && (
+                    <button
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        setIsZoomed((z) => !z);
+                      }}
+                      aria-label={isZoomed ? 'Yaree sawirka' : 'Weynee sawirka'}
+                      className="absolute bottom-2.5 right-2.5 min-h-[36px] min-w-[36px] px-2.5 rounded-xl bg-white/95 border border-slate-200 text-xs font-bold text-[#13202E] hover:border-[#0D9488] flex items-center gap-1 shadow-xs transition"
+                    >
+                      {isZoomed ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />}
+                      <span className="whitespace-nowrap">{isZoomed ? '1x' : 'Weynee'}</span>
+                    </button>
+                  )}
                 </div>
-              ) : (
-                <div ref={canvasMountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
-              )}
 
-              {/* Subtle Top-Left 3D Interaction Hint & Rep Info */}
-              <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                <span className="px-2.5 py-1 rounded-lg bg-white/90 border border-slate-200 text-[11px] font-extrabold text-[#13202E] shadow-xs">
-                  {activeTab === 'muscle' ? 'Murqaha Shaqaynaya (3D)' : 'Jiid si aad u rogto 360°'}
-                </span>
+                {/* Clean Legend Bar below illustration */}
+                <div className="px-3.5 py-2.5 bg-white border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                  <span className="font-semibold text-[#B91C1C]">
+                    Midabka guduudan = Murqaha shaqaynaya
+                  </span>
+                  <span className="text-slate-500">
+                    Falaaraha = Jiheynta dhaqdhaqaaqa
+                  </span>
+                </div>
               </div>
+            )}
 
-              {/* Top-Right Speed & Play/Pause Controls */}
-              <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSpeedMultiplier((s) => (s === 1 ? 0.65 : 1))}
-                  className="min-h-[32px] px-2.5 rounded-lg bg-white/95 border border-slate-200 text-[11px] font-extrabold text-[#13202E] hover:border-[#0D9488] transition shadow-xs"
-                  title="Xawaaraha dhaqdhaqaaqa"
-                >
-                  {speedMultiplier === 1 ? '1x' : '0.65x Tartiib'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsAnimPlaying((p) => !p)}
-                  aria-label={isAnimPlaying ? 'Haki dhaqdhaqaaqa' : 'Sii wad dhaqdhaqaaqa'}
-                  className="min-h-[32px] min-w-[32px] rounded-lg bg-white/95 border border-slate-200 text-[#13202E] hover:border-[#0D9488] flex items-center justify-center transition shadow-xs"
-                >
-                  {isAnimPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                </button>
+            {activeTab === 'muscle' && (
+              <div className="p-4 sm:p-5 bg-[#F8FAFC] space-y-3.5">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-24 h-[72px] rounded-xl bg-[#EEF2F6] border border-slate-200 overflow-hidden shrink-0">
+                    {!imgFailed && (
+                      <img
+                        src={imageUrl}
+                        alt={exercise.title}
+                        referrerPolicy="no-referrer"
+                        onError={() => setImgFailed(true)}
+                        className="w-full h-full object-contain"
+                      />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#B91C1C]">
+                      Murqaha Ugu Muhiimsan
+                    </div>
+                    <div className="text-sm font-extrabold text-[#13202E] leading-snug mt-0.5">
+                      {exercise.focusAreas.join(' · ')}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-slate-200/80 border-t border-slate-200/80">
+                  {exercise.muscles.map((mKey) => {
+                    const info = MUSCLE_SOMALI_DETAILS[mKey];
+                    if (!info) return null;
+                    return (
+                      <div key={mKey} className="py-2.5 first:pt-3 last:pb-0">
+                        <div className="text-xs font-extrabold text-[#13202E]">{info.name}</div>
+                        <p className="text-xs text-slate-600 leading-relaxed mt-0.5">{info.role}</p>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
+            )}
 
-              {/* Bottom-Center Camera Angle Presets */}
-              <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1 p-1 rounded-xl bg-white/95 border border-slate-200 shadow-xs">
-                {(
-                  [
-                    ['threeQuarter', '3/4'],
-                    ['side', 'Dhinac'],
-                    ['front', 'Hore'],
-                  ] as Array<[CameraPresetKey, string]>
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setCameraPreset(key)}
-                    className={`px-3 py-1 rounded-lg text-[11px] font-extrabold transition ${
-                      cameraPreset === key
-                        ? 'bg-[#13202E] text-white'
-                        : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* How-To Tab Content */}
             {activeTab === 'howto' && (
-              <div className="p-4 sm:p-5 space-y-3 min-h-[250px] sm:min-h-[285px] flex flex-col justify-center bg-[#F8FAFC]">
-                <div className="text-xs font-extrabold text-[#0D9488] uppercase tracking-wide">
+              <div className="p-4 sm:p-5 space-y-3 bg-[#F8FAFC]">
+                <div className="text-xs font-extrabold text-[#0D9488]">
                   Tallaabooyinka Sida Loo Sameeyo
                 </div>
-                <ol className="space-y-2.5 text-sm text-slate-700 leading-relaxed">
+                <ol className="space-y-3 text-sm text-slate-700 leading-relaxed">
                   {exercise.steps.map((st, idx) => (
-                    <li key={idx} className="flex items-start gap-2.5">
-                      <span className="w-6 h-6 rounded-full bg-[#0D9488] text-white text-xs font-black flex items-center justify-center shrink-0 mt-0.5">
+                    <li key={idx} className="flex items-start gap-3">
+                      <span className="w-6 h-6 rounded-full bg-[#0D9488] text-white text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
                         {idx + 1}
                       </span>
                       <span>{st}</span>
@@ -448,11 +258,11 @@ export function Workout3DModal({
             )}
           </div>
 
-          {/* Segmented Mode Switcher: 3D | Murqaha | Sida Loo Sameeyo */}
+          {/* Segmented Mode Switcher: Sawirka | Murqaha | Sida Loo Sameeyo */}
           <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200">
             {(
               [
-                ['3d', '3D Dhaqdhaqaaq'],
+                ['visual', 'Sawirka'],
                 ['muscle', 'Murqaha'],
                 ['howto', 'Sida Loo Sameeyo'],
               ] as Array<[ModalTab, string]>
@@ -461,7 +271,7 @@ export function Workout3DModal({
                 key={tabKey}
                 type="button"
                 onClick={() => setActiveTab(tabKey)}
-                className={`min-h-[38px] rounded-xl text-xs font-extrabold transition ${
+                className={`min-h-[40px] px-2 rounded-xl text-xs font-extrabold whitespace-nowrap truncate transition ${
                   activeTab === tabKey
                     ? 'bg-white text-[#0D9488] shadow-xs'
                     : 'text-slate-600 hover:text-[#13202E]'
@@ -474,13 +284,11 @@ export function Workout3DModal({
 
           {/* Interactive Duration Timer */}
           <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-extrabold text-slate-500 uppercase tracking-wide">
-                Waqtiga &amp; Tirada
-              </div>
-              <div className="text-xs font-extrabold text-[#0D9488] tabular-nums">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-slate-600">Saacadda Jimicsiga</span>
+              <span className="font-extrabold text-[#0D9488] tabular-nums">
                 {exercise.reps || `${timerPresetSec}s`}
-              </div>
+              </span>
             </div>
 
             <div className="flex items-center justify-between gap-2">
@@ -489,7 +297,7 @@ export function Workout3DModal({
                   type="button"
                   onClick={() => handleAdjustTimer(-10)}
                   aria-label="Yaree 10 ilbiriqsi"
-                  className="min-h-[38px] min-w-[38px] rounded-xl bg-white border border-slate-200 hover:border-[#0D9488] text-[#13202E] flex items-center justify-center transition"
+                  className="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-slate-200 hover:border-[#0D9488] text-[#13202E] flex items-center justify-center transition"
                 >
                   <Minus className="w-4 h-4" />
                 </button>
@@ -500,7 +308,7 @@ export function Workout3DModal({
                   type="button"
                   onClick={() => handleAdjustTimer(10)}
                   aria-label="Kordhi 10 ilbiriqsi"
-                  className="min-h-[38px] min-w-[38px] rounded-xl bg-white border border-slate-200 hover:border-[#0D9488] text-[#13202E] flex items-center justify-center transition"
+                  className="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-slate-200 hover:border-[#0D9488] text-[#13202E] flex items-center justify-center transition"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -515,7 +323,7 @@ export function Workout3DModal({
                     }
                     setTimerRunning((r) => !r);
                   }}
-                  className="min-h-[38px] px-4 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-extrabold flex items-center gap-1.5 transition"
+                  className="min-h-[44px] px-4 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap transition"
                 >
                   {timerRunning ? (
                     <>
@@ -534,7 +342,7 @@ export function Workout3DModal({
                     setTimerRemaining(timerPresetSec);
                   }}
                   aria-label="Dib u celi"
-                  className="min-h-[38px] min-w-[38px] rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center transition"
+                  className="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center transition"
                 >
                   <RotateCcw className="w-4 h-4" />
                 </button>
@@ -549,30 +357,21 @@ export function Workout3DModal({
             </div>
           </div>
 
-          {/* Instruction & Focus Areas */}
-          <div className="space-y-3">
+          {/* Instruction & Focus Summary */}
+          <div className="space-y-2.5 pt-0.5">
             <div>
-              <div className="text-xs font-extrabold text-slate-500 uppercase tracking-wide mb-1">
-                TILMAAMAHA (INSTRUCTIONS)
-              </div>
+              <div className="text-xs font-bold text-slate-500 mb-1">Tilmaanta Jimicsiga</div>
               <p className="text-sm text-slate-700 leading-relaxed">{exercise.instruction}</p>
             </div>
 
-            <div>
-              <div className="text-xs font-extrabold text-slate-500 uppercase tracking-wide mb-1.5">
-                MURQAHA SHAQAYNAYA (FOCUS AREA)
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {exercise.focusAreas.map((area, idx) => (
-                  <span
-                    key={idx}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold text-[#13202E]"
-                  >
-                    <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
-                    {area}
-                  </span>
-                ))}
-              </div>
+            <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 border-t border-slate-100">
+              <span className="font-bold text-[#B91C1C]">Murqaha:</span>
+              {exercise.focusAreas.map((area, idx) => (
+                <React.Fragment key={idx}>
+                  {idx > 0 && <span aria-hidden="true" className="text-slate-300">·</span>}
+                  <span className="font-semibold text-[#13202E]">{area}</span>
+                </React.Fragment>
+              ))}
             </div>
           </div>
         </div>
@@ -585,7 +384,7 @@ export function Workout3DModal({
               disabled={activeIdx <= 0}
               onClick={() => setActiveIdx((i) => Math.max(0, i - 1))}
               aria-label="Jimicsigii hore"
-              className="min-h-[42px] min-w-[42px] rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-35 text-[#13202E] flex items-center justify-center transition"
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-35 text-[#13202E] flex items-center justify-center transition"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
@@ -597,7 +396,7 @@ export function Workout3DModal({
               disabled={activeIdx >= payload.exercises.length - 1}
               onClick={() => setActiveIdx((i) => Math.min(payload.exercises.length - 1, i + 1))}
               aria-label="Jimicsiga xiga"
-              className="min-h-[42px] min-w-[42px] rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-35 text-[#13202E] flex items-center justify-center transition"
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-35 text-[#13202E] flex items-center justify-center transition"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
@@ -606,13 +405,13 @@ export function Workout3DModal({
           <button
             type="button"
             onClick={handleMarkDone}
-            className={`min-h-[44px] flex-1 max-w-[230px] px-4 rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition ${
+            className={`min-h-[46px] flex-1 max-w-[230px] px-4 rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
               isCurrentDone
                 ? 'bg-[#059669] text-white shadow-sm'
                 : 'bg-[#13202E] hover:bg-[#0D9488] text-white'
             }`}
           >
-            <Check className="w-4 h-4" />
+            <Check className="w-4 h-4 shrink-0" />
             {isCurrentDone ? 'Waan Sameeyay' : 'Dhammee Jimicsigan'}
           </button>
         </div>
