@@ -13,7 +13,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
-  getExerciseImageUrl,
+  getExerciseFrameSpec,
   MUSCLE_SOMALI_DETAILS,
   type Workout3DModalPayload,
 } from './workout3d/types';
@@ -24,7 +24,14 @@ interface Workout3DModalProps {
   onToggleExerciseDone: (dayNum: number, exIdx: number, totalEx: number) => void;
 }
 
-type ModalTab = 'visual' | 'muscle' | 'howto';
+type ModalTab = 'motion' | 'muscle' | 'howto';
+type SpeedKey = 'slow' | 'normal' | 'fast';
+
+const SPEED_CONFIG: Record<SpeedKey, { ms: number; label: string; next: SpeedKey }> = {
+  slow: { ms: 1650, label: 'Tartiib', next: 'normal' },
+  normal: { ms: 1050, label: 'Caadi', next: 'fast' },
+  fast: { ms: 720, label: 'Degdeg', next: 'slow' },
+};
 
 function formatSeconds(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -41,7 +48,13 @@ export function Workout3DModal({
   const [activeIdx, setActiveIdx] = useState<number>(() =>
     Math.max(0, Math.min(payload.exercises.length - 1, payload.activeIndex || 0)),
   );
-  const [activeTab, setActiveTab] = useState<ModalTab>('visual');
+  const [activeTab, setActiveTab] = useState<ModalTab>('motion');
+  const [activeFrame, setActiveFrame] = useState<0 | 1>(0);
+  const [isPlaying, setIsPlaying] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+  const [speedKey, setSpeedKey] = useState<SpeedKey>('normal');
   const [isZoomed, setIsZoomed] = useState<boolean>(false);
   const [imgFailed, setImgFailed] = useState<boolean>(false);
   const [localDoneMap, setLocalDoneMap] = useState<Record<number, boolean>>(
@@ -50,21 +63,34 @@ export function Workout3DModal({
 
   const exercise = payload.exercises[activeIdx] || payload.exercises[0];
   const isCurrentDone = payload.workoutDone || Boolean(localDoneMap[activeIdx]);
-  const imageUrl = exercise ? exercise.imageUrl || getExerciseImageUrl(exercise.poseKey) : '';
+  const frameSpec = getExerciseFrameSpec(exercise?.poseKey || 'stretch');
+  const frameA = frameSpec.frames[0];
+  const frameB = frameSpec.frames[1];
 
   const [timerPresetSec, setTimerPresetSec] = useState<number>(exercise?.defaultSec || 30);
   const [timerRemaining, setTimerRemaining] = useState<number>(exercise?.defaultSec || 30);
   const [timerRunning, setTimerRunning] = useState<boolean>(false);
 
-  // Sync timer defaults & reset zoom/error whenever exercise switches
+  // Sync defaults whenever the user switches exercises
   useEffect(() => {
     if (!exercise) return;
     setTimerPresetSec(exercise.defaultSec || 30);
     setTimerRemaining(exercise.defaultSec || 30);
     setTimerRunning(false);
+    setActiveFrame(0);
     setIsZoomed(false);
     setImgFailed(false);
   }, [activeIdx, exercise?.poseKey, exercise?.defaultSec]);
+
+  // Smooth 2-stage anatomical loop interval
+  useEffect(() => {
+    if (!isPlaying || activeTab !== 'motion') return;
+    const ms = SPEED_CONFIG[speedKey].ms;
+    const id = window.setInterval(() => {
+      setActiveFrame((f) => (f === 0 ? 1 : 0));
+    }, ms);
+    return () => window.clearInterval(id);
+  }, [isPlaying, speedKey, activeTab, activeIdx]);
 
   // Countdown timer interval
   useEffect(() => {
@@ -110,6 +136,11 @@ export function Workout3DModal({
     onToggleExerciseDone(payload.dayNum, activeIdx, payload.exercises.length);
   };
 
+  const handleSelectPhase = (frameIdx: 0 | 1) => {
+    setIsPlaying(false);
+    setActiveFrame(frameIdx);
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -147,12 +178,12 @@ export function Workout3DModal({
 
         {/* Scrollable Content */}
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
-          {/* Anatomical Exercise Guide Stage */}
+          {/* Interactive 2-Stage Animated Anatomical Player */}
           <div className="rounded-2xl bg-[#EEF2F6] border border-slate-200 overflow-hidden">
-            {activeTab === 'visual' && (
-              <div className="relative">
+            {activeTab === 'motion' && (
+              <div>
                 <div
-                  className="relative w-full aspect-[4/3] max-h-[300px] bg-[#EEF2F6] flex items-center justify-center overflow-hidden cursor-pointer select-none"
+                  className="relative w-full aspect-[4/3] max-h-[295px] bg-[#EEF2F6] overflow-hidden cursor-pointer select-none"
                   onClick={() => setIsZoomed((z) => !z)}
                 >
                   {imgFailed ? (
@@ -161,41 +192,86 @@ export function Workout3DModal({
                       <p className="text-xs leading-relaxed max-w-xs">{exercise.cue}</p>
                     </div>
                   ) : (
-                    <img
-                      src={imageUrl}
-                      alt={`${exercise.title} — sawirka jimicsiga iyo murqaha shaqaynaya`}
-                      referrerPolicy="no-referrer"
-                      onError={() => setImgFailed(true)}
-                      className={`w-full h-full object-contain transition-transform duration-200 ease-out ${
-                        isZoomed ? 'scale-140' : 'scale-100'
-                      }`}
-                    />
+                    <>
+                      <img
+                        src={frameA}
+                        alt={`${exercise.title} — ${frameSpec.phases[0]}`}
+                        referrerPolicy="no-referrer"
+                        onError={() => setImgFailed(true)}
+                        className={`absolute inset-0 w-full h-full object-contain transition-all duration-300 ease-out ${
+                          isZoomed ? 'scale-140' : 'scale-100'
+                        } ${activeFrame === 0 ? 'opacity-100' : 'opacity-0'}`}
+                      />
+                      <img
+                        src={frameB}
+                        alt={`${exercise.title} — ${frameSpec.phases[1]}`}
+                        referrerPolicy="no-referrer"
+                        onError={() => setImgFailed(true)}
+                        className={`absolute inset-0 w-full h-full object-contain transition-all duration-300 ease-out ${
+                          isZoomed ? 'scale-140' : 'scale-100'
+                        } ${activeFrame === 1 ? 'opacity-100' : 'opacity-0'}`}
+                      />
+                    </>
                   )}
 
+                  {/* Top-Right Playback & Zoom Controls */}
                   {!imgFailed && (
-                    <button
-                      type="button"
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        setIsZoomed((z) => !z);
-                      }}
-                      aria-label={isZoomed ? 'Yaree sawirka' : 'Weynee sawirka'}
-                      className="absolute bottom-2.5 right-2.5 min-h-[36px] min-w-[36px] px-2.5 rounded-xl bg-white/95 border border-slate-200 text-xs font-bold text-[#13202E] hover:border-[#0D9488] flex items-center gap-1 shadow-xs transition"
+                    <div
+                      className="absolute top-2.5 right-2.5 flex items-center gap-1.5"
+                      onClick={(ev) => ev.stopPropagation()}
                     >
-                      {isZoomed ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />}
-                      <span className="whitespace-nowrap">{isZoomed ? '1x' : 'Weynee'}</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setSpeedKey((s) => SPEED_CONFIG[s].next)}
+                        className="min-h-[36px] px-2.5 rounded-xl bg-white/95 border border-slate-200 text-xs font-bold text-[#13202E] hover:border-[#0D9488] whitespace-nowrap shadow-xs transition"
+                        title="Xawaaraha dhaqdhaqaaqa"
+                      >
+                        {SPEED_CONFIG[speedKey].label}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsPlaying((p) => !p)}
+                        aria-label={isPlaying ? 'Haki dhaqdhaqaaqa' : 'Sii wad dhaqdhaqaaqa'}
+                        className="min-h-[36px] min-w-[36px] rounded-xl bg-white/95 border border-slate-200 text-[#13202E] hover:border-[#0D9488] flex items-center justify-center shadow-xs transition"
+                      >
+                        {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsZoomed((z) => !z)}
+                        aria-label={isZoomed ? 'Yaree sawirka' : 'Weynee sawirka'}
+                        className="min-h-[36px] min-w-[36px] rounded-xl bg-white/95 border border-slate-200 text-[#13202E] hover:border-[#0D9488] flex items-center justify-center shadow-xs transition"
+                      >
+                        {isZoomed ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />}
+                      </button>
+                    </div>
                   )}
                 </div>
 
-                {/* Clean Legend Bar below illustration */}
-                <div className="px-3.5 py-2.5 bg-white border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-                  <span className="font-semibold text-[#B91C1C]">
-                    Midabka guduudan = Murqaha shaqaynaya
-                  </span>
-                  <span className="text-slate-500">
-                    Falaaraha = Jiheynta dhaqdhaqaaqa
-                  </span>
+                {/* Synchronized 2-Step Phase Strip (Start <-> Peak) */}
+                <div className="p-2 bg-white border-t border-slate-200/80 grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPhase(0)}
+                    className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-extrabold truncate transition ${
+                      activeFrame === 0
+                        ? 'bg-[#13202E] text-white'
+                        : 'bg-slate-100 text-slate-600 hover:text-[#13202E]'
+                    }`}
+                  >
+                    {frameSpec.phases[0]}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPhase(1)}
+                    className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-extrabold truncate transition ${
+                      activeFrame === 1
+                        ? 'bg-[#B91C1C] text-white'
+                        : 'bg-slate-100 text-slate-600 hover:text-[#13202E]'
+                    }`}
+                  >
+                    {frameSpec.phases[1]}
+                  </button>
                 </div>
               </div>
             )}
@@ -206,7 +282,7 @@ export function Workout3DModal({
                   <div className="w-24 h-[72px] rounded-xl bg-[#EEF2F6] border border-slate-200 overflow-hidden shrink-0">
                     {!imgFailed && (
                       <img
-                        src={imageUrl}
+                        src={frameB}
                         alt={exercise.title}
                         referrerPolicy="no-referrer"
                         onError={() => setImgFailed(true)}
@@ -216,7 +292,7 @@ export function Workout3DModal({
                   </div>
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-[#B91C1C]">
-                      Murqaha Ugu Muhiimsan
+                      Murqaha Guduudan ee Shaqaynaya
                     </div>
                     <div className="text-sm font-extrabold text-[#13202E] leading-snug mt-0.5">
                       {exercise.focusAreas.join(' · ')}
@@ -258,11 +334,11 @@ export function Workout3DModal({
             )}
           </div>
 
-          {/* Segmented Mode Switcher: Sawirka | Murqaha | Sida Loo Sameeyo */}
+          {/* Segmented Mode Switcher: Dhaqdhaqaaqa | Murqaha | Sida Loo Sameeyo */}
           <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200">
             {(
               [
-                ['visual', 'Sawirka'],
+                ['motion', 'Dhaqdhaqaaqa'],
                 ['muscle', 'Murqaha'],
                 ['howto', 'Sida Loo Sameeyo'],
               ] as Array<[ModalTab, string]>

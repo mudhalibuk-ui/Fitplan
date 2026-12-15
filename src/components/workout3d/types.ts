@@ -49,6 +49,7 @@ export interface WorkoutExerciseItem {
   defaultSec: number;
   poseKey: ExercisePoseKey;
   imageUrl?: string;
+  imageUrlB?: string;
 }
 
 export interface Workout3DModalPayload {
@@ -61,39 +62,117 @@ export interface Workout3DModalPayload {
   workoutDone: boolean;
 }
 
-const VALID_POSE_KEYS = new Set<string>([
-  'pushup',
-  'chestpress',
-  'shoulderpress',
-  'dip',
-  'pulldown',
-  'row',
-  'curl',
-  'lateral',
-  'squat',
-  'legpress',
-  'lunge',
-  'hinge',
-  'calfraise',
-  'plank',
-  'bridge',
-  'birddog',
-  'deadbug',
-  'sidelying',
-  'bike',
-  'walk',
-  'stretch',
-  'breathing',
-  'catcow',
-  'twist',
-]);
+interface ExerciseFrameSpec {
+  frames: [string, string];
+  phases: [string, string];
+}
+
+const EXERCISE_FRAME_SPECS: Record<ExercisePoseKey, ExerciseFrameSpec> = {
+  pushup: {
+    frames: ['/assets/exercises/pushup_b.jpg', '/assets/exercises/pushup.jpg'],
+    phases: ['1. Bilowga (Gacmaha Toosan)', '2. Xabadka Hoos u Deji'],
+  },
+  chestpress: {
+    frames: ['/assets/exercises/chestpress_b.jpg', '/assets/exercises/chestpress.jpg'],
+    phases: ['1. Xabadka u Soo Deji', '2. Kor u Riix'],
+  },
+  shoulderpress: {
+    frames: ['/assets/exercises/shoulderpress_b.jpg', '/assets/exercises/shoulderpress.jpg'],
+    phases: ['1. Heerka Garbaha', '2. Madaxa Korkiisa u Riix'],
+  },
+  dip: {
+    frames: ['/assets/exercises/dip_b.jpg', '/assets/exercises/dip.jpg'],
+    phases: ['1. Gacmaha Toosan', '2. Hoos u Deg (90°)'],
+  },
+  pulldown: {
+    frames: ['/assets/exercises/pulldown.jpg', '/assets/exercises/pulldown_b.jpg'],
+    phases: ['1. Gacmaha Kor u Fidi', '2. Xabadka u Soo Jiid'],
+  },
+  row: {
+    frames: ['/assets/exercises/row_b.jpg', '/assets/exercises/row.jpg'],
+    phases: ['1. Hore u Fidi', '2. Gadaal u Soo Jiid'],
+  },
+  curl: {
+    frames: ['/assets/exercises/curl.jpg', '/assets/exercises/curl_b.jpg'],
+    phases: ['1. Gacmaha Hoos', '2. Kor u Soo Laab'],
+  },
+  lateral: {
+    frames: ['/assets/exercises/lateral.jpg', '/assets/exercises/lateral_b.jpg'],
+    phases: ['1. Dhinacyada Hoos', '2. Heerka Garbaha u Qaad'],
+  },
+  squat: {
+    frames: ['/assets/exercises/squat.jpg', '/assets/exercises/squat_b.jpg'],
+    phases: ['1. Istaag Toosan', '2. Hoos u Fadhiiso'],
+  },
+  legpress: {
+    frames: ['/assets/exercises/legpress.jpg', '/assets/exercises/legpress_b.jpg'],
+    phases: ['1. Jilbaha Laab (90°)', '2. Hore u Riix'],
+  },
+  lunge: {
+    frames: ['/assets/exercises/lunge.jpg', '/assets/exercises/lunge_b.jpg'],
+    phases: ['1. Istaag Toosan', '2. Tallaabo & Hoos u Deg'],
+  },
+  hinge: {
+    frames: ['/assets/exercises/hinge.jpg', '/assets/exercises/hinge_b.jpg'],
+    phases: ['1. Istaag Toosan', '2. Miskaha Gadaal u Foorari'],
+  },
+  calfraise: {
+    frames: ['/assets/exercises/calfraise.jpg', '/assets/exercises/calfraise_b.jpg'],
+    phases: ['1. Cidhibta Dhulka', '2. Suulasha Kor ugu Kac'],
+  },
+  plank: {
+    frames: ['/assets/exercises/plank.jpg', '/assets/exercises/plank_b.jpg'],
+    phases: ['1. Plank Xusullada', '2. Jirka Toosan Adkee'],
+  },
+  bridge: {
+    frames: ['/assets/exercises/bridge_b.jpg', '/assets/exercises/bridge.jpg'],
+    phases: ['1. Miskaha Hoos', '2. Miskaha Kor u Qaad'],
+  },
+  birddog: {
+    frames: ['/assets/exercises/birddog_b.jpg', '/assets/exercises/birddog.jpg'],
+    phases: ['1. Diyaar-Garow (Miiska)', '2. Gacan & Lug Fidi'],
+  },
+  deadbug: {
+    frames: ['/assets/exercises/deadbug_b.jpg', '/assets/exercises/deadbug.jpg'],
+    phases: ['1. Labada Jilib 90°', '2. Hal Lug Hoos u Deji'],
+  },
+  sidelying: {
+    frames: ['/assets/exercises/sidelying_b.jpg', '/assets/exercises/sidelying.jpg'],
+    phases: ['1. Lugaha Is Dul Saaran', '2. Lugta Sare Kor u Qaad'],
+  },
+  bike: {
+    frames: ['/assets/exercises/bike.jpg', '/assets/exercises/bike_b.jpg'],
+    phases: ['1. Wareegga Midig', '2. Wareegga Bidix'],
+  },
+  walk: {
+    frames: ['/assets/exercises/walk.jpg', '/assets/exercises/walk_b.jpg'],
+    phases: ['1. Tallaabada Midig', '2. Tallaabada Bidix'],
+  },
+  stretch: {
+    frames: ['/assets/exercises/stretch.jpg', '/assets/exercises/stretch_b.jpg'],
+    phases: ['1. Dhinaca Midig u Fidi', '2. Dhinaca Bidix u Fidi'],
+  },
+  breathing: {
+    frames: ['/assets/exercises/breathing.jpg', '/assets/exercises/breathing_b.jpg'],
+    phases: ['1. Neef Dheer Qaado', '2. Tartiib u Soo Saar'],
+  },
+  catcow: {
+    frames: ['/assets/exercises/catcow.jpg', '/assets/exercises/catcow_b.jpg'],
+    phases: ['1. Dhabarka Kor u Qallooci', '2. Xabadka Hore u Fur'],
+  },
+  twist: {
+    frames: ['/assets/exercises/twist.jpg', '/assets/exercises/twist_b.jpg'],
+    phases: ['1. Dhinaca Bidix u Wareeji', '2. Dhinaca Midig u Wareeji'],
+  },
+};
+
+export function getExerciseFrameSpec(poseKey: string): ExerciseFrameSpec {
+  const clean = String(poseKey || '').trim().toLowerCase() as ExercisePoseKey;
+  return EXERCISE_FRAME_SPECS[clean] || EXERCISE_FRAME_SPECS.stretch;
+}
 
 export function getExerciseImageUrl(poseKey: string): string {
-  const clean = String(poseKey || '').trim().toLowerCase();
-  if (VALID_POSE_KEYS.has(clean)) {
-    return `/assets/exercises/${clean}.jpg`;
-  }
-  return '/assets/exercises/stretch.jpg';
+  return getExerciseFrameSpec(poseKey).frames[0];
 }
 
 export const MUSCLE_SOMALI_DETAILS: Record<

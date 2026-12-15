@@ -134,6 +134,18 @@
         page-break-inside: avoid;
       }
     }
+    @keyframes fpExFrameLoop {
+      0%, 42% { opacity: 0; }
+      50%, 92% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+    .fp-ex-frame-b {
+      animation: fpExFrameLoop 2.2s ease-in-out infinite;
+      will-change: opacity;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .fp-ex-frame-b { animation: none; opacity: 0; }
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col items-center py-2.5 px-2 sm:py-9 sm:px-5 transition-colors duration-200">
@@ -1884,6 +1896,17 @@
         defaultSec = Math.max(15, Math.min(180, parseInt(secMatch[1], 10)));
       }
 
+      const reverseOrderKeys = new Set([
+        'pushup', 'chestpress', 'shoulderpress', 'dip', 'row',
+        'bridge', 'birddog', 'deadbug', 'sidelying'
+      ]);
+      const frameA = reverseOrderKeys.has(poseKey)
+        ? `/assets/exercises/${poseKey}_b.jpg`
+        : `/assets/exercises/${poseKey}.jpg`;
+      const frameB = reverseOrderKeys.has(poseKey)
+        ? `/assets/exercises/${poseKey}.jpg`
+        : `/assets/exercises/${poseKey}_b.jpg`;
+
       return {
         raw: stepText,
         title: title || cleaned,
@@ -1895,7 +1918,8 @@
         focusAreas,
         defaultSec,
         poseKey,
-        imageUrl: `/assets/exercises/${poseKey}.jpg`
+        imageUrl: frameA,
+        imageUrlB: frameB
       };
     }
 
@@ -6830,9 +6854,11 @@
 
               ${activeWorkoutRow.isFridayHoliday ? `
                 <div class="rounded-2xl bg-[#F6F8FA] border border-slate-200 p-4 flex items-center gap-4">
-                  <div class="relative w-[108px] h-[78px] rounded-2xl overflow-hidden shrink-0 border border-slate-200 bg-[#EEF2F6] flex items-center justify-center">
+                  <div class="relative w-[108px] h-[78px] rounded-2xl overflow-hidden shrink-0 border border-slate-200 bg-[#EEF2F6]">
                     <img src="/assets/exercises/breathing.jpg" alt="Jimco Nasasho &amp; Neefsi" loading="lazy"
-                      class="w-full h-full object-contain" />
+                      class="absolute inset-0 w-full h-full object-contain" />
+                    <img src="/assets/exercises/breathing_b.jpg" alt="" aria-hidden="true" loading="lazy"
+                      class="fp-ex-frame-b absolute inset-0 w-full h-full object-contain" />
                   </div>
                   <div class="text-xs sm:text-[13px] text-slate-700 leading-relaxed">
                     <div class="font-extrabold text-[#13202E]">Jimco Nasasho &amp; Kala-Bixin Fudud</div>
@@ -6843,13 +6869,17 @@
                 <div class="divide-y divide-slate-100">
                   ${parsedTodayExercises.map((exInfo, exIdx) => {
                     const exDone = dayTracker.workout || Boolean(dayTracker.exerciseDone && dayTracker.exerciseDone[exIdx]);
+                    const delaySec = ((exIdx % 4) * 0.25).toFixed(2);
                     return `
                       <div class="py-3 first:pt-1 last:pb-1 flex items-center gap-3.5 sm:gap-4 transition">
                         <button type="button" data-ex-idx="${exIdx}"
                           class="open-exercise-modal-btn flex items-center gap-3.5 sm:gap-4 flex-1 min-w-0 text-left group">
-                          <div class="relative w-[106px] h-[78px] sm:w-[126px] sm:h-[92px] rounded-2xl overflow-hidden shrink-0 border border-slate-200 bg-[#EEF2F6] group-hover:border-[#0D9488] transition flex items-center justify-center">
+                          <div class="relative w-[106px] h-[78px] sm:w-[126px] sm:h-[92px] rounded-2xl overflow-hidden shrink-0 border border-slate-200 bg-[#EEF2F6] group-hover:border-[#0D9488] transition">
                             <img src="${escapeAttr(exInfo.imageUrl)}" alt="${escapeAttr(exInfo.title)}" loading="lazy"
-                              class="w-full h-full object-contain" />
+                              class="absolute inset-0 w-full h-full object-contain" />
+                            <img src="${escapeAttr(exInfo.imageUrlB)}" alt="" aria-hidden="true" loading="lazy"
+                              style="animation-delay:${delaySec}s"
+                              class="fp-ex-frame-b absolute inset-0 w-full h-full object-contain" />
                           </div>
                           <div class="min-w-0 flex-1 space-y-1">
                             <div class="text-sm sm:text-base font-extrabold text-[#13202E] leading-snug group-hover:text-[#0D9488] transition">
@@ -6947,8 +6977,9 @@
                           </ol>
                         </div>
                       ` : `
-                        <div class="w-full h-[230px] sm:h-[260px] bg-[#EEF2F6] flex items-center justify-center relative">
-                          <img src="${escapeAttr(mInfo.imageUrl)}" alt="${escapeAttr(mInfo.title)}" class="w-full h-full object-contain" />
+                        <div class="w-full h-[230px] sm:h-[260px] bg-[#EEF2F6] relative overflow-hidden">
+                          <img src="${escapeAttr(mInfo.imageUrl)}" alt="${escapeAttr(mInfo.title)}" class="absolute inset-0 w-full h-full object-contain" />
+                          <img src="${escapeAttr(mInfo.imageUrlB)}" alt="" aria-hidden="true" class="fp-ex-frame-b absolute inset-0 w-full h-full object-contain" />
                         </div>
                       `)}
                     </div>
