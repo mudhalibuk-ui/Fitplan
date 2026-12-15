@@ -8,6 +8,13 @@ import { X } from 'lucide-react';
 import AdminPanel from './components/AdminPanel';
 import AiCheckinPortal from './components/AiCheckinPortal';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { Workout3DModal } from './components/Workout3DModal';
+import { renderExerciseThumbnails3D } from './components/workout3d/thumbnailRenderer';
+import type {
+  AthleteGender,
+  ExercisePoseKey,
+  Workout3DModalPayload,
+} from './components/workout3d/types';
 import { usePWAInstall } from './pwa/usePWAInstall';
 
 function safeDecodeSegment(raw: string): string {
@@ -99,6 +106,7 @@ export default function App() {
   const [bookPassCode, setBookPassCode] = useState<string>(getInitialPassParamFromLocation);
   const [adminToken, setAdminToken] = useState<string>('');
   const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
+  const [workout3DPayload, setWorkout3DPayload] = useState<Workout3DModalPayload | null>(null);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -148,6 +156,32 @@ export default function App() {
           postPwaStateToIframe();
         } else {
           setShowInstallGuide(true);
+        }
+      } else if (ev.data && ev.data.type === 'FITPLAN_OPEN_3D_WORKOUT' && ev.data.payload) {
+        const p = ev.data.payload as Workout3DModalPayload;
+        if (Array.isArray(p.exercises) && p.exercises.length > 0) {
+          setWorkout3DPayload(p);
+        }
+      } else if (ev.data && ev.data.type === 'FITPLAN_REQUEST_3D_THUMBS') {
+        const poseKeys = Array.isArray(ev.data.poseKeys)
+          ? (ev.data.poseKeys as ExercisePoseKey[])
+          : [];
+        const gender: AthleteGender = ev.data.gender === 'dumar' ? 'dumar' : 'rag';
+        if (poseKeys.length > 0) {
+          window.setTimeout(() => {
+            const thumbs = renderExerciseThumbnails3D(poseKeys, gender);
+            const win = iframeRef.current?.contentWindow;
+            if (win) {
+              win.postMessage(
+                {
+                  type: 'FITPLAN_3D_THUMBS_READY',
+                  gender,
+                  thumbs,
+                },
+                window.location.origin,
+              );
+            }
+          }, 30);
         }
       }
     };
@@ -281,6 +315,29 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {workout3DPayload && (
+        <ViewErrorBoundary onReset={() => setWorkout3DPayload(null)}>
+          <Workout3DModal
+            payload={workout3DPayload}
+            onClose={() => setWorkout3DPayload(null)}
+            onToggleExerciseDone={(dayNum, exIdx, totalEx) => {
+              const win = iframeRef.current?.contentWindow;
+              if (win) {
+                win.postMessage(
+                  {
+                    type: 'FITPLAN_3D_EXERCISE_TOGGLED',
+                    dayNum,
+                    exIdx,
+                    totalEx,
+                  },
+                  window.location.origin,
+                );
+              }
+            }}
+          />
+        </ViewErrorBoundary>
       )}
 
       <OfflineIndicator />

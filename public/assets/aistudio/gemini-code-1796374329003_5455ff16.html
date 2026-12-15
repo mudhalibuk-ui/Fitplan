@@ -359,6 +359,20 @@
       alert('Taabo menu-ga browser-ka (Add to Home Screen) si FitPlan ugu fadhiisato shaashaddaada.');
     }
 
+    const _fp3dThumbsCache = {};
+    function request3DThumbnails(poseKeys, gender) {
+      try {
+        if (!window.parent || window.parent === window) return;
+        const gKey = gender === 'dumar' ? 'dumar' : 'rag';
+        const missing = (poseKeys || []).filter((k) => k && !_fp3dThumbsCache[`${k}_${gKey}`]);
+        if (!missing.length) return;
+        window.parent.postMessage(
+          { type: 'FITPLAN_REQUEST_3D_THUMBS', poseKeys: missing, gender: gKey },
+          window.location.origin
+        );
+      } catch (_e) {}
+    }
+
     window.addEventListener('message', (ev) => {
       if (ev.origin !== window.location.origin) return;
       if (ev.data && ev.data.type === 'FITPLAN_PWA_STATE') {
@@ -375,6 +389,28 @@
               bookBtn.classList.remove('hidden');
             }
           }
+        }
+      } else if (ev.data && ev.data.type === 'FITPLAN_3D_THUMBS_READY' && ev.data.thumbs) {
+        const gKey = ev.data.gender === 'dumar' ? 'dumar' : 'rag';
+        Object.keys(ev.data.thumbs).forEach((poseKey) => {
+          const url = ev.data.thumbs[poseKey];
+          if (!url) return;
+          _fp3dThumbsCache[`${poseKey}_${gKey}`] = url;
+          document.querySelectorAll(`img[data-fp-3d-thumb="${poseKey}"][data-fp-3d-gender="${gKey}"]`).forEach((imgEl) => {
+            imgEl.src = url;
+            imgEl.classList.remove('opacity-0');
+          });
+          document.querySelectorAll(`[data-fp-3d-placeholder="${poseKey}"][data-fp-3d-gender="${gKey}"]`).forEach((phEl) => {
+            phEl.classList.add('hidden');
+          });
+        });
+      } else if (ev.data && ev.data.type === 'FITPLAN_3D_EXERCISE_TOGGLED') {
+        const dNum = Number(ev.data.dayNum);
+        const exIdx = Number(ev.data.exIdx);
+        const totalEx = Number(ev.data.totalEx) || 1;
+        if (Number.isFinite(dNum) && Number.isFinite(exIdx)) {
+          toggleDayExercise(dNum, exIdx, totalEx);
+          render();
         }
       }
     });
@@ -6480,6 +6516,22 @@
         ? activeWorkoutRow.exerciseSteps
         : [activeWorkoutRow.focusNote];
       const totalTodayExercises = activeWorkoutRow.isFridayHoliday ? 0 : todayExerciseSteps.length;
+      const gKey3d = state.gender === 'dumar' ? 'dumar' : 'rag';
+      const parsedTodayExercises = todayExerciseSteps.map((stepRaw, idx) => ({
+        index: idx,
+        ...parseExerciseStepInfo(stepRaw)
+      }));
+      window.__fpTodayWorkout3DPayload = {
+        dayNum: activeBookDay,
+        sessionName: activeWorkoutRow.sessionName || `Jimicsiga Maalinta ${activeBookDay}`,
+        gender: gKey3d,
+        exercises: parsedTodayExercises,
+        exerciseDone: dayTracker.exerciseDone || {},
+        workoutDone: Boolean(dayTracker.workout)
+      };
+      const poseKeysNeededForDay = activeWorkoutRow.isFridayHoliday
+        ? ['breathing']
+        : parsedTodayExercises.map((x) => x.poseKey);
       const liveDailyStats = computeDailyTrackerSummaryStats(
         allTrackersMap,
         m,
@@ -6709,7 +6761,19 @@
 
               ${activeWorkoutRow.isFridayHoliday ? `
                 <div class="rounded-2xl bg-[#F6F8FA] border border-slate-200 p-4 flex items-center gap-4">
-                  <div class="w-[104px] h-[68px] rounded-xl overflow-hidden shrink-0 border border-slate-200 bg-white">${buildExercise2PoseSvg('breathing', state.gender)}</div>
+                  <div class="relative w-[108px] h-[72px] rounded-xl overflow-hidden shrink-0 border border-slate-200 bg-[#F3F6FA]">
+                    ${(() => {
+                      const cachedUrl = _fp3dThumbsCache[`breathing_${gKey3d}`] || '';
+                      return `
+                        <img data-fp-3d-thumb="breathing" data-fp-3d-gender="${gKey3d}" src="${escapeAttr(cachedUrl)}" alt="3D Neefsi"
+                          class="w-full h-full object-cover transition-opacity duration-300 ${cachedUrl ? '' : 'opacity-0'}" />
+                        <div data-fp-3d-placeholder="breathing" data-fp-3d-gender="${gKey3d}"
+                          class="${cachedUrl ? 'hidden' : ''} absolute inset-0 flex items-center justify-center text-[11px] font-extrabold text-[#0D9488]">
+                          3D
+                        </div>
+                      `;
+                    })()}
+                  </div>
                   <div class="text-xs sm:text-[13px] text-slate-700 leading-relaxed">
                     <div class="font-extrabold text-[#13202E]">Jimco Nasasho &amp; Kala-Bixin Fudud</div>
                     <div>Maanta jimicsi culus ma jiro — biyo cab, si tartiib ah u neefso, murqahana nasasho sii.</div>
@@ -6717,15 +6781,21 @@
                 </div>
               ` : `
                 <div class="divide-y divide-slate-100">
-                  ${todayExerciseSteps.map((stepRaw, exIdx) => {
-                    const exInfo = parseExerciseStepInfo(stepRaw);
+                  ${parsedTodayExercises.map((exInfo, exIdx) => {
                     const exDone = dayTracker.workout || Boolean(dayTracker.exerciseDone && dayTracker.exerciseDone[exIdx]);
+                    const cachedThumb = _fp3dThumbsCache[`${exInfo.poseKey}_${gKey3d}`] || '';
                     return `
                       <div class="py-3 first:pt-1 last:pb-1 flex items-center gap-3.5 sm:gap-4 transition">
                         <button type="button" data-ex-idx="${exIdx}"
                           class="open-exercise-modal-btn flex items-center gap-3.5 sm:gap-4 flex-1 min-w-0 text-left group">
-                          <div class="w-[96px] h-[64px] sm:w-[112px] sm:h-[74px] rounded-2xl overflow-hidden shrink-0 border border-slate-200 bg-[#F6F8FA] group-hover:border-[#0D9488] transition">
-                            ${buildExercise2PoseSvg(exInfo.poseKey, state.gender)}
+                          <div class="relative w-[100px] h-[68px] sm:w-[118px] sm:h-[78px] rounded-2xl overflow-hidden shrink-0 border border-slate-200 bg-[#F3F6FA] group-hover:border-[#0D9488] transition">
+                            <img data-fp-3d-thumb="${escapeAttr(exInfo.poseKey)}" data-fp-3d-gender="${gKey3d}" src="${escapeAttr(cachedThumb)}" alt="${escapeAttr(exInfo.title)}"
+                              class="w-full h-full object-cover transition-opacity duration-300 ${cachedThumb ? '' : 'opacity-0'}" />
+                            <div data-fp-3d-placeholder="${escapeAttr(exInfo.poseKey)}" data-fp-3d-gender="${gKey3d}"
+                              class="${cachedThumb ? 'hidden' : ''} absolute inset-0 flex flex-col items-center justify-center bg-[#F3F6FA] text-[#0D9488] text-[10px] font-black tracking-wide">
+                              <span>3D</span>
+                            </div>
+                            <span class="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-md bg-[#13202E]/80 text-white text-[9px] font-black tracking-wider">3D</span>
                           </div>
                           <div class="min-w-0 flex-1 space-y-1">
                             <div class="text-sm sm:text-base font-extrabold text-[#13202E] leading-snug group-hover:text-[#0D9488] transition">
@@ -6756,7 +6826,7 @@
                 <div class="pt-2 space-y-3">
                   <button type="button" data-ex-idx="0"
                     class="open-exercise-modal-btn w-full min-h-[50px] py-3 px-6 rounded-full bg-[#0D9488] hover:bg-[#0F766E] text-white font-extrabold text-sm sm:text-base shadow-sm transition active:scale-[0.99]">
-                    ▶ Bilow Jimicsiga (Arag 2D &amp; Saacadda)
+                    ▶ Bilow Jimicsiga (Arag 3D &amp; Saacadda)
                   </button>
 
                   <div class="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">
@@ -7936,10 +8006,30 @@
         });
       });
 
+      if (activeTab === 'today' && poseKeysNeededForDay && poseKeysNeededForDay.length) {
+        request3DThumbnails(poseKeysNeededForDay, gKey3d);
+      }
+
       document.querySelectorAll('.open-exercise-modal-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           const exIdx = parseInt(btn.getAttribute('data-ex-idx') || '0', 10);
-          state.activeExerciseModalIdx = Number.isFinite(exIdx) ? exIdx : 0;
+          const safeIdx = Number.isFinite(exIdx) ? exIdx : 0;
+          try {
+            if (window.parent && window.parent !== window && window.__fpTodayWorkout3DPayload) {
+              window.parent.postMessage(
+                {
+                  type: 'FITPLAN_OPEN_3D_WORKOUT',
+                  payload: {
+                    ...window.__fpTodayWorkout3DPayload,
+                    activeIndex: safeIdx
+                  }
+                },
+                window.location.origin
+              );
+              return;
+            }
+          } catch (_e) {}
+          state.activeExerciseModalIdx = safeIdx;
           state.activeExerciseModalTab = '2d';
           state.modalTimerPresetSec = 30;
           render();
