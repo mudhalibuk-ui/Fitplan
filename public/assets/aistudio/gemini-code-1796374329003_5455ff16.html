@@ -8040,8 +8040,19 @@
         });
       });
 
-      if (activeTab === 'today' && poseKeysNeededForDay && poseKeysNeededForDay.length) {
-        request3DThumbnails(poseKeysNeededForDay, gKey3d);
+      const today3dImgs = document.querySelectorAll('img[data-fp-3d-thumb]');
+      if (today3dImgs.length > 0) {
+        const keysToFetch = [];
+        let gKeyFromDom = state.gender === 'dumar' ? 'dumar' : 'rag';
+        today3dImgs.forEach((imgEl) => {
+          const k = imgEl.getAttribute('data-fp-3d-thumb');
+          const g = imgEl.getAttribute('data-fp-3d-gender');
+          if (k) keysToFetch.push(k);
+          if (g) gKeyFromDom = g;
+        });
+        if (keysToFetch.length > 0) {
+          request3DThumbnails(keysToFetch, gKeyFromDom);
+        }
       }
 
       document.querySelectorAll('.open-exercise-modal-btn').forEach(btn => {
