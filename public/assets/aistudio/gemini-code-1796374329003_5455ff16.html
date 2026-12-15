@@ -73,6 +73,28 @@
     .animate-card {
       animation: fadeSlideUp 0.28s ease-out forwards;
     }
+    @keyframes fpPoseA {
+      0%, 38% { opacity: 1; transform: translateY(0px); }
+      50%, 88% { opacity: 0; transform: translateY(1px); }
+      100% { opacity: 1; transform: translateY(0px); }
+    }
+    @keyframes fpPoseB {
+      0%, 38% { opacity: 0; transform: translateY(-1px); }
+      50%, 88% { opacity: 1; transform: translateY(0px); }
+      100% { opacity: 0; transform: translateY(-1px); }
+    }
+    .fp-pose-1 {
+      animation: fpPoseA 1.6s ease-in-out infinite;
+      transform-origin: center center;
+    }
+    .fp-pose-2 {
+      animation: fpPoseB 1.6s ease-in-out infinite;
+      transform-origin: center center;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .fp-pose-1 { animation: none; opacity: 1; }
+      .fp-pose-2 { animation: none; opacity: 0; }
+    }
     @media print {
       body {
         background-color: #FFFFFF !important;
@@ -206,6 +228,16 @@
       return state.gender === 'dumar' && state.femaleStatus === 'breastfeeding';
     }
 
+    function isFirmingSkinUser() {
+      return state.gender === 'dumar' && state.femaleStatus === 'firming';
+    }
+
+    function getFirmingFocusLabel(code) {
+      return code === 'belly_arms'
+        ? 'Caloosha, Gacmaha & Bowdyaha'
+        : 'Jirka Oo Dhan & Soo-Celinta Maqaarka';
+    }
+
     function getPregnancyTrimesterLabel(code) {
       return {
         t1: 'Qaybta 1aad (Bilaha 1–3)',
@@ -233,6 +265,7 @@
       fullName: '',
       gender: 'rag',
       femaleStatus: 'none',
+      firmingFocus: 'full_body',
       pregnancyTrimester: 't2',
       postpartumStage: '0-6m',
       birthRecoveryType: 'vaginal',
@@ -350,6 +383,7 @@
         fullName: state.fullName || '',
         gender: state.gender || 'rag',
         femaleStatus: state.femaleStatus || 'none',
+        firmingFocus: isFirmingSkinUser() ? (state.firmingFocus || 'full_body') : '',
         pregnancyTrimester: isPregnantUser() ? (state.pregnancyTrimester || 't2') : '',
         postpartumStage: isBreastfeedingUser() ? (state.postpartumStage || '0-6m') : '',
         birthRecoveryType: isBreastfeedingUser() ? (state.birthRecoveryType || 'vaginal') : '',
@@ -411,6 +445,25 @@
       } catch (_e) {}
     }
 
+    let _trackerSyncTimer = null;
+
+    function scheduleTrackerServerSync() {
+      if (!state.passInfo || !state.passInfo.passCode) return;
+      if (_trackerSyncTimer) clearTimeout(_trackerSyncTimer);
+      _trackerSyncTimer = setTimeout(async () => {
+        try {
+          await fetch('/api/passes/sync-progress', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              passCode: state.passInfo.passCode,
+              progress: loadAllDayTrackers()
+            })
+          });
+        } catch (_e) {}
+      }, 750);
+    }
+
     function getDayTracker(dayNum) {
       const all = loadAllDayTrackers();
       const row = all[String(dayNum)] || {};
@@ -418,18 +471,41 @@
         breakfast: Boolean(row.breakfast),
         lunch: Boolean(row.lunch),
         dinner: Boolean(row.dinner),
+        snacks: Boolean(row.snacks),
         workout: Boolean(row.workout),
-        waterGlasses: Math.max(0, Number(row.waterGlasses) || 0)
+        waterGlasses: Math.max(0, Number(row.waterGlasses) || 0),
+        exerciseDone: Array.isArray(row.exerciseDone) ? row.exerciseDone.map(Boolean) : []
       };
     }
 
-    function toggleDayTask(dayNum, taskKey) {
+    function toggleDayTask(dayNum, taskKey, totalExercises) {
       const all = loadAllDayTrackers();
       const key = String(dayNum);
       const cur = getDayTracker(dayNum);
-      cur[taskKey] = !cur[taskKey];
+      const nextVal = !cur[taskKey];
+      cur[taskKey] = nextVal;
+      if (taskKey === 'workout' && Number(totalExercises) > 0) {
+        cur.exerciseDone = Array.from({ length: Number(totalExercises) }, () => nextVal);
+      }
       all[key] = cur;
       saveAllDayTrackers(all);
+      scheduleTrackerServerSync();
+    }
+
+    function toggleDayExercise(dayNum, exIdx, totalExercises) {
+      const all = loadAllDayTrackers();
+      const key = String(dayNum);
+      const cur = getDayTracker(dayNum);
+      const total = Math.max(1, Number(totalExercises) || 1);
+      const arr = Array.from({ length: total }, (_, idx) => Boolean(cur.exerciseDone[idx]));
+      if (exIdx >= 0 && exIdx < total) {
+        arr[exIdx] = !arr[exIdx];
+      }
+      cur.exerciseDone = arr;
+      cur.workout = arr.every(Boolean);
+      all[key] = cur;
+      saveAllDayTrackers(all);
+      scheduleTrackerServerSync();
     }
 
     function adjustDayWater(dayNum, delta, maxTarget) {
@@ -440,7 +516,96 @@
       cur.waterGlasses = Math.max(0, Math.min(cap, cur.waterGlasses + delta));
       all[key] = cur;
       saveAllDayTrackers(all);
+      scheduleTrackerServerSync();
     }
+
+    const _fpWorkoutTimer = {
+      remaining: 0,
+      total: 0,
+      running: false,
+      intervalId: null,
+      formatSec(s) {
+        const sec = Math.max(0, Math.round(Number(s) || 0));
+        const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+        const ss = String(sec % 60).padStart(2, '0');
+        return `${mm}:${ss}`;
+      },
+      syncDom() {
+        const disp = document.getElementById('fpTimerDisplay');
+        const bar = document.getElementById('fpTimerBar');
+        const btn = document.getElementById('fpTimerToggleBtn');
+        const statusEl = document.getElementById('fpTimerStatus');
+        if (disp) disp.textContent = this.formatSec(this.remaining);
+        if (bar) {
+          const pct = this.total > 0 ? Math.max(0, Math.min(100, Math.round((this.remaining / this.total) * 100))) : 0;
+          bar.style.width = `${pct}%`;
+        }
+        if (btn) {
+          if (this.total <= 0) {
+            btn.disabled = true;
+            btn.textContent = 'Dooro Waqti';
+          } else if (this.running) {
+            btn.disabled = false;
+            btn.textContent = '⏸ Hakad';
+          } else if (this.remaining === 0) {
+            btn.disabled = false;
+            btn.textContent = '↻ Ku Celi';
+          } else {
+            btn.disabled = false;
+            btn.textContent = '▶ Sii Wad';
+          }
+        }
+        if (statusEl) {
+          if (this.total === 0) {
+            statusEl.textContent = 'Taabo 30s, 45s ama 60s si aad u bilowdo saacadda nasashada ama Plank-ga';
+          } else if (this.running) {
+            statusEl.textContent = 'Saacaddu way socotaa... si deggan u neefso';
+          } else if (this.remaining === 0) {
+            statusEl.textContent = '✓ Waqtigu wuu dhammaaday — u gudub jimicsiga xiga!';
+          } else {
+            statusEl.textContent = 'Saacadda waa la hakiyey';
+          }
+        }
+      },
+      start(seconds) {
+        const sec = Math.max(5, Math.min(600, Math.round(Number(seconds) || 30)));
+        if (this.intervalId) clearInterval(this.intervalId);
+        this.total = sec;
+        this.remaining = sec;
+        this.running = true;
+        this.syncDom();
+        this.intervalId = setInterval(() => {
+          if (!this.running) return;
+          if (this.remaining > 0) {
+            this.remaining -= 1;
+            this.syncDom();
+          }
+          if (this.remaining <= 0) {
+            this.running = false;
+            clearInterval(this.intervalId);
+            this.intervalId = null;
+            this.syncDom();
+          }
+        }, 1000);
+      },
+      togglePause() {
+        if (this.total <= 0) return;
+        if (this.remaining <= 0) {
+          this.start(this.total);
+          return;
+        }
+        this.running = !this.running;
+        this.syncDom();
+      },
+      reset() {
+        if (this.intervalId) clearInterval(this.intervalId);
+        this.intervalId = null;
+        this.running = false;
+        this.remaining = 0;
+        this.total = 0;
+        this.syncDom();
+      }
+    };
 
     function persistUnlockedBook() {
       if (!state.isPaid) return;
@@ -476,6 +641,7 @@
       state.fullName = p.fullName || state.fullName || 'Macmiilka FitPlan';
       state.gender = p.gender === 'dumar' ? 'dumar' : 'rag';
       state.femaleStatus = p.femaleStatus || 'none';
+      state.firmingFocus = p.firmingFocus || 'full_body';
       state.pregnancyTrimester = p.pregnancyTrimester || 't2';
       state.postpartumStage = p.postpartumStage || '0-6m';
       state.birthRecoveryType = p.birthRecoveryType || 'vaginal';
@@ -534,6 +700,11 @@
         const data = await res.json().catch(() => ({}));
         state.isRestoringPass = false;
         if (res.ok && data && data.found && data.pass) {
+          if (data.progress && typeof data.progress === 'object' && !Array.isArray(data.progress)) {
+            const localAll = loadAllDayTrackers();
+            const merged = Object.assign({}, localAll, data.progress);
+            saveAllDayTrackers(merged);
+          }
           const fallbackProfile = {
             fullName: data.pass.customerName || 'Macmiilka FitPlan',
             goal: data.pass.goal || 'loss',
@@ -1239,6 +1410,20 @@
         desc: 'Xoojiya lafaha iyo ilkaha xilliga uurka ama nuujinta'
       },
       {
+        id: 'supp_collagen',
+        title: 'Collagen Peptides + Vitamin C (Maqaarka & Jeex-jeexa)',
+        dailyGrams: 10,
+        portionLabel: '10g / maalin (1 Scoop biyo/casiir)',
+        kcal: 36,
+        proteinG: 9,
+        carbsG: 0,
+        fatsG: 0,
+        fiberG: 0,
+        goals: ['loss', 'lean', 'gain', 'fitness', 'football'],
+        pregnancySafe: false,
+        desc: 'Caawiya adkaynta maqaarka jilcay, soo-kabashada unugyada & khafiifinta jeex-jeexa (Stretch Marks)'
+      },
+      {
         id: 'supp_multivit',
         title: 'Multivitamin + Zinc & Magnesium',
         dailyGrams: 2,
@@ -1250,17 +1435,22 @@
         fiberG: 0,
         goals: ['loss', 'lean', 'gain', 'football', 'fitness'],
         pregnancySafe: false,
-        desc: 'Buuxiya baahida fiitamiinnada iyo macdanta si hurdada & tamartu u wanaagsanaadaan'
+        desc: 'Buuxiya fiitamiinnada, Zinc & Magnesium si maqaarku u soo kabto hurdada & tamartuna u wanaagsanaadaan'
       }
     ];
 
     function getTargetSupplements() {
       const isFemaleMaternal = state.gender === 'dumar' && (state.femaleStatus === 'pregnant' || state.femaleStatus === 'breastfeeding');
+      const isFirming = isFirmingSkinUser();
       const activeGoal = state.goal || 'lean';
       if (isFemaleMaternal) {
         return supplementDatabase.filter(item => item.pregnancySafe);
       }
-      return supplementDatabase.filter(item => !['supp_prenatal', 'supp_calcium_d3', 'supp_whey_nat'].includes(item.id) && item.goals.includes(activeGoal));
+      const baseList = supplementDatabase.filter(item => !['supp_prenatal', 'supp_calcium_d3', 'supp_whey_nat'].includes(item.id) && item.goals.includes(activeGoal));
+      if (isFirming) {
+        return baseList.slice().sort((a, b) => (a.id === 'supp_collagen' ? -1 : (b.id === 'supp_collagen' ? 1 : 0)));
+      }
+      return baseList;
     }
 
     function getSelectedSupplements() {
@@ -1347,6 +1537,162 @@
       }
       const steps = body.split(/\s*•\s*/).map(s => s.trim()).filter(Boolean);
       return { steps, tag };
+    }
+
+    function parseExerciseStepInfo(stepText) {
+      const cleaned = String(stepText || '').replace(/^\d+\)\s*/, '').trim();
+      const colonIdx = cleaned.indexOf(':');
+      let title = cleaned;
+      let reps = '';
+      if (colonIdx > 0) {
+        title = cleaned.slice(0, colonIdx).trim();
+        reps = cleaned.slice(colonIdx + 1).trim();
+      }
+      const low = cleaned.toLowerCase();
+      let poseKey = 'stretch';
+      let cue = 'Si tartiib ah u samee adigoo neefsiga furaya';
+
+      if (low.includes('squat') || low.includes('leg press') || low.includes('thruster') || low.includes('extension')) {
+        poseKey = 'squat';
+        cue = 'Miskaha gadaal u riix, dhabarkana toosi';
+      } else if (low.includes('lunge') || low.includes('split') || low.includes('step-up') || low.includes('step-back')) {
+        poseKey = 'lunge';
+        cue = 'Jilibka hore ha dhaafin suulka cagta, dheelli tirka ilaali';
+      } else if (low.includes('bridge') || low.includes('hip thrust') || low.includes('pelvic tilt')) {
+        poseKey = 'bridge';
+        cue = 'Miskaha kor u qaad 2 ilbiriqsi adigoo adkaynaya';
+      } else if (low.includes('push-up') || low.includes('pushup') || low.includes('chest press') || low.includes('bench press') || low.includes('incline dumbbell')) {
+        poseKey = 'pushup';
+        cue = 'Xabadka u soo dhowee, garbaha hoos u dhig oo xakamay';
+      } else if (low.includes('dip') || low.includes('pushdown') || low.includes('lateral') || low.includes('shoulder press') || low.includes('arm raise') || low.includes('arm circle')) {
+        poseKey = 'dip';
+        cue = 'Gacmaha si buuxda u xakamay, garbaha ha kor u qaadin';
+      } else if (low.includes('row') || low.includes('pulldown')) {
+        poseKey = 'row';
+        cue = 'Xusulka gadaal u soo jiid adigoo isku soo ururinaya dhabarka';
+      } else if (low.includes('curl')) {
+        poseKey = 'curl';
+        cue = 'Xusulka jirka ku hay, si deggan kor u soo laab';
+      } else if (low.includes('deadlift') || low.includes('superman') || low.includes('cat-cow')) {
+        poseKey = 'hinge';
+        cue = 'Dhabarka toosi, murqaha miskaha & dhabarka si deggan u dhaqaaji';
+      } else if (low.includes('bird-dog')) {
+        poseKey = 'birddog';
+        cue = 'Gacanta midig & lugta bidix isku mar fidi adigoo miskaha sugaya';
+      } else if (low.includes('dead bug') || low.includes('heel slide') || low.includes('leg raise')) {
+        poseKey = 'deadbug';
+        cue = 'Dhabarka hoose dhulka ku dheji intaad lugta hoos u dejinayso';
+      } else if (low.includes('side-lying') || low.includes('clamshell') || low.includes('abductor')) {
+        poseKey = 'sidelying';
+        cue = 'Dhinac u jiifso, lugta sare si deggan kor ugu qaad adigoon leexan';
+      } else if (low.includes('plank') || low.includes('pallof') || low.includes('russian twist')) {
+        poseKey = 'plank';
+        cue = 'Caloosha & miskaha adkee, jirka hal xarriiq oo toosan ka dhig';
+      } else if (low.includes('breathing') || low.includes('neef') || low.includes('kegel')) {
+        poseKey = 'breathing';
+        cue = 'Neef dheer qaado, marka aad soo saarayso caloosha gudaha u soo jiid';
+      } else if (low.includes('bike') || low.includes('cycling')) {
+        poseKey = 'bike';
+        cue = 'Xawaare joogto ah ku wad adigoo dhabarka toosinaya';
+      } else if (low.includes('walk') || low.includes('socod') || low.includes('jog') || low.includes('sprint') || low.includes('treadmill') || low.includes('elliptical') || low.includes('stairmaster') || low.includes('marching') || low.includes('jumping') || low.includes('shuttle') || low.includes('dribbling') || low.includes('ball') || low.includes('tempo run')) {
+        poseKey = 'walk';
+        cue = 'Tallaabooyin deggan, gacmaha rux, neefsigana la jaanqaad';
+      } else if (low.includes('stretch') || low.includes('kala-bixin') || low.includes('nasasho') || low.includes('biyo') || low.includes('calf') || low.includes('ankle')) {
+        poseKey = 'stretch';
+        cue = 'Si tartiib ah u kala bixi murqaha 20–30 ilbiriqsi neefso';
+      }
+
+      return {
+        raw: stepText,
+        title: title || cleaned,
+        reps: reps || 'Sida qorshaha',
+        cue,
+        poseKey
+      };
+    }
+
+    function buildExercise2PoseSvg(poseKey) {
+      const stages = {
+        squat: {
+          p1: '<circle cx="44" cy="14" r="5" fill="#F8FAFC"/><path d="M44 19 L44 35 M34 25 L44 23 L54 25 M44 35 L38 48 L36 59 M44 35 L50 48 L52 59" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="46" cy="24" r="5" fill="#F8FAFC"/><path d="M45 29 L39 42 M39 32 L54 33 M39 42 L51 45 L47 59 M39 42 L48 47 L44 59" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        lunge: {
+          p1: '<circle cx="44" cy="14" r="5" fill="#F8FAFC"/><path d="M44 19 L44 35 M36 27 L44 24 L52 27 M44 35 L40 48 L39 59 M44 35 L48 48 L49 59" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="46" cy="21" r="5" fill="#F8FAFC"/><path d="M46 26 L45 40 M37 31 L46 29 L55 31 M45 40 L57 42 L58 58 M45 40 L33 48 L29 58" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        bridge: {
+          p1: '<circle cx="20" cy="52" r="4.5" fill="#F8FAFC"/><path d="M25 54 L46 54 L58 43 L66 57 M32 54 L42 57" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="20" cy="52" r="4.5" fill="#F8FAFC"/><path d="M25 54 L47 40 L60 41 L66 57 M32 54 L42 57" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        pushup: {
+          p1: '<circle cx="64" cy="26" r="4.5" fill="#F8FAFC"/><path d="M60 30 L24 48 M56 32 L56 56 M24 48 L18 57" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="64" cy="39" r="4.5" fill="#F8FAFC"/><path d="M59 42 L22 52 M56 42 L61 48 L56 56 M22 52 L18 57" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        dip: {
+          p1: '<circle cx="44" cy="14" r="5" fill="#F8FAFC"/><path d="M44 19 L44 37 M32 23 L44 23 L56 23 M44 37 L38 59 M44 37 L50 59" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="44" cy="18" r="5" fill="#F8FAFC"/><path d="M44 23 L44 41 M24 17 L44 26 L64 17 M44 41 L38 59 M44 41 L50 59" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        row: {
+          p1: '<circle cx="34" cy="21" r="4.5" fill="#F8FAFC"/><path d="M35 26 L38 40 M35 28 L56 30 M38 40 L33 58 M38 40 L45 58" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="32" cy="21" r="4.5" fill="#F8FAFC"/><path d="M34 26 L38 40 M34 29 L24 34 L39 33 M38 40 L33 58 M38 40 L45 58" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        curl: {
+          p1: '<circle cx="44" cy="14" r="5" fill="#F8FAFC"/><path d="M44 19 L44 38 M39 23 L37 38 M49 23 L51 38 M44 38 L40 59 M44 38 L48 59" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="44" cy="14" r="5" fill="#F8FAFC"/><path d="M44 19 L44 38 M39 23 L38 34 L34 23 M49 23 L50 34 L54 23 M44 38 L40 59 M44 38 L48 59" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        hinge: {
+          p1: '<circle cx="44" cy="14" r="5" fill="#F8FAFC"/><path d="M44 19 L44 37 M38 25 L41 37 M44 37 L40 59 M44 37 L48 59" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="57" cy="25" r="5" fill="#F8FAFC"/><path d="M53 28 L37 36 M51 30 L52 46 M37 36 L38 59 M37 36 L44 59" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        birddog: {
+          p1: '<circle cx="60" cy="31" r="4.5" fill="#F8FAFC"/><path d="M55 34 L32 36 M53 35 L53 56 M32 36 L32 56" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="60" cy="31" r="4.5" fill="#F8FAFC"/><path d="M55 34 L32 36 M53 35 L73 30 M50 36 L50 56 M32 36 L14 31 M34 37 L34 56" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        deadbug: {
+          p1: '<circle cx="21" cy="51" r="4.5" fill="#F8FAFC"/><path d="M26 53 L54 53 M30 53 L30 34 M54 53 L54 38 L66 38" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="21" cy="51" r="4.5" fill="#F8FAFC"/><path d="M26 53 L54 53 M30 53 L16 40 M54 53 L73 48 M54 53 L54 38 L64 38" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        sidelying: {
+          p1: '<circle cx="20" cy="48" r="4.5" fill="#F8FAFC"/><path d="M24 51 L48 53 L70 55 M30 51 L34 45" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="20" cy="48" r="4.5" fill="#F8FAFC"/><path d="M24 51 L48 53 L70 55 M48 53 L69 32 M30 51 L34 45" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        plank: {
+          p1: '<circle cx="66" cy="33" r="4.5" fill="#F8FAFC"/><path d="M62 37 L22 49 M59 38 L62 49 L56 56 M22 49 L18 57" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="66" cy="31" r="4.5" fill="#F8FAFC"/><path d="M62 35 L22 47 M59 36 L62 48 L56 56 M22 47 L18 57" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        breathing: {
+          p1: '<circle cx="44" cy="18" r="5" fill="#F8FAFC"/><path d="M44 23 L44 43 M33 31 L44 27 L55 31 M44 43 L30 55 L44 57 M44 43 L58 55 L44 57" stroke="#84CC66" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="44" cy="33" r="6" stroke="#84CC66" stroke-width="1.5" stroke-dasharray="2 2" fill="none"/>',
+          p2: '<circle cx="44" cy="16" r="5" fill="#F8FAFC"/><path d="M44 21 L44 43 M33 31 L44 26 L55 31 M44 43 L30 55 L44 57 M44 43 L58 55 L44 57" stroke="#F5B041" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="44" cy="33" r="10" stroke="#F5B041" stroke-width="1.8" stroke-dasharray="3 2" fill="none"/>'
+        },
+        bike: {
+          p1: '<circle cx="29" cy="48" r="9" stroke="#475569" stroke-width="2.4" fill="none"/><circle cx="60" cy="48" r="9" stroke="#475569" stroke-width="2.4" fill="none"/><circle cx="42" cy="16" r="4.5" fill="#F8FAFC"/><path d="M41 21 L36 37 M41 24 L54 28 L57 38 M36 37 L44 45 L42 54 M36 37 L30 43" stroke="#84CC66" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="29" cy="48" r="9" stroke="#475569" stroke-width="2.4" fill="none"/><circle cx="60" cy="48" r="9" stroke="#475569" stroke-width="2.4" fill="none"/><circle cx="42" cy="17" r="4.5" fill="#F8FAFC"/><path d="M41 22 L36 37 M41 24 L54 28 L57 38 M36 37 L40 48 L47 50 M36 37 L45 41" stroke="#F5B041" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        walk: {
+          p1: '<circle cx="44" cy="14" r="5" fill="#F8FAFC"/><path d="M44 19 L43 37 M34 30 L44 23 L54 29 M43 37 L53 48 L56 59 M43 37 L34 48 L30 59" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="45" cy="14" r="5" fill="#F8FAFC"/><path d="M45 19 L44 37 M53 31 L45 23 L35 28 M44 37 L35 48 L33 59 M44 37 L52 47 L53 59" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        },
+        stretch: {
+          p1: '<circle cx="44" cy="15" r="5" fill="#F8FAFC"/><path d="M44 20 L44 38 M30 22 L44 24 L58 22 M44 38 L39 59 M44 38 L49 59" stroke="#84CC66" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+          p2: '<circle cx="49" cy="16" r="5" fill="#F8FAFC"/><path d="M48 21 L44 38 M38 11 L47 22 L59 13 M44 38 L39 59 M44 38 L49 59" stroke="#F5B041" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        }
+      };
+      const st = stages[poseKey] || stages.stretch;
+      return `
+        <svg viewBox="0 0 88 68" class="w-full h-full block" aria-hidden="true">
+          <rect x="0" y="0" width="88" height="68" rx="10" fill="#13202E" />
+          <line x1="10" y1="60" x2="78" y2="60" stroke="#334155" stroke-width="1.5" stroke-linecap="round" />
+          <g class="fp-pose-1">
+            ${st.p1}
+            <circle cx="77" cy="10" r="2.6" fill="#84CC66" />
+          </g>
+          <g class="fp-pose-2">
+            ${st.p2}
+            <circle cx="77" cy="10" r="2.6" fill="#F5B041" />
+          </g>
+        </svg>
+      `;
     }
 
     function getMealGramBreakdown(mealItem, metrics, mealSlot, drinkLabelOverride) {
@@ -1483,6 +1829,7 @@
       const hasHeart = state.barriers.includes('heart_condition');
       const isPregnant = isFemale && state.femaleStatus === 'pregnant';
       const isBreastfeeding = isFemale && state.femaleStatus === 'breastfeeding';
+      const isFirmingSkin = isFemale && state.femaleStatus === 'firming';
 
       const loc = state.location || 'home';
       const isShort = state.duration === '20-30m';
@@ -1511,6 +1858,8 @@
         safetyTag = ` [Dhabar-Ilaalin & Core]${phaseTag}`;
       } else if (isBreastfeeding) {
         safetyTag = ` [Tamar Dheellitiran]${phaseTag}`;
+      } else if (isFirmingSkin) {
+        safetyTag = ` [Adkaynta Jirka & Maqaarka — Toning]${phaseTag}`;
       } else {
         safetyTag = phaseTag;
       }
@@ -1624,6 +1973,63 @@
             photoUrl: WORKOUT_PHOTOS.burn,
             sessionTitle: 'Guriga Hooyada: Adkaynta Gacmaha, Lugaha & Gubashada Baruurta',
             details: `1) Socod Deggan Guriga/Barxadda: ${walkDur} • 2) Wall ama Incline Push-ups (Gacmaha & xabadka): ${postSets} • 3) Chair Squats & Side-Lying Leg Lifts (Bowdyaha & miskaha): ${postSets} • 4) Biyo cabid ku filan ka hor & ka dib${postSafetyTag}`
+          }
+        ];
+      }
+
+      if (isFirmingSkin) {
+        const toneWalk = isShort ? '12–15 daqiiqo' : '18–22 daqiiqo';
+        if (loc === 'gym') {
+          return [
+            {
+              photoUrl: WORKOUT_PHOTOS.legs,
+              sessionTitle: 'Gym: Adkaynta Caloosha, Miskaha & Bowdyaha (Lower Toning)',
+              details: hasKneePain
+                ? `1) Stationary Bike Warm-up: 10 daqiiqo • 2) Glute Bridges / Hip Thrusts: ${setsStr} • 3) Seated Leg Press (Fudud) & Leg Curls: 3×15 • 4) Dead Bug & Bird-Dog (Soo-ururinta caloosha): 3×12${safetyTag}`
+                : `1) Glute Bridges / Hip Thrusts (Adkaynta miskaha): ${setsStr} • 2) Goblet Squats (Bowdyaha): ${setsStr} • 3) Romanian Deadlift & Leg Curls: 3×12 • 4) Dead Bug & Plank: 3×30s${safetyTag}`
+            },
+            {
+              photoUrl: WORKOUT_PHOTOS.core,
+              sessionTitle: 'Gym: Adkaynta Gacmaha, Garbaha & Dhabarka (Upper Toning)',
+              details: `1) Lat Pulldown: ${setsStr} • 2) Seated Cable Row (Dhabar-adkayn): ${setsStr} • 3) Incline Dumbbell Press & Lateral Raises: 3×12 • 4) Cable Tricep Pushdown & Bicep Curls (Adkaynta gacmaha hoose): 3×15${safetyTag}`
+            },
+            {
+              photoUrl: WORKOUT_PHOTOS.burn,
+              sessionTitle: 'Gym: Qaabaynta Jirka Oo Dhan & Socodka Xooggan',
+              details: `1) Incline Treadmill Walk (Bilaa orod xad-dhaaf ah): ${toneWalk} • 2) Seated Shoulder Press: 3×12 • 3) Cable Pallof Press / Core Hold: 3×12 • 4) Full-Body Stretching & Hydration: 8 daqiiqo${safetyTag}`
+            }
+          ];
+        }
+
+        if (loc === 'hybrid') {
+          return [
+            {
+              photoUrl: WORKOUT_PHOTOS.core,
+              sessionTitle: 'Isku-Dhaf: Adkaynta Caloosha, Gacmaha & Miskaha',
+              details: `1) Diaphragmatic Core Breathing + Pelvic Tilts: 3×10 • 2) Incline/Knee Push-ups & Chair Tricep Dips (Gacmaha): ${setsStr} • 3) Glute Bridges (Pause 2s): ${setsStr} • 4) Bird-Dog & Plank: 3×30s${safetyTag}`
+            },
+            {
+              photoUrl: WORKOUT_PHOTOS.legs,
+              sessionTitle: 'Isku-Dhaf: Socod Deggan & Adkaynta Lugaha/Bowdyaha',
+              details: hasKneePain
+                ? `1) Socod Deggan Dibadda: ${toneWalk} • 2) Chair Squats (Kursi taageero leh): ${setsStr} • 3) Side-Lying Leg Lifts (Bowdyaha & miskaha): 3×15 • 4) Full-Body Stretching: 8 daqiiqo${safetyTag}`
+                : `1) Socod Deggan Dibadda (Brisk Walk): ${toneWalk} • 2) Bodyweight Squats & Step-Back Lunges: ${setsStr} • 3) Side-Lying Leg Lifts & Glute Bridges: 3×15 • 4) Stretching: 8 daqiiqo${safetyTag}`
+            }
+          ];
+        }
+
+        return [
+          {
+            photoUrl: WORKOUT_PHOTOS.core,
+            sessionTitle: 'Guriga: Adkaynta Gacmaha, Xabadka & Caloosha (Firming)',
+            details: `1) Wall/Knee Push-ups (Gacmaha & xabadka): ${setsStr} • 2) Chair Tricep Dips & Arm Circles (Adkaynta gacmaha jilcay): 3×12 • 3) Diaphragmatic Core Breathing & Dead Bug: 3×10 • 4) Plank & Superman: 3×30s${safetyTag}`
+          },
+          {
+            photoUrl: WORKOUT_PHOTOS.legs,
+            sessionTitle: 'Guriga: Adkaynta Bowdyaha, Miskaha & Baruur-Yarayn',
+            details: hasKneePain
+              ? `1) Socod Gudaha (Brisk Walk): ${toneWalk} • 2) Chair Squats (Kursi taageero leh): ${setsStr} • 3) Glute Bridges (Hold 2s) & Side-Lying Leg Lifts: 3×15 • 4) Calf Raises & Stretching: 3×15${safetyTag}`
+              : `1) Socod Gudaha / Marching: ${toneWalk} • 2) Bodyweight Squats & Reverse Lunges: ${setsStr} • 3) Glute Bridges (Hold 2s) & Side-Lying Leg Lifts: 3×15 • 4) Stretching & Biyo cabid: 5 daqiiqo${safetyTag}`
           }
         ];
       }
@@ -2094,6 +2500,40 @@
           </div>
         ` : ''}
 
+        ${m.isFirmingSkin ? `
+          <div class="mb-5 p-4 rounded-2xl bg-emeraldBrand/10 border-2 border-emeraldBrand/45 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand">
+                Adkaynta Jirka Jilcay &amp; Daryeelka Jeex-Jeexa Maqaarka
+              </span>
+              <span class="px-2.5 py-0.5 rounded-full bg-amberBrand text-navy font-extrabold text-[10px]">
+                ${escapeHtmlText(m.firmingFocusLabel)}
+              </span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+              <div class="p-2 rounded-xl bg-navy border border-offWhite/10">
+                <div class="text-offWhite/60 font-semibold">Borotiin (Murqo Adkayn)</div>
+                <div class="font-extrabold text-emeraldBrand">${m.proteinGrams}g / maalin</div>
+              </div>
+              <div class="p-2 rounded-xl bg-navy border border-offWhite/10">
+                <div class="text-offWhite/60 font-semibold">Vitamin C &amp; Zinc</div>
+                <div class="font-extrabold text-emeraldBrand">${m.vitaminCTargetMg}mg / ${m.zincTargetMg}mg</div>
+              </div>
+              <div class="p-2 rounded-xl bg-navy border border-offWhite/10">
+                <div class="text-offWhite/60 font-semibold">Biyaha Maqaarka</div>
+                <div class="font-extrabold text-emeraldBrand">${m.waterLiters} (~${m.waterGlasses} koob)</div>
+              </div>
+              <div class="p-2 rounded-xl bg-navy border border-offWhite/10">
+                <div class="text-offWhite/60 font-semibold">Sonkor Yar (Collagen)</div>
+                <div class="font-extrabold text-amberBrand">${escapeHtmlText(m.sugarLimitShort)}</div>
+              </div>
+            </div>
+            <p class="text-[11px] text-offWhite/90 leading-relaxed">
+              <strong>Nafaqada &amp; Maqaarka:</strong> Cuntooyinka dhisa Collagen-ka (Ukun, Kalluun, Digaag, Maraq lafo/suugo, Liin macaan/liin dhanaan, Yaanyo &amp; Khudaar cagaaran) + <strong>Collagen Peptides</strong> oo hoose ku jira. Dibaddana maqaarka ku qoy <strong>Saliid Saytuun, Shea Butter ama Vitamin E</strong> tababarka &amp; qubayska ka dib si jeex-jeexu u khafiifo jirkuna u adkaado.
+            </p>
+          </div>
+        ` : ''}
+
         <div class="mb-5">
           <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
             1. Cabitaannada Aad Isticmaasho (Biyo waa lama huraan!)
@@ -2297,8 +2737,22 @@
                 Xaalad caafimaad oo u gaar ah dumarka ma jirtaa?
               </div>
               ${renderSingleOption('femaleStatus', 'none', 'A', 'Xaalad caadi ah', 'Jadwal caadi ah oo ku salaysan yoolkaaga', state.femaleStatus === 'none', false)}
-              ${renderSingleOption('femaleStatus', 'pregnant', 'B', 'Uur leh (Pregnancy)', 'Su’aalo gaar ah, qaybta uurka, nafaqada hooyada & jimicsi ammaan ah', state.femaleStatus === 'pregnant', false)}
-              ${renderSingleOption('femaleStatus', 'breastfeeding', 'C', 'Nuujinaysa (Breastfeeding)', 'Su’aalo gaar ah: soo-ururinta caloosha, adkaynta jirka & ilaalinta caanaha', state.femaleStatus === 'breastfeeding', false)}
+              ${renderSingleOption('femaleStatus', 'firming', 'B', 'Jir jilcay & Jeex-jeex maqaar (Firming & Stretch Marks)', 'Adkaynta jirka kala daatay, murqo-dhis tartiib ah & daryeelka maqaarka (Collagen + Toning)', state.femaleStatus === 'firming', false)}
+              ${renderSingleOption('femaleStatus', 'pregnant', 'C', 'Uur leh (Pregnancy)', 'Su’aalo gaar ah, qaybta uurka, nafaqada hooyada & jimicsi ammaan ah', state.femaleStatus === 'pregnant', false)}
+              ${renderSingleOption('femaleStatus', 'breastfeeding', 'D', 'Nuujinaysa (Breastfeeding)', 'Su’aalo gaar ah: soo-ururinta caloosha, adkaynta jirka & ilaalinta caanaha', state.femaleStatus === 'breastfeeding', false)}
+            </div>
+          ` : ''}
+
+          ${isFirmingSkinUser() ? `
+            <div class="p-4 rounded-2xl bg-gradient-to-br from-emeraldBrand/12 to-navy border-2 border-emeraldBrand/50 mb-4 space-y-2.5">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-emeraldBrand">
+                Qaybtee Baad Rabtaa Inaad Ugu Badan Adkayso?
+              </div>
+              <p class="text-[11px] text-offWhite/80 leading-relaxed">
+                Waxaan kuu xisaabinaynaa <strong>borotiin sare (1.65g/kg)</strong>, Vitamin C &amp; Zinc, biyo badan, sonkor yar, iyo jimicsi adkeeya murqaha hoose ee maqaarka (bilaa cunto-jarid degdeg ah).
+              </p>
+              ${renderSingleOption('firmingFocus', 'full_body', '1', 'Jirka Oo Dhan & Soo-Celinta Maqaarka', 'Adkaynta gacmaha, bowdyaha, caloosha & daryeelka jeex-jeexa maqaarka', state.firmingFocus === 'full_body', false)}
+              ${renderSingleOption('firmingFocus', 'belly_arms', '2', 'Caloosha, Gacmaha & Bowdyaha (Target Toning)', 'Xoog-saar gaar ah caloosha jilicsan, gacmaha hoose & miskaha', state.firmingFocus === 'belly_arms', false)}
             </div>
           ` : ''}
 
@@ -2555,6 +3009,20 @@
                 ${renderSingleOption('goal', 'loss', '2', 'Baruur-Yarayn Tartiib Ah (Milk-Safe Fat Loss)', 'Dhimista baruurta caloosha & jirka iyadoo aan caanaha ilmuhu yaraan', state.goal === 'loss', true)}
                 ${renderSingleOption('goal', 'fitness', '3', 'Tamarta Hooyada, Caanaha & Fayoqabka', 'Kordhinta tamarta, soo-kabashada dhalmada & jimicsi deggan oo dhabarka u roon', state.goal === 'fitness', true)}
                 ${renderSingleOption('goal', 'gain', '4', 'Nafaqo Sare & Xoojinta Caanaha (Healthy Gain)', 'Borotiin, oats, & kalooriyo nadiif ah haddii miisaankaagu aad u yar yahay ama caanuhu yaraadaan', state.goal === 'gain', true)}
+              </div>
+              <button type="button" id="btnBack" class="w-full py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
+            `;
+          }
+          if (isFirmingSkinUser()) {
+            return `
+              <div class="mb-4 p-3 rounded-2xl bg-emeraldBrand/10 border border-emeraldBrand/35 text-xs text-offWhite/85 leading-relaxed">
+                <strong class="text-emeraldBrand">Adkaynta Jirka Jilcay &amp; Maqaarka:</strong> Ma samaynayno cunto-jarid adag oo maqaarka sii jilcisa; waxaan dhisaynaa murqo adag, Collagen &amp; biyo badan.
+              </div>
+              <div class="space-y-3 mb-5">
+                ${renderSingleOption('goal', 'lean', '1', 'Adkaynta Jirka Jilcay & Qaabaynta (Body Firming & Toning)', 'Dhisidda murqaha hoose ee maqaarka si jirku u ururo (borotiin 1.65g/kg + toning)', state.goal === 'lean', true)}
+                ${renderSingleOption('goal', 'loss', '2', 'Baruur-Yarayn Tartiib Ah Oo Maqaarka Ilaalisa (Skin-Safe Fat Loss)', 'Dhimis deggan (-300 kcal) oo baruurta yaraysa iyadoo aan maqaarku sii jilcin', state.goal === 'loss', true)}
+                ${renderSingleOption('goal', 'fitness', '3', 'Xoogga Murqaha, Maqaarka & Tamarta (Strength & Recomp)', 'Xoojinta gacmaha, bowdyaha & caloosha adigoo ilaalinaya miisaankaaga hadda', state.goal === 'fitness', true)}
+                ${renderSingleOption('goal', 'gain', '4', 'Buuxinta & Adkaynta Jirka Caatada/Jilicsan (Healthy Muscle Gain)', 'Borotiin & tamar nadiif ah oo buuxisa meelaha jilcay', state.goal === 'gain', true)}
               </div>
               <button type="button" id="btnBack" class="w-full py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
             `;
@@ -2826,6 +3294,9 @@
       const isFemale = state.gender === 'dumar';
       const isPregnant = isFemale && state.femaleStatus === 'pregnant';
       const isBreastfeeding = isFemale && state.femaleStatus === 'breastfeeding';
+      const isFirmingSkin = isFemale && state.femaleStatus === 'firming';
+      const firmingFocusCode = state.firmingFocus || 'full_body';
+      const firmingFocusLabel = getFirmingFocusLabel(firmingFocusCode);
       const trimesterCode = state.pregnancyTrimester || 't2';
       const pregnancyTrimesterLabel = getPregnancyTrimesterLabel(trimesterCode);
       const postpartumStageCode = state.postpartumStage || '0-6m';
@@ -2864,6 +3335,11 @@
           else if (state.goal === 'gain') targetCalories = Math.round(tdee + 380);
           else targetCalories = Math.round(tdee + 220);
         }
+      } else if (isFirmingSkin) {
+        if (state.goal === 'loss') targetCalories = Math.round(tdee - 300);
+        else if (state.goal === 'lean') targetCalories = Math.round(tdee - 160);
+        else if (state.goal === 'fitness') targetCalories = Math.round(tdee - 60);
+        else if (state.goal === 'gain') targetCalories = Math.round(tdee + 260);
       } else {
         if (state.goal === 'loss') targetCalories = Math.round(tdee - 420);
         else if (state.goal === 'lean') targetCalories = Math.round(tdee - 260);
@@ -2872,7 +3348,7 @@
         else if (state.goal === 'gain') targetCalories = Math.round(tdee + 320);
       }
 
-      const minSafeKcal = isPregnant ? 1650 : (isBreastfeeding ? (postpartumStageCode === '0-6m' ? 1850 : 1650) : (isFemale ? 1350 : 1600));
+      const minSafeKcal = isPregnant ? 1650 : (isBreastfeeding ? (postpartumStageCode === '0-6m' ? 1850 : 1650) : (isFirmingSkin ? 1450 : (isFemale ? 1350 : 1600)));
       targetCalories = Math.max(minSafeKcal, targetCalories);
 
       const refIdealKg = 22.5 * heightM * heightM;
@@ -2881,10 +3357,10 @@
         : weightKg;
       const proteinMultiplier = isPregnant
         ? 1.5
-        : (isBreastfeeding
+        : ((isBreastfeeding || isFirmingSkin)
           ? 1.65
           : (state.goal === 'gain' ? 1.85 : (state.goal === 'football' ? 1.7 : 1.55)));
-      const proteinGrams = Math.max((isPregnant || isBreastfeeding) ? 80 : 50, Math.round(proteinBasisKg * proteinMultiplier));
+      const proteinGrams = Math.max((isPregnant || isBreastfeeding || isFirmingSkin) ? 80 : 50, Math.round(proteinBasisKg * proteinMultiplier));
       const fatGrams = Math.round((targetCalories * 0.27) / 9);
       const remainingKcal = Math.max(200, targetCalories - (proteinGrams * 4) - (fatGrams * 9));
       const carbGrams = Math.round(remainingKcal / 4);
@@ -2893,7 +3369,7 @@
       const hasHeart = state.barriers.includes('heart_condition');
       const metValue = (hasHeart || isPregnant)
         ? 3.4
-        : (isBreastfeeding ? 4.2 : (state.goal === 'football' ? 6.8 : (state.goal === 'loss' ? 6.2 : (state.goal === 'lean' ? 5.6 : 5.0))));
+        : (isBreastfeeding ? 4.2 : (isFirmingSkin ? 5.2 : (state.goal === 'football' ? 6.8 : (state.goal === 'loss' ? 6.2 : (state.goal === 'lean' ? 5.6 : 5.0)))));
       const burnGoal = Math.round(weightKg * (durMins / 60) * metValue);
 
       const hasSnacks = Array.isArray(state.snacks) && state.snacks.length > 0 && !(state.snacks.length === 1 && state.snacks[0] === '6');
@@ -2912,10 +3388,12 @@
 
       let estimatedTimelineText = isPregnant
         ? `Daryeelka Uurka (${pregnancyTrimesterLabel})`
-        : (isBreastfeeding ? `Soo-Ururinta Caloosha & Caanaha (${postpartumStageLabel})` : 'Ilaalinta miisaanka hadda');
+        : (isBreastfeeding
+          ? `Soo-Ururinta Caloosha & Caanaha (${postpartumStageLabel})`
+          : (isFirmingSkin ? 'Adkaynta Jirka & Daryeelka Maqaarka' : 'Ilaalinta miisaanka hadda'));
       if (!isPregnant && Math.abs(weightDiffKg) >= 0.5) {
         const weeklyRate = weightDiffKg < 0
-          ? (isBreastfeeding ? 0.35 : (state.goal === 'loss' ? 0.65 : 0.45))
+          ? ((isBreastfeeding || isFirmingSkin) ? 0.35 : (state.goal === 'loss' ? 0.65 : 0.45))
           : 0.35;
         const estWeeks = Math.max(2, Math.round(Math.abs(weightDiffKg) / weeklyRate));
         estimatedTimelineText = `~${estWeeks} toddobaad (~${Math.max(1, Math.round(estWeeks / 4.3))} bilood)`;
@@ -2924,11 +3402,13 @@
       const ironTargetMg = isFemale ? (isPregnant ? 27 : 18) : 8;
       const folateTargetMcg = isPregnant ? 600 : (isBreastfeeding ? 500 : 400);
       const calciumTargetMg = 1000;
+      const vitaminCTargetMg = isFirmingSkin ? 105 : 75;
+      const zincTargetMg = isFirmingSkin ? 11 : 8;
       const weightWater = weightKg * 0.035;
       const workoutWaterBonus = (durMins >= 90 || (daysNum >= 5 && durMins >= 60)) ? 0.5 : (durMins >= 45 ? 0.3 : 0.2);
-      const maternalWaterBonus = isBreastfeeding ? (postpartumStageCode === '0-6m' ? 0.7 : 0.55) : (isPregnant ? 0.35 : 0);
+      const maternalWaterBonus = isBreastfeeding ? (postpartumStageCode === '0-6m' ? 0.7 : 0.55) : (isPregnant ? 0.35 : (isFirmingSkin ? 0.25 : 0));
       const goalWaterBonus = state.goal === 'football' ? 0.2 : 0;
-      const waterLitersNum = Math.max(isBreastfeeding ? 2.5 : (isPregnant ? 2.3 : 2.0), Math.min(4.5, Math.round((weightWater + workoutWaterBonus + maternalWaterBonus + goalWaterBonus) * 10) / 10));
+      const waterLitersNum = Math.max(isBreastfeeding ? 2.5 : (isPregnant ? 2.3 : (isFirmingSkin ? 2.4 : 2.0)), Math.min(4.5, Math.round((weightWater + workoutWaterBonus + maternalWaterBonus + goalWaterBonus) * 10) / 10));
       const waterLiters = `${waterLitersNum.toFixed(1)}L`;
       const waterGlasses = Math.max(8, Math.round((waterLitersNum * 1000) / 250));
       const waterBottles500ml = Math.max(4, Math.round(waterLitersNum * 2));
@@ -2938,6 +3418,8 @@
         waterGapAdvice = `Xilliga uurka (${pregnancyTrimesterLabel}) waxaad u baahan tahay ${waterLiters} (${waterGlasses} koob/maalin) si looga hortago calool-istaagga, daalka, iyo bararka lugaha. U cab si joogto ah maalintii oo dhan.`;
       } else if (isBreastfeeding) {
         waterGapAdvice = `Hooyada nuujinaysa (${postpartumStageLabel}) waxay u baahan tahay ${waterLiters} (${waterGlasses} koob/maalin): Cab 1 koob oo biyo ah mar kasta oo aad ilmaha nuujiso si caanuhu u bataan caloosha & maqaarkuna u soo kabtaan.`;
+      } else if (isFirmingSkin) {
+        waterGapAdvice = `Maqaarka jilcay & jeex-jeexa waxay u baahan yihiin ${waterLiters} (${waterGlasses} koob/maalin): Biyuhu waxay kordhiyaan qoyaanka iyo dabacsanaanta maqaarka (elasticity) si uu ula ururo murqaha la dhisayo.`;
       } else if (state.currentWater === 'low') {
         waterGapAdvice = `Hadda waxaad cabtaa biyo yar (<1L). Kordhi ilaa ${waterLiters} (${waterGlasses} koob/maalin) adigoo ku daraya +1 koob saacad kasta si gubashada baruurtu u furanto.`;
       } else if (state.currentWater === 'medium') {
@@ -2959,7 +3441,7 @@
         sleepNote = 'Hurdada (6–7 saac) waa dhexdhexaad — ku dar 30–45 daqiiqo haddii aad awooddo si murqaha & tamartu u soo kabtaan.';
       }
 
-      const isCuttingGoal = !isPregnant && !(isBreastfeeding && postpartumStageCode === '0-6m') && (state.goal === 'loss' || state.goal === 'lean');
+      const isCuttingGoal = !isPregnant && !(isBreastfeeding && postpartumStageCode === '0-6m') && (state.goal === 'loss' || state.goal === 'lean' || isFirmingSkin);
       const sugarPct = isPregnant ? 0.04 : (isBreastfeeding ? 0.04 : (isCuttingGoal ? 0.03 : ((state.goal === 'gain' || state.goal === 'football') ? 0.06 : 0.05)));
       const sugarMaxGrams = Math.max(10, Math.min(35, Math.round(((targetCalories * sugarPct) / 4) / 5) * 5));
       const sugarTeaspoons = Math.max(1, Math.round(sugarMaxGrams / 4));
@@ -2970,9 +3452,11 @@
         ? `Xilliga uurka ka ilaali sonkorta badan (Ha dhaafin ${sugarMaxGrams}g / ${sugarTeaspoons} qaaddo yar maalintii) si aad uga hortagto sonkorowga uurka. Caffeine-ka ku koob ≤1 koob shaah/qaxwo khafiif ah.`
         : (isBreastfeeding
           ? `Ku koob sonkorta la daro ${sugarMaxGrams}g (${sugarTeaspoons} qaaddo yar) si caloosho degdeg ugu soo ururto, una dooro borotiin & oats caanaha badiya.`
-          : (isCuttingGoal
-            ? `Jirku uma baahna sonkor cad (0g ayaa ugu fiican). Yoolkaaga darteed ha dhaafin ${sugarMaxGrams}g (${sugarTeaspoons} qaaddo yar) maalintii, kuna beddel malab yar ama biyo.`
-            : `Xadka WHO ee kalooriyadaada (${targetCalories} kcal): Ha dhaafin ${sugarMaxGrams}g (${sugarTeaspoons} qaaddo yar) oo sonkor lagu daray ah maalintii.`));
+          : (isFirmingSkin
+            ? `Sonkorta badan waxay burburisaa Collagen-ka adkeeya maqaarka! Ha dhaafin ${sugarMaxGrams}g (${sugarTeaspoons} qaaddo yar) maalintii si maqaarku u adkaado.`
+            : (isCuttingGoal
+              ? `Jirku uma baahna sonkor cad (0g ayaa ugu fiican). Yoolkaaga darteed ha dhaafin ${sugarMaxGrams}g (${sugarTeaspoons} qaaddo yar) maalintii, kuna beddel malab yar ama biyo.`
+              : `Xadka WHO ee kalooriyadaada (${targetCalories} kcal): Ha dhaafin ${sugarMaxGrams}g (${sugarTeaspoons} qaaddo yar) oo sonkor lagu daray ah maalintii.`)));
 
       const oilShare = isCuttingGoal ? 0.22 : 0.28;
       const oilMl = Math.max(10, Math.min(30, Math.round((fatGrams * oilShare) / 5) * 5));
@@ -2982,7 +3466,9 @@
         ? `Dufankaaga caafimaadka leh waa ${fatGrams}g (muhiim u ah koritaanka maskaxda ilmaha). Ku kariso ${oilTeaspoons} qaaddo yar (~${oilMl}ml) oo saliid saytuun ama macsaro nadiif ah.`
         : (isBreastfeeding
           ? `Dufankaaga caafimaadka leh waa ${fatGrams}g (taageera tayada caanaha & maqaarka). Ku koob saliidda karinta ${oilTeaspoons} qaaddo yar (~${oilMl}ml) oo saytuun/macsaro ah.`
-          : `Dufankaaga maalinlaha ah waa ${fatGrams}g (ukun, kalluun, laws & cunto). Saliidda cunto-karinta ku koob ${oilTeaspoons} qaaddo yar (~${oilMl}ml) oo saliid saytuun ama macsaro ah.`);
+          : (isFirmingSkin
+            ? `Dufanka caafimaadka leh (${fatGrams}g — kalluun, ukun, laws & saytuun) wuxuu bixiyaa Vitamin E & Omega-3 oo maqaarka qoya. Karinta ku koob ${oilTeaspoons} qaaddo yar (~${oilMl}ml) oo saytuun/macsaro ah.`
+            : `Dufankaaga maalinlaha ah waa ${fatGrams}g (ukun, kalluun, laws & cunto). Saliidda cunto-karinta ku koob ${oilTeaspoons} qaaddo yar (~${oilMl}ml) oo saliid saytuun ama macsaro ah.`));
 
       return {
         age,
@@ -2995,6 +3481,9 @@
         isFemale,
         isPregnant,
         isBreastfeeding,
+        isFirmingSkin,
+        firmingFocus: firmingFocusCode,
+        firmingFocusLabel,
         pregnancyTrimester: trimesterCode,
         pregnancyTrimesterLabel,
         postpartumStage: postpartumStageCode,
@@ -3002,6 +3491,8 @@
         birthRecoveryType: birthRecoveryCode,
         birthRecoveryLabel,
         hasCoreSeparation,
+        vitaminCTargetMg,
+        zincTargetMg,
         bmr: Math.round(bmr),
         tdee: Math.round(tdee),
         targetCalories,
@@ -3170,7 +3661,70 @@
       return { startDay, endDay, dateRangeShort, mealRows, workoutRows };
     }
 
-    function renderDailyInfoSummaryHtml(m, bSampleStats, lSampleStats, dSampleStats, selectedDrinksList, locName, durName, exactRangeStr, variant) {
+    function computeDailyTrackerSummaryStats(allTrackersMap, m, mealRow, dayNum, totalPlanDays, isFridayHoliday) {
+      const tracker = getDayTracker(dayNum);
+      const bStats = (mealRow && mealRow.breakfastStats) ? mealRow.breakfastStats : { kcalApprox: 0, pGrams: 0, cGrams: 0 };
+      const lStats = (mealRow && mealRow.lunchStats) ? mealRow.lunchStats : { kcalApprox: 0, pGrams: 0, cGrams: 0 };
+      const dStats = (mealRow && mealRow.dinnerStats) ? mealRow.dinnerStats : { kcalApprox: 0, pGrams: 0, cGrams: 0 };
+
+      const snackTotalKcal = (m.hasSnacks ? m.snackDrinkCalories : 0) + (m.hasSupplements ? m.suppCalories : 0);
+      const snackTotalProtein = m.hasSupplements ? m.suppProteinGrams : 0;
+
+      const consumedKcal =
+        (tracker.breakfast ? bStats.kcalApprox : 0) +
+        (tracker.lunch ? lStats.kcalApprox : 0) +
+        (tracker.dinner ? dStats.kcalApprox : 0) +
+        (tracker.snacks ? snackTotalKcal : 0);
+
+      const consumedProtein =
+        (tracker.breakfast ? bStats.pGrams : 0) +
+        (tracker.lunch ? lStats.pGrams : 0) +
+        (tracker.dinner ? dStats.pGrams : 0) +
+        (tracker.snacks ? snackTotalProtein : 0);
+
+      const waterLitersDone = Math.round(tracker.waterGlasses * 0.25 * 100) / 100;
+      const exDoneArr = Array.isArray(tracker.exerciseDone) ? tracker.exerciseDone : [];
+      const exCompletedCount = exDoneArr.filter(Boolean).length;
+      const burnTarget = isFridayHoliday ? 0 : m.burnGoal;
+      const burnedKcalDone = tracker.workout
+        ? burnTarget
+        : (exCompletedCount > 0 ? Math.round((burnTarget * Math.min(4, exCompletedCount)) / 4) : 0);
+
+      let loggedDaysCount = 0;
+      const allKeys = Object.keys(allTrackersMap || {});
+      for (let i = 0; i < allKeys.length; i++) {
+        const row = allTrackersMap[allKeys[i]] || {};
+        const hasAny = Boolean(row.breakfast || row.lunch || row.dinner || row.snacks || row.workout || (Number(row.waterGlasses) > 0) || (Array.isArray(row.exerciseDone) && row.exerciseDone.some(Boolean)));
+        if (hasAny) loggedDaysCount++;
+      }
+
+      let streakDays = 0;
+      const limit = Math.max(1, Number(totalPlanDays) || 90);
+      for (let d = Math.min(limit, Number(dayNum) || 1); d >= 1; d--) {
+        const row = (allTrackersMap && allTrackersMap[String(d)]) || {};
+        const hasAny = Boolean(row.breakfast || row.lunch || row.dinner || row.snacks || row.workout || (Number(row.waterGlasses) > 0) || (Array.isArray(row.exerciseDone) && row.exerciseDone.some(Boolean)));
+        if (!hasAny) break;
+        streakDays++;
+      }
+
+      return {
+        dayNum,
+        tracker,
+        bStats,
+        lStats,
+        dStats,
+        consumedKcal,
+        consumedProtein,
+        waterLitersDone,
+        burnedKcalDone,
+        burnTarget,
+        loggedDaysCount,
+        streakDays,
+        isFridayHoliday: Boolean(isFridayHoliday)
+      };
+    }
+
+    function renderDailyInfoSummaryHtml(m, bSampleStats, lSampleStats, dSampleStats, selectedDrinksList, locName, durName, exactRangeStr, variant, liveCtx) {
       const drinksSummary = selectedDrinksList && selectedDrinksList.length
         ? selectedDrinksList.map(d => d.title).join(', ')
         : getPrimaryDrinkShortLabel();
@@ -3185,9 +3739,11 @@
         ? `Maalin kasta waxaad qaadanaysaa <strong>${m.targetCalories} kcal</strong> (${m.proteinGrams}g Borotiin, Folic ${m.folateTargetMcg}mcg, Bir ${m.ironTargetMg}mg) &amp; <strong>${escapeHtmlText(m.waterLiters)} biyo</strong>, adigoo samaynaya dhaqdhaqaaq fudud (-${m.burnGoal} kcal) si hooyada &amp; ilmuhu u caafimaadaan.`
         : (m.isBreastfeeding
           ? `Maalin kasta waxaad qaadanaysaa <strong>${m.targetCalories} kcal</strong> (${m.proteinGrams}g Borotiin ah oo adkeeya jirka &amp; maqaarka) &amp; <strong>${escapeHtmlText(m.waterLiters)} biyo</strong>, jimicsigana waxaad ku gubaysaa <strong>-${m.burnGoal} kcal</strong> — caanahana waa la ilaaliyaa, yoolkaagana waxaad ku gaaraysaa <strong>${escapeHtmlText(m.estimatedTimelineText)}</strong>.`
-          : (m.weightDiffKg < 0
-            ? `Waxaad cunaysaa <strong>${m.targetCalories} kcal</strong> (${m.proteinGrams}g Borotiin), jimicsigana waxaad ku gubaysaa <strong>-${m.burnGoal} kcal</strong>, biyuhuna waa <strong>${escapeHtmlText(m.waterLiters)}</strong> → Farqiga tamartaadu waa ku dhowaad <strong>-${Math.max(250, netVsTdee)} kcal/maalin</strong>, yoolkaaga (<strong>${m.targetWeightKg} KG</strong>) waxaad ku gaaraysaa <strong>${escapeHtmlText(m.estimatedTimelineText)}</strong>!`
-            : `Waxaad cunaysaa <strong>${m.targetCalories} kcal</strong> (${m.proteinGrams}g Borotiin dhisaya murqaha), tababarkana waxaad ku gubaysaa <strong>-${m.burnGoal} kcal</strong>, biyuhuna waa <strong>${escapeHtmlText(m.waterLiters)}</strong> → Yoolkaaga (<strong>${m.targetWeightKg} KG</strong>) waxaad ku gaaraysaa <strong>${escapeHtmlText(m.estimatedTimelineText)}</strong>!`));
+          : (m.isFirmingSkin
+            ? `Waxaad cunaysaa <strong>${m.targetCalories} kcal</strong> (<strong>${m.proteinGrams}g Borotiin</strong> + Vitamin C dhisa Collagen-ka) &amp; <strong>${escapeHtmlText(m.waterLiters)} biyo</strong>, jimicsiga adkaynta murqahana waxaad ku gubaysaa <strong>-${m.burnGoal} kcal</strong> → jirku si tartiib ah ayuu u soo ururayaa maqaarkuna wuu adkaanayaa!`
+            : (m.weightDiffKg < 0
+              ? `Waxaad cunaysaa <strong>${m.targetCalories} kcal</strong> (${m.proteinGrams}g Borotiin), jimicsigana waxaad ku gubaysaa <strong>-${m.burnGoal} kcal</strong>, biyuhuna waa <strong>${escapeHtmlText(m.waterLiters)}</strong> → Farqiga tamartaadu waa ku dhowaad <strong>-${Math.max(250, netVsTdee)} kcal/maalin</strong>, yoolkaaga (<strong>${m.targetWeightKg} KG</strong>) waxaad ku gaaraysaa <strong>${escapeHtmlText(m.estimatedTimelineText)}</strong>!`
+              : `Waxaad cunaysaa <strong>${m.targetCalories} kcal</strong> (${m.proteinGrams}g Borotiin dhisaya murqaha), tababarkana waxaad ku gubaysaa <strong>-${m.burnGoal} kcal</strong>, biyuhuna waa <strong>${escapeHtmlText(m.waterLiters)}</strong> → Yoolkaaga (<strong>${m.targetWeightKg} KG</strong>) waxaad ku gaaraysaa <strong>${escapeHtmlText(m.estimatedTimelineText)}</strong>!`)));
 
       if (variant === 'pdf') {
         return `
@@ -3209,6 +3765,150 @@
       }
 
       if (variant === 'app_light') {
+        if (liveCtx && liveCtx.tracker) {
+          const lt = liveCtx.tracker;
+          const bS = liveCtx.bStats || bSampleStats;
+          const lS = liveCtx.lStats || lSampleStats;
+          const dS = liveCtx.dStats || dSampleStats;
+          const kcalPct = Math.min(100, Math.round((liveCtx.consumedKcal / Math.max(1, m.targetCalories)) * 100));
+          const protPct = Math.min(100, Math.round((liveCtx.consumedProtein / Math.max(1, m.proteinGrams)) * 100));
+          const waterPct = Math.min(100, Math.round((lt.waterGlasses / Math.max(1, m.waterGlasses)) * 100));
+          const burnTarget = liveCtx.burnTarget || 0;
+          const burnPct = burnTarget > 0 ? Math.min(100, Math.round((liveCtx.burnedKcalDone / burnTarget) * 100)) : (lt.workout ? 100 : 0);
+
+          const remainingItems = [];
+          if (!lt.breakfast) remainingItems.push('Quraac');
+          if (!lt.lunch) remainingItems.push('Qado');
+          if (!lt.dinner) remainingItems.push('Casho');
+          if (!lt.workout && !liveCtx.isFridayHoliday) remainingItems.push('Jimicsi');
+          const waterRem = Math.max(0, m.waterGlasses - lt.waterGlasses);
+          if (waterRem > 0) remainingItems.push(`${waterRem} koob biyo`);
+
+          const syncLabel = (state.passInfo && state.passInfo.passCode) ? '☁️ Cloud + App Kayd Toos Ah' : '📱 App Kayd Toos Ah';
+          const liveConclusion = remainingItems.length === 0
+            ? `Hambalyo! Maalinta <strong>${liveCtx.dayNum}</strong> si buuxda ayaa loo diiwaangeliyey: waxaad qaadatay <strong>${liveCtx.consumedKcal} kcal</strong> (${liveCtx.consumedProtein}g Borotiin), <strong>${liveCtx.waterLitersDone}L biyo</strong>, waxaadna gubtay <strong>-${liveCtx.burnedKcalDone} kcal</strong>.`
+            : `Waxaa la diiwaangeliyey <strong>${liveCtx.consumedKcal} / ${m.targetCalories} kcal</strong>, <strong>${liveCtx.consumedProtein}g Borotiin</strong>, iyo <strong>${lt.waterGlasses} / ${m.waterGlasses} koob biyo</strong>. Wali waxaa haray: <strong>${escapeHtmlText(remainingItems.join(' • '))}</strong>.`;
+
+          return `
+            <section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                <div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded bg-[#059669] text-white">
+                      <span class="w-1.5 h-1.5 rounded-full bg-emerald-200 animate-pulse"></span>
+                      Live Record · Maalin ${liveCtx.dayNum}
+                    </span>
+                    <span class="text-[11px] font-extrabold text-slate-600">${syncLabel}</span>
+                  </div>
+                  <h4 class="text-base sm:text-lg font-extrabold text-[#13202E] mt-1.5">
+                    Daily Information — Diiwaanka Maanta Oo Toos Ah
+                  </h4>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="px-3 py-1 rounded-lg bg-slate-100 border border-slate-200 text-xs font-extrabold text-[#13202E] tabular-nums">
+                    📅 ${liveCtx.loggedDaysCount} Maalmood Diiwaansan
+                  </span>
+                  <span class="px-3 py-1 rounded-lg bg-[#ECFDF5] border border-[#84CC66] text-xs font-extrabold text-[#065F46] tabular-nums">
+                    🔥 Streak: ${liveCtx.streakDays}
+                  </span>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <div class="flex items-center justify-between text-[11px] font-bold text-slate-600">
+                    <span>Kcal La Cunay</span>
+                    <span class="text-[#059669] font-extrabold tabular-nums">${kcalPct}%</span>
+                  </div>
+                  <div class="text-sm font-extrabold text-[#13202E] tabular-nums">${liveCtx.consumedKcal} / ${m.targetCalories} kcal</div>
+                  <div class="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                    <div class="h-full bg-[#059669] transition-all duration-200" style="width: ${kcalPct}%"></div>
+                  </div>
+                </div>
+
+                <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <div class="flex items-center justify-between text-[11px] font-bold text-slate-600">
+                    <span>Borotiinka La Qaatay</span>
+                    <span class="text-[#059669] font-extrabold tabular-nums">${protPct}%</span>
+                  </div>
+                  <div class="text-sm font-extrabold text-[#13202E] tabular-nums">${liveCtx.consumedProtein}g / ${m.proteinGrams}g P</div>
+                  <div class="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                    <div class="h-full bg-[#10B981] transition-all duration-200" style="width: ${protPct}%"></div>
+                  </div>
+                </div>
+
+                <div class="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-1.5">
+                  <div class="flex items-center justify-between text-[11px] font-bold text-emerald-900">
+                    <span>Biyaha La Cabbay</span>
+                    <span class="text-[#059669] font-extrabold tabular-nums">${waterPct}%</span>
+                  </div>
+                  <div class="text-sm font-extrabold text-[#065F46] tabular-nums">${liveCtx.waterLitersDone}L / ${escapeHtmlText(m.waterLiters)} (${lt.waterGlasses} koob)</div>
+                  <div class="w-full h-2 rounded-full bg-emerald-200/70 overflow-hidden">
+                    <div class="h-full bg-[#059669] transition-all duration-200" style="width: ${waterPct}%"></div>
+                  </div>
+                </div>
+
+                <div class="p-3.5 rounded-xl bg-amber-50 border border-amber-300 space-y-1.5">
+                  <div class="flex items-center justify-between text-[11px] font-bold text-amber-900">
+                    <span>Jimicsiga La Gubay</span>
+                    <span class="text-[#B45309] font-extrabold tabular-nums">${burnPct}%</span>
+                  </div>
+                  <div class="text-sm font-extrabold text-[#B45309] tabular-nums">-${liveCtx.burnedKcalDone} / -${burnTarget} kcal</div>
+                  <div class="w-full h-2 rounded-full bg-amber-200/80 overflow-hidden">
+                    <div class="h-full bg-[#F59E0B] transition-all duration-200" style="width: ${burnPct}%"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div class="p-3.5 rounded-xl border ${lt.breakfast ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-50 border-slate-200'}">
+                  <div class="flex items-center justify-between gap-1 text-[11px] font-bold ${lt.breakfast ? 'text-emerald-800' : 'text-slate-500'}">
+                    <span>Quraac</span>
+                    <span>${lt.breakfast ? '✓ La Cunay' : 'Sugaya'}</span>
+                  </div>
+                  <div class="text-sm font-extrabold text-[#059669] mt-1 tabular-nums">${bS.kcalApprox} kcal · ${bS.pGrams}g P</div>
+                  <div class="text-[11px] text-slate-600 mt-0.5 truncate">${escapeHtmlText(getPrimaryDrinkShortLabel())}</div>
+                </div>
+                <div class="p-3.5 rounded-xl border ${lt.lunch ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-50 border-slate-200'}">
+                  <div class="flex items-center justify-between gap-1 text-[11px] font-bold ${lt.lunch ? 'text-emerald-800' : 'text-slate-500'}">
+                    <span>Qado</span>
+                    <span>${lt.lunch ? '✓ La Cunay' : 'Sugaya'}</span>
+                  </div>
+                  <div class="text-sm font-extrabold text-[#059669] mt-1 tabular-nums">${lS.kcalApprox} kcal · ${lS.pGrams}g P</div>
+                  <div class="text-[11px] text-slate-600 mt-0.5">${lS.cGrams}g Carbs</div>
+                </div>
+                <div class="p-3.5 rounded-xl border ${lt.dinner ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-50 border-slate-200'}">
+                  <div class="flex items-center justify-between gap-1 text-[11px] font-bold ${lt.dinner ? 'text-emerald-800' : 'text-slate-500'}">
+                    <span>Casho</span>
+                    <span>${lt.dinner ? '✓ La Cunay' : 'Sugaya'}</span>
+                  </div>
+                  <div class="text-sm font-extrabold text-[#059669] mt-1 tabular-nums">${dS.kcalApprox} kcal · ${dS.pGrams}g P</div>
+                  <div class="text-[11px] text-slate-600 mt-0.5">${dS.cGrams}g Carbs</div>
+                </div>
+                <div class="p-3.5 rounded-xl border ${lt.workout ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}">
+                  <div class="flex items-center justify-between gap-1 text-[11px] font-bold ${lt.workout ? 'text-emerald-800' : 'text-amber-800'}">
+                    <span>Jimicsi</span>
+                    <span>${lt.workout ? '✓ Dhammaaday' : (liveCtx.isFridayHoliday ? 'Fasax' : 'Sugaya')}</span>
+                  </div>
+                  <div class="text-sm font-extrabold ${lt.workout ? 'text-[#059669]' : 'text-[#B45309]'} mt-1 tabular-nums">-${liveCtx.burnedKcalDone} kcal</div>
+                  <div class="text-[11px] text-slate-600 mt-0.5 truncate">${escapeHtmlText(durName)} · ${escapeHtmlText(locName)}</div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs sm:text-[13px] bg-slate-50 border border-slate-200 rounded-xl p-4 text-slate-700 leading-relaxed">
+                <div>• <strong class="text-[#13202E]">Bartilmaameedka Maalinta:</strong> <span class="text-[#059669] font-extrabold">${m.targetCalories} kcal</span> (${m.proteinGrams}g P • ${m.carbGrams}g C • ${m.fatGrams}g F)</div>
+                <div>• <strong class="text-[#13202E]">Snacks &amp; Kaabis:</strong> ${lt.snacks ? '✓ La Diiwaangeliyey' : 'Sugaya'} — ${escapeHtmlText(snacksLine)}${escapeHtmlText(suppLine)}</div>
+                <div>• <strong class="text-[#13202E]">Cabitaannada:</strong> ${escapeHtmlText(drinksSummary)}</div>
+                <div>• <strong class="text-[#13202E]">Xadka Sonkorta &amp; Saliidda:</strong> Sonkor ${escapeHtmlText(m.sugarLimitShort)} • Saliid ${escapeHtmlText(m.oilLimitShort)}</div>
+              </div>
+
+              <div class="p-4 rounded-xl bg-[#13202E] text-white text-xs sm:text-[13px] leading-relaxed">
+                ${liveConclusion}
+              </div>
+            </section>
+          `;
+        }
+
         return `
           <section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
@@ -3325,6 +4025,14 @@
           fitness: `Tamarta Hooyada, Caanaha & Toning (${bfStage})`,
           gain: `Kordhinta Tamar, Caano & Miisaan Caafimaad Leh (${bfStage})`
         }[goalCode] || `Daryeelka Hooyada Nuujinaysa (${bfStage})`;
+      }
+      if (isFirmingSkinUser()) {
+        return {
+          lean: 'Adkaynta Jirka Jilcay & Daryeelka Jeex-Jeexa (Body Firming)',
+          loss: 'Baruur-Yarayn Tartiib Ah Oo Maqaarka Ilaalisa (Skin-Safe)',
+          fitness: 'Dhisidda Murqaha Adkeeya Maqaarka (Strength & Recomp)',
+          gain: 'Buuxinta & Adkaynta Jirka Caatada/Jilicsan'
+        }[goalCode] || 'Adkaynta Jirka Jilcay & Maqaarka';
       }
       return {
         lean: 'Jir Fudud Oo Caato Ah (Lean & Light)',
@@ -3526,13 +4234,21 @@
               'Caffeine badan (≤ 1–2 koob shaah/qaxwo khafiif ah) & cabitaanno gas/sonkor leh',
               'Sonkor cad & bur la shiilay (sambuus/muufo badan) oo caloosha kordhiya'
             ]
-          : [
-              avoidText,
-              'Muufo, sabaayad, boore, sambuus & bur la shiilay',
-              'Sonkor badan & cabitaanno macaan/gas leh',
-              'Saliid xad-dhaaf ah cunto-karinta',
-              'Cunto culus fiidkii dambe (haddii miisaan la dhimayo)'
-            ]);
+          : (m.isFirmingSkin
+            ? [
+                avoidText,
+                'Gaajo daran & cunto-jarid degdeg ah (Crash diets — maqaarka ayay sii jilciyaan!)',
+                'Sonkor badan & cabitaanno macaan/gas leh (Collagen-ka maqaarka ayay burburiyaan)',
+                'Orod & cardio xad-dhaaf ah oo bilaa jimicsi murqo ah (murqaha adkeeya jirka ayuu yareeyaa)',
+                'Biyo yari & qallayl maqaar — cab biyo badan kuna qoy maqaarka saliid saytuun / shea butter'
+              ]
+            : [
+                avoidText,
+                'Muufo, sabaayad, boore, sambuus & bur la shiilay',
+                'Sonkor badan & cabitaanno macaan/gas leh',
+                'Saliid xad-dhaaf ah cunto-karinta',
+                'Cunto culus fiidkii dambe (haddii miisaan la dhimayo)'
+              ]));
 
       return `<!DOCTYPE html>
 <html lang="so">
@@ -4362,8 +5078,8 @@
             <span class="c-stat-val">${escapeHtmlText(locName)} &nbsp;•&nbsp; ${escapeHtmlText(timeRangeOnly)}</span>
           </div>
           <div class="c-stat-card left-amber">
-            <span class="c-stat-lbl">${m.isPregnant ? 'MACDAANTA HOOYADA' : (m.isBreastfeeding ? 'NAFAQADA NUUJINTA &amp; MAQAARKA' : 'GUBASHADA TABABARKA')}</span>
-            <span class="c-stat-val txt-amber">${m.isPregnant ? `Folic ${m.folateTargetMcg}mcg • Iron ${m.ironTargetMg}mg • Ca ${m.calciumTargetMg}mg` : (m.isBreastfeeding ? `Protein ${m.proteinGrams}g • Folic ${m.folateTargetMcg}mcg • Ca ${m.calciumTargetMg}mg` : `-${m.burnGoal} kcal/tababar`)}</span>
+            <span class="c-stat-lbl">${m.isPregnant ? 'MACDAANTA HOOYADA' : (m.isBreastfeeding ? 'NAFAQADA NUUJINTA &amp; MAQAARKA' : (m.isFirmingSkin ? 'ADKAYNTA JIRKA &amp; MAQAARKA' : 'GUBASHADA TABABARKA'))}</span>
+            <span class="c-stat-val txt-amber">${m.isPregnant ? `Folic ${m.folateTargetMcg}mcg • Iron ${m.ironTargetMg}mg • Ca ${m.calciumTargetMg}mg` : (m.isBreastfeeding ? `Protein ${m.proteinGrams}g • Folic ${m.folateTargetMcg}mcg • Ca ${m.calciumTargetMg}mg` : (m.isFirmingSkin ? `Protein ${m.proteinGrams}g • Vit C ${m.vitaminCTargetMg}mg • -${m.burnGoal} kcal` : `-${m.burnGoal} kcal/tababar`))}</span>
           </div>
           <div class="c-stat-card left-green">
             <span class="c-stat-lbl">BIYAHA MAALINTII</span>
@@ -4428,13 +5144,15 @@
               ? `<li><span class="dot-amber">●</span><span><strong>Uurka (${escapeHtmlText(m.pregnancyTrimesterLabel)}):</strong> Folic Acid ${m.folateTargetMcg}mcg • Iron ${m.ironTargetMg}mg • Calcium ${m.calciumTargetMg}mg • La tasho dhakhtarkaaga</span></li>`
               : (m.isBreastfeeding
                 ? `<li><span class="dot-amber">●</span><span><strong>Nuujinta (${escapeHtmlText(m.postpartumStageLabel)}):</strong> ${escapeHtmlText(m.birthRecoveryLabel)} • Protein ${m.proteinGrams}g • Biyo ${escapeHtmlText(m.waterLiters)} • Bilaa Crunches</span></li>`
-                : `<li><span class="dot-green">●</span><span><strong>Progressive Overload:</strong> Bil kasta kordhi culayska +2.5kg ama +2 reps</span></li>`)}
+                : (m.isFirmingSkin
+                  ? `<li><span class="dot-green">●</span><span><strong>Adkaynta Maqaarka &amp; Jeex-jeexa:</strong> Protein ${m.proteinGrams}g + Vit C ${m.vitaminCTargetMg}mg + Zinc ${m.zincTargetMg}mg • Qoy maqaarka Saliid Saytuun/Shea Butter</span></li>`
+                  : `<li><span class="dot-green">●</span><span><strong>Progressive Overload:</strong> Bil kasta kordhi culayska +2.5kg ama +2 reps</span></li>`))}
           </ul>
         </div>
       </div>
 
       <div class="quote-banner-dark">
-        “BMI: ${m.bmi} (${escapeHtmlText(m.bmiLabel)}) • Biyo: ${escapeHtmlText(m.waterLiters)} • Sonkor: ${escapeHtmlText(m.sugarLimitShort)} • Saliid: ${escapeHtmlText(m.oilLimitShort)}${m.isPregnant ? ' • Uurka: La Tasho Dhakhtarkaaga' : (m.isBreastfeeding ? ' • Nuujinta: Caano Badan, Calool Urur &amp; La Tasho Dhakhtarkaaga' : ' — Joogtayntaadu waa guushaada.')}”
+        “BMI: ${m.bmi} (${escapeHtmlText(m.bmiLabel)}) • Biyo: ${escapeHtmlText(m.waterLiters)} • Sonkor: ${escapeHtmlText(m.sugarLimitShort)} • Saliid: ${escapeHtmlText(m.oilLimitShort)}${m.isPregnant ? ' • Uurka: La Tasho Dhakhtarkaaga' : (m.isBreastfeeding ? ' • Nuujinta: Caano Badan, Calool Urur &amp; La Tasho Dhakhtarkaaga' : (m.isFirmingSkin ? ' • Daryeelka Jirka: Borotiin Sare, Vitamin C &amp; Toning Joogto Ah' : ' — Joogtayntaadu waa guushaada.'))}”
       </div>
 
       ${renderDailyInfoSummaryHtml(
@@ -4456,6 +5174,7 @@
           <li><span class="dot-green">●</span><span><strong>Sonkorta &amp; Saliidda</strong> — Sonkor ugu badnaan ${escapeHtmlText(m.sugarLimitShort)} • Saliid cunto-karinta ${escapeHtmlText(m.oilLimitShort)} (saytuun/macsaro)</span></li>
           ${m.isPregnant ? `<li><span class="dot-amber">●</span><span><strong>Daryeelka Dhakhtarka</strong> — La tasho dhakhtarkaaga ama umulisada ka hor bilowga cunto ama jimicsi kasta, joojina haddii xanuun jiro</span></li>` : ''}
           ${m.isBreastfeeding ? `<li><span class="dot-amber">●</span><span><strong>Nuujinta &amp; Soo-Ururinta Caloosha</strong> — Jimicsi Deep Core ah oo bilaa crunches ah (${escapeHtmlText(m.birthRecoveryLabel)}) • La tasho dhakhtarkaaga ka hor bilowga</span></li>` : ''}
+          ${m.isFirmingSkin ? `<li><span class="dot-green">●</span><span><strong>Adkaynta Jirka &amp; Jeex-jeexa Maqaarka</strong> — Ku qoy maqaarka Saliid Saytuun, Shea Butter ama Vitamin E qubayska ka dib + cun liin/khudaar (Vit C) &amp; borotiin</span></li>` : ''}
           <li><span class="dot-green">●</span><span><strong>Quraac 07:30 AM</strong> — Qiyaastaada ku cabbir koob/xabbo</span></li>
           <li><span class="dot-green">●</span><span><strong>Qado 01:00 PM</strong> — Borotiin nadiif ah + khudaar badan (Fiber ${m.fiberGrams}g)</span></li>
           <li><span class="dot-green">●</span><span><strong>Casho 07:00 PM</strong> — Cunto fudud 2–3 saac ka hor hurdada</span></li>
@@ -4571,7 +5290,7 @@
       const genderLabel = m.isFemale ? 'Dumar (Jadwalka Dumarka)' : 'Rag (Jadwalka Ragga)';
 
       const femaleStatusLabel = m.isFemale
-        ? ({ none: 'Xaalad caadi ah', pregnant: `Uur leh — ${m.pregnancyTrimesterLabel}`, breastfeeding: `Nuujinaysa — ${m.postpartumStageLabel} • ${m.birthRecoveryLabel}` }[state.femaleStatus] || 'Xaalad caadi ah')
+        ? ({ none: 'Xaalad caadi ah', firming: `Jir jilcay & Jeex-jeex — ${m.firmingFocusLabel}`, pregnant: `Uur leh — ${m.pregnancyTrimesterLabel}`, breastfeeding: `Nuujinaysa — ${m.postpartumStageLabel} • ${m.birthRecoveryLabel}` }[state.femaleStatus] || 'Xaalad caadi ah')
         : 'Ma khuseeyo (Rag)';
 
       const hasHeart = state.barriers.includes('heart_condition');
@@ -4618,7 +5337,17 @@
               : 'Fadlan la tasho dhakhtarkaaga ama umulisada haddii aad dareento xanuun caloosha/miskaha ah.'}
           </p>
         </div>
-      ` : '');
+      ` : (m.isFirmingSkin ? `
+        <div class="mb-4 p-4 sm:p-5 rounded-2xl ${state.isPaid ? 'bg-emerald-50 border border-emerald-300 text-slate-800 shadow-xs' : 'bg-emeraldBrand/15 border-2 border-emeraldBrand/60 text-offWhite'} text-xs sm:text-sm leading-relaxed space-y-1.5">
+          <div class="font-extrabold ${state.isPaid ? 'text-emerald-900' : 'text-emeraldBrand'}">Daryeelka Jirka Jilcay &amp; Jeex-Jeexa Maqaarka (${escapeHtmlText(m.firmingFocusLabel)})</div>
+          <p>
+            Jadwalkan wuxuu ka fogaadaa cunto-jarid degdeg ah; wuxuu ku siiyaa <strong>${m.proteinGrams}g borotiin</strong>, <strong>Vitamin C ${m.vitaminCTargetMg}mg &amp; Zinc ${m.zincTargetMg}mg</strong> (Collagen), biyo <strong>${m.waterLiters}</strong>, sonkor aad u yar (<strong>${escapeHtmlText(m.sugarLimitShort)}</strong>), &amp; jimicsi murqo-adkayn ah si maqaarku u soo ururo jeex-jeexuna u khafiifo.
+          </p>
+          <p class="${state.isPaid ? 'text-emerald-800' : 'text-amberBrand'} font-semibold text-xs">
+            Talo maqaarka ah: Qubayska &amp; tababarka ka dib maqaarka mari Saliid Saytuun, Shea Butter ama Vitamin E adigoo tartiib u duugaya.
+          </p>
+        </div>
+      ` : ''));
 
       const day1MealB = bPool[0];
       const day1MealL = lPool[0];
@@ -4797,6 +5526,7 @@
             <p class="text-offWhite/85">• <strong>Garaamyada &amp; Fiber:</strong> ${m.proteinGrams}g Borotiin • ${m.carbGrams}g Carbs • ${m.fatGrams}g Dufan • <span class="text-emeraldBrand font-bold">${m.fiberGrams}g Fiber</span></p>
             ${m.isPregnant ? `<p class="text-amberBrand font-semibold">• <strong>Macdanta &amp; Fiitamiinnada Uurka:</strong> Folic Acid ${m.folateTargetMcg}mcg • Bir ${m.ironTargetMg}mg • Calcium ${m.calciumTargetMg}mg • Caffeine ≤1 koob/maalin</p>` : ''}
             ${m.isBreastfeeding ? `<p class="text-emeraldBrand font-semibold">• <strong>Nuujinta &amp; Soo-Ururinta Caloosha:</strong> ${escapeHtmlText(m.postpartumStageLabel)} • ${escapeHtmlText(m.birthRecoveryLabel)} • ${m.proteinGrams}g Borotiin (adkaynta jirka) • ${m.calciumTargetMg}mg Calcium • Bilaa Crunches</p>` : ''}
+            ${m.isFirmingSkin ? `<p class="text-emeraldBrand font-semibold">• <strong>Adkaynta Jirka &amp; Jeex-jeexa Maqaarka:</strong> ${escapeHtmlText(m.firmingFocusLabel)} • ${m.proteinGrams}g Borotiin • Vitamin C ${m.vitaminCTargetMg}mg • Zinc ${m.zincTargetMg}mg • Collagen &amp; Toning</p>` : ''}
             <p class="text-offWhite/85">• <strong>Biyaha, Sonkorta &amp; Saliidda:</strong> <span class="text-emeraldBrand font-bold">${m.waterLiters}</span> (${m.waterGlasses} koob) • Sonkor: <strong>${escapeHtmlText(m.sugarLimitShort)}</strong> • Saliid Karinta: <strong>${escapeHtmlText(m.oilLimitShort)}</strong></p>
             <p class="text-offWhite/85">• <strong>Snacks (${m.snackDrinkCalories} kcal):</strong> ${sPool.map(i => i.title).join(', ')}</p>
             <p class="text-offWhite/85">• <strong>Supplements Maalintii:</strong> ${m.hasSupplements ? `${m.suppTotalGrams}g/maalin (${m.suppCalories} kcal • +${m.suppProteinGrams}g P) — ${m.selectedSupplements.map(s => `${s.title} (${s.dailyGrams}g)`).join(', ')}` : 'Maya — Cunto dabiici ah oo keliya'}</p>
@@ -5236,6 +5966,30 @@
       const dayTasksCompleted = [dayTracker.breakfast, dayTracker.lunch, dayTracker.dinner, dayTracker.workout].filter(Boolean).length;
       const dayProgressPct = Math.round((dayTasksCompleted / 4) * 100);
       const allTrackersMap = loadAllDayTrackers();
+      const todayExerciseSteps = (activeWorkoutRow.exerciseSteps && activeWorkoutRow.exerciseSteps.length)
+        ? activeWorkoutRow.exerciseSteps
+        : [activeWorkoutRow.focusNote];
+      const totalTodayExercises = activeWorkoutRow.isFridayHoliday ? 0 : todayExerciseSteps.length;
+      const liveDailyStats = computeDailyTrackerSummaryStats(
+        allTrackersMap,
+        m,
+        activeMealRow,
+        activeBookDay,
+        activePlan.totalDays,
+        activeWorkoutRow.isFridayHoliday
+      );
+      const liveDailyInfoAppLightHtml = renderDailyInfoSummaryHtml(
+        m,
+        activeMealRow.breakfastStats || d1BStats,
+        activeMealRow.lunchStats || d1LStats,
+        activeMealRow.dinnerStats || d1DStats,
+        drPool,
+        locName,
+        durName,
+        timeWindow.rangeStr,
+        'app_light',
+        liveDailyStats
+      );
 
       const dayPillsStart = Math.max(1, activeBookDay - 4);
       const dayPillsEnd = Math.min(activePlan.totalDays, dayPillsStart + 11);
@@ -5416,16 +6170,16 @@
               </article>
             `).join('')}
 
-            <article class="rounded-2xl border p-5 sm:p-6 shadow-sm transition ${
+            <article class="rounded-2xl border p-5 sm:p-6 shadow-sm transition space-y-4 ${
               dayTracker.workout
                 ? 'bg-emerald-50/75 border-emerald-300 border-l-4 border-l-[#059669]'
                 : 'bg-white border-slate-200 border-l-4 border-l-[#F5B041]'
             }">
-              <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                <div class="flex items-start gap-4 min-w-0">
+              <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div class="flex items-start gap-3.5 min-w-0">
                   <img src="${escapeAttr(activeWorkoutRow.photoUrl || WORKOUT_PHOTOS.core)}" alt="${escapeAttr(activeWorkoutRow.sessionName)}"
-                    class="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover shrink-0 border border-amber-200 shadow-xs" />
-                  <div class="space-y-2 min-w-0">
+                    class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl object-cover shrink-0 border border-amber-200 shadow-xs" />
+                  <div class="space-y-1.5 min-w-0">
                     <div class="flex flex-wrap items-center gap-2">
                       <span class="px-2.5 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[11px] font-extrabold uppercase tracking-wide">Jimicsiga</span>
                       <span class="px-2.5 py-0.5 rounded-md bg-amber-50 border border-amber-300 text-xs font-extrabold text-amber-900">${escapeHtmlText(activeWorkoutRow.timeRangeText || activeWorkoutRow.timeSlot)}</span>
@@ -5433,32 +6187,107 @@
                       ${activeWorkoutRow.isFridayHoliday ? '' : `<span class="text-xs font-extrabold text-[#B45309]">· -${m.burnGoal} kcal</span>`}
                     </div>
                     <h4 class="text-base sm:text-lg font-extrabold text-[#13202E] leading-snug">${escapeHtmlText(activeWorkoutRow.sessionName)}</h4>
-                    <div class="space-y-1.5 text-[13px] sm:text-sm text-slate-700 leading-relaxed">
-                      ${(activeWorkoutRow.exerciseSteps || [activeWorkoutRow.focusNote]).map(st => `<div>${escapeHtmlText(st)}</div>`).join('')}
-                    </div>
-                    ${activeWorkoutRow.safetyNote ? `<div class="text-xs font-bold text-[#059669] pt-0.5">${escapeHtmlText(activeWorkoutRow.safetyNote)}</div>` : ''}
+                    ${activeWorkoutRow.safetyNote ? `<div class="text-xs font-bold text-[#059669]">${escapeHtmlText(activeWorkoutRow.safetyNote)}</div>` : ''}
                   </div>
                 </div>
-                <button type="button" data-task-key="workout" data-book-day="${activeBookDay}"
+                <button type="button" data-task-key="workout" data-book-day="${activeBookDay}" data-total-ex="${totalTodayExercises}"
                   class="tracker-task-btn min-h-[44px] px-5 py-2.5 rounded-xl font-extrabold text-xs sm:text-sm transition whitespace-nowrap shrink-0 ${
                     dayTracker.workout
                       ? 'bg-[#059669] text-white shadow-sm'
                       : 'bg-[#F59E0B] text-[#13202E] hover:bg-amber-400'
                   }">
-                  ${dayTracker.workout ? '✓ Waan Dhammeeyay' : 'Calaamadee ✓'}
+                  ${dayTracker.workout ? '✓ Waan Dhammeeyay' : 'Calaamadee Dhammaan ✓'}
                 </button>
               </div>
+
+              ${activeWorkoutRow.isFridayHoliday ? `
+                <div class="rounded-xl bg-amber-50 border border-amber-200 p-4 flex items-center gap-3.5">
+                  <div class="w-[88px] h-[68px] rounded-xl overflow-hidden shrink-0 border border-slate-700">${buildExercise2PoseSvg('breathing')}</div>
+                  <div class="text-xs sm:text-[13px] text-slate-700 leading-relaxed">
+                    <div class="font-extrabold text-[#13202E]">Jimco Nasasho &amp; Kala-Bixin Fudud</div>
+                    <div>Maanta jimicsi culus ma jiro — biyo cab, si tartiib ah u neefso, murqahana nasasho sii.</div>
+                  </div>
+                </div>
+              ` : `
+                <div class="rounded-xl bg-[#13202E] text-white p-3.5 sm:p-4 space-y-2.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div class="text-[11px] font-extrabold text-[#84CC66] uppercase tracking-wider">⏱ Saacadda Nasashada &amp; Plank</div>
+                      <div id="fpTimerStatus" class="text-[11px] text-slate-300 mt-0.5">Taabo 30s, 45s ama 60s si aad u bilowdo saacadda nasashada ama Plank-ga</div>
+                    </div>
+                    <div id="fpTimerDisplay" class="text-xl sm:text-2xl font-black text-[#F5B041] tabular-nums tracking-tight">00:00</div>
+                  </div>
+                  <div class="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                    <div id="fpTimerBar" class="h-full bg-[#84CC66] transition-all duration-300" style="width: 0%"></div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <button type="button" data-timer-sec="30" class="fp-timer-preset-btn min-h-[34px] px-3 rounded-lg bg-white/10 hover:bg-[#84CC66] hover:text-[#13202E] text-xs font-extrabold transition">30s</button>
+                    <button type="button" data-timer-sec="45" class="fp-timer-preset-btn min-h-[34px] px-3 rounded-lg bg-white/10 hover:bg-[#84CC66] hover:text-[#13202E] text-xs font-extrabold transition">45s</button>
+                    <button type="button" data-timer-sec="60" class="fp-timer-preset-btn min-h-[34px] px-3 rounded-lg bg-white/10 hover:bg-[#84CC66] hover:text-[#13202E] text-xs font-extrabold transition">60s</button>
+                    <button type="button" id="fpTimerToggleBtn" disabled class="min-h-[34px] px-3 rounded-lg bg-[#F5B041] text-[#13202E] disabled:opacity-45 text-xs font-extrabold transition ml-auto">Dooro Waqti</button>
+                    <button type="button" id="fpTimerResetBtn" class="min-h-[34px] px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold transition">↺</button>
+                  </div>
+                </div>
+
+                <div class="space-y-2.5">
+                  ${todayExerciseSteps.map((stepRaw, exIdx) => {
+                    const exInfo = parseExerciseStepInfo(stepRaw);
+                    const exDone = dayTracker.workout || Boolean(dayTracker.exerciseDone && dayTracker.exerciseDone[exIdx]);
+                    return `
+                      <div class="rounded-xl border p-3 sm:p-3.5 flex items-center gap-3 sm:gap-4 transition ${
+                        exDone
+                          ? 'bg-emerald-50/90 border-emerald-300'
+                          : 'bg-slate-50 border-slate-200'
+                      }">
+                        <div class="w-[82px] h-[64px] sm:w-[92px] sm:h-[70px] rounded-xl overflow-hidden shrink-0 border border-slate-700 shadow-xs">
+                          ${buildExercise2PoseSvg(exInfo.poseKey)}
+                        </div>
+                        <div class="min-w-0 flex-1 space-y-1">
+                          <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="text-[10px] font-black px-1.5 py-0.5 rounded bg-[#13202E] text-[#84CC66]">${exIdx + 1}</span>
+                            <span class="text-xs sm:text-sm font-extrabold text-[#13202E] leading-snug">${escapeHtmlText(exInfo.title)}</span>
+                          </div>
+                          <div class="inline-block px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-[11px] font-extrabold text-amber-900">
+                            ${escapeHtmlText(exInfo.reps)}
+                          </div>
+                          <p class="text-[11px] sm:text-xs text-slate-600 leading-snug">${escapeHtmlText(exInfo.cue)}</p>
+                        </div>
+                        <button type="button" data-book-day="${activeBookDay}" data-ex-idx="${exIdx}" data-total-ex="${totalTodayExercises}"
+                          class="tracker-exercise-btn min-h-[42px] min-w-[42px] px-3 rounded-xl font-extrabold text-xs transition shrink-0 ${
+                            exDone
+                              ? 'bg-[#059669] text-white shadow-xs'
+                              : 'bg-white border border-slate-300 text-[#13202E] hover:border-[#059669]'
+                          }">
+                          ${exDone ? '✓' : 'Samee'}
+                        </button>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
             </article>
           </div>
 
-          <section class="p-5 sm:p-6 rounded-2xl bg-white border border-slate-200 shadow-sm text-xs sm:text-[13px] space-y-2 leading-relaxed">
-            <div class="font-extrabold text-[#13202E] text-sm sm:text-base">Snacks, Supplements &amp; Waxyaabaha Laga Fogaado</div>
+          <section class="p-5 sm:p-6 rounded-2xl border shadow-sm text-xs sm:text-[13px] space-y-2.5 leading-relaxed transition ${
+            dayTracker.snacks ? 'bg-emerald-50/75 border-emerald-300' : 'bg-white border-slate-200'
+          }">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="font-extrabold text-[#13202E] text-sm sm:text-base">Snacks, Supplements &amp; Waxyaabaha Laga Fogaado</div>
+              <button type="button" data-task-key="snacks" data-book-day="${activeBookDay}"
+                class="tracker-task-btn min-h-[38px] px-3.5 py-1.5 rounded-xl font-extrabold text-xs transition whitespace-nowrap ${
+                  dayTracker.snacks
+                    ? 'bg-[#059669] text-white shadow-xs'
+                    : 'bg-[#13202E] text-white hover:bg-[#059669]'
+                }">
+                ${dayTracker.snacks ? '✓ Snacks La Cunay' : 'Calaamadee Snacks ✓'}
+              </button>
+            </div>
             <p class="text-slate-700">• <strong class="text-[#13202E]">Snacks (${m.snackDrinkCalories} kcal):</strong> ${escapeHtmlText(sPool.map(i => i.title).join(' • '))}</p>
             ${m.hasSupplements ? `<p class="text-slate-700">• <strong class="text-[#13202E]">Supplements (${m.suppTotalGrams}g):</strong> ${escapeHtmlText(m.selectedSupplements.map(s => `${s.title} (${s.dailyGrams}g)`).join(' • '))}</p>` : ''}
             <p class="text-amber-800 font-semibold">• <strong>Ka Fogow:</strong> ${escapeHtmlText(avoidText)}</p>
           </section>
 
-          ${dailyInfoAppLightHtml}
+          ${liveDailyInfoAppLightHtml}
 
           <div class="no-print grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
             <button type="button" data-book-mode="tools"
@@ -5743,6 +6572,9 @@
             state.birthRecoveryType = state.birthRecoveryType || 'vaginal';
             state.coreSeparationConcern = state.coreSeparationConcern || 'yes';
           }
+          if (isFirmingSkinUser()) {
+            state.firmingFocus = state.firmingFocus || 'full_body';
+          }
           hideInlineError();
           state.step = 1;
           render();
@@ -5865,6 +6697,15 @@
               }
               if (state.daysPerWeek === '6') {
                 state.daysPerWeek = '4';
+              }
+            } else if (val === 'firming') {
+              state.firmingFocus = state.firmingFocus || 'full_body';
+              state.dinnerPreference = 'light';
+              if (!state.goal || state.goal === 'football') {
+                state.goal = 'lean';
+              }
+              if (state.location === 'pitch') {
+                state.location = 'home';
               }
             } else if (val === 'breastfeeding') {
               state.postpartumStage = state.postpartumStage || '0-6m';
@@ -6309,7 +7150,7 @@
         const avoidText = state.avoid || 'Sonkor cad, cabitaanada macaan, iyo cuntooyinka shiilan ee badan';
         const genderLabel = m.isFemale ? 'Dumar (Jadwalka Dumarka)' : 'Rag (Jadwalka Ragga)';
         const femaleStatusLabel = m.isFemale
-          ? ({ none: 'Xaalad caadi ah', pregnant: `Uur leh — ${m.pregnancyTrimesterLabel}`, breastfeeding: `Nuujinaysa — ${m.postpartumStageLabel} • ${m.birthRecoveryLabel}` }[state.femaleStatus] || 'Xaalad caadi ah')
+          ? ({ none: 'Xaalad caadi ah', firming: `Jir jilcay & Jeex-jeex — ${m.firmingFocusLabel}`, pregnant: `Uur leh — ${m.pregnancyTrimesterLabel}`, breastfeeding: `Nuujinaysa — ${m.postpartumStageLabel} • ${m.birthRecoveryLabel}` }[state.femaleStatus] || 'Xaalad caadi ah')
           : 'Ma khuseeyo (Rag)';
         const barrierLabels = (state.barriers.length ? state.barriers : ['none']).map(b => ({
           none: m.isPregnant ? 'Uur caadi ah' : (m.isBreastfeeding ? 'Soo-kabasho caadi ah' : 'Caqabad la’aan'),
@@ -6361,7 +7202,7 @@
           const avoidText = state.avoid || 'Sonkor cad, cabitaanada macaan, iyo cuntooyinka shiilan ee badan';
           const genderLabel = m.isFemale ? 'Dumar (Jadwalka Dumarka)' : 'Rag (Jadwalka Ragga)';
           const femaleStatusLabel = m.isFemale
-            ? ({ none: 'Xaalad caadi ah', pregnant: `Uur leh — ${m.pregnancyTrimesterLabel}`, breastfeeding: `Nuujinaysa — ${m.postpartumStageLabel} • ${m.birthRecoveryLabel}` }[state.femaleStatus] || 'Xaalad caadi ah')
+            ? ({ none: 'Xaalad caadi ah', firming: `Jir jilcay & Jeex-jeex — ${m.firmingFocusLabel}`, pregnant: `Uur leh — ${m.pregnancyTrimesterLabel}`, breastfeeding: `Nuujinaysa — ${m.postpartumStageLabel} • ${m.birthRecoveryLabel}` }[state.femaleStatus] || 'Xaalad caadi ah')
             : 'Ma khuseeyo (Rag)';
           const barrierLabels = (state.barriers.length ? state.barriers : ['none']).map(b => ({
             none: m.isPregnant ? 'Uur caadi ah' : (m.isBreastfeeding ? 'Soo-kabasho caadi ah' : 'Caqabad la’aan'),
@@ -6435,12 +7276,42 @@
         btn.addEventListener('click', () => {
           const dNum = parseInt(btn.getAttribute('data-book-day') || '1', 10);
           const taskKey = btn.getAttribute('data-task-key');
+          const totalEx = parseInt(btn.getAttribute('data-total-ex') || '0', 10);
           if (Number.isFinite(dNum) && taskKey) {
-            toggleDayTask(dNum, taskKey);
+            toggleDayTask(dNum, taskKey, totalEx);
             render();
           }
         });
       });
+
+      document.querySelectorAll('.tracker-exercise-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const dNum = parseInt(btn.getAttribute('data-book-day') || '1', 10);
+          const exIdx = parseInt(btn.getAttribute('data-ex-idx') || '0', 10);
+          const totalEx = parseInt(btn.getAttribute('data-total-ex') || '1', 10);
+          if (Number.isFinite(dNum) && Number.isFinite(exIdx)) {
+            toggleDayExercise(dNum, exIdx, totalEx);
+            render();
+          }
+        });
+      });
+
+      document.querySelectorAll('.fp-timer-preset-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const sec = parseInt(btn.getAttribute('data-timer-sec') || '30', 10);
+          _fpWorkoutTimer.start(sec);
+        });
+      });
+
+      const fpTimerToggleBtn = document.getElementById('fpTimerToggleBtn');
+      if (fpTimerToggleBtn) {
+        fpTimerToggleBtn.addEventListener('click', () => _fpWorkoutTimer.togglePause());
+      }
+      const fpTimerResetBtn = document.getElementById('fpTimerResetBtn');
+      if (fpTimerResetBtn) {
+        fpTimerResetBtn.addEventListener('click', () => _fpWorkoutTimer.reset());
+      }
+      _fpWorkoutTimer.syncDom();
 
       const btnWaterMinus = document.getElementById('btnWaterMinus');
       if (btnWaterMinus) {

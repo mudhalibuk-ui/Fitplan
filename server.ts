@@ -164,6 +164,37 @@ async function startServer() {
     }
   }
 
+  function sanitizeTrackerProgress(raw: unknown): Record<string, Record<string, unknown>> | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const out: Record<string, Record<string, unknown>> = {};
+    const entries = Object.entries(raw as Record<string, unknown>);
+    if (entries.length > 200) return null;
+    for (const [dayKey, val] of entries) {
+      const dayNum = parseInt(dayKey, 10);
+      if (!Number.isFinite(dayNum) || dayNum < 1 || dayNum > 180) continue;
+      if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+      const row = val as Record<string, unknown>;
+      const exDone = Array.isArray(row.exerciseDone)
+        ? row.exerciseDone.slice(0, 12).map((b) => Boolean(b))
+        : [];
+      out[String(dayNum)] = {
+        breakfast: Boolean(row.breakfast),
+        lunch: Boolean(row.lunch),
+        dinner: Boolean(row.dinner),
+        snacks: Boolean(row.snacks),
+        workout: Boolean(row.workout),
+        waterGlasses: Math.max(0, Math.min(30, Math.round(Number(row.waterGlasses) || 0))),
+        exerciseDone: exDone,
+      };
+    }
+    try {
+      if (JSON.stringify(out).length > 64000) return null;
+    } catch {
+      return null;
+    }
+    return out;
+  }
+
   function getPublicOrigin(req: Request): string {
     const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
     const proto = rawProto === 'http' ? 'http' : 'https';
@@ -995,6 +1026,41 @@ Return valid JSON only with structure:
     }
   });
 
+  // Sync live daily food, water & workout tracker records for a QR Pass holder
+  app.post('/api/passes/sync-progress', async (req, res) => {
+    try {
+      const passCode = sanitizeText(req.body?.passCode, 40).toUpperCase();
+      const sanitized = sanitizeTrackerProgress(req.body?.progress);
+      if (!passCode || !sanitized) {
+        return res.status(400).json({ success: false, message: 'Xogta diiwaanka maalinta ma saxna.' });
+      }
+      const pass = await db.get<{ pass_code: string }>('SELECT pass_code FROM plan_passes WHERE pass_code = ?', [passCode]);
+      if (!pass) {
+        return res.status(404).json({ success: false, message: 'Pass Code-ka lama helin.' });
+      }
+
+      let existingMap: Record<string, Record<string, unknown>> = {};
+      try {
+        const rawExisting = await getSetting(`progress:${pass.pass_code}`, '');
+        if (rawExisting) {
+          const parsed = JSON.parse(rawExisting);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            existingMap = parsed as Record<string, Record<string, unknown>>;
+          }
+        }
+      } catch {
+        existingMap = {};
+      }
+
+      const merged = { ...existingMap, ...sanitized };
+      await setSetting(`progress:${pass.pass_code}`, JSON.stringify(merged));
+      res.json({ success: true, savedDays: Object.keys(merged).length });
+    } catch (err) {
+      console.error('Sync progress error:', err);
+      res.status(500).json({ success: false, message: 'Kaydinta diiwaanka maalinta way fashilantay.' });
+    }
+  });
+
   // ========================
   // FITPLAN CHECK-IN & RECALIBRATION API
   // ========================
@@ -1059,10 +1125,24 @@ Return valid JSON only with structure:
         };
       });
 
+      let savedProgress: Record<string, unknown> = {};
+      try {
+        const rawProgress = await getSetting(`progress:${pass.pass_code}`, '');
+        if (rawProgress) {
+          const parsedProgress = JSON.parse(rawProgress);
+          if (parsedProgress && typeof parsedProgress === 'object' && !Array.isArray(parsedProgress)) {
+            savedProgress = parsedProgress as Record<string, unknown>;
+          }
+        }
+      } catch {
+        savedProgress = {};
+      }
+
       res.json({
         found: true,
         pass: passPayload,
         profile: parsedProfile,
+        progress: savedProgress,
         history,
       });
     } catch (err: any) {
@@ -1151,7 +1231,7 @@ A FitPlan client scanned their expiring QR pass to recalibrate their plan for th
 CLIENT BASELINE & PROGRESS:
 - Customer Name: ${pass.customer_name}
 - Gender: ${baselineProfile.gender || 'not specified'}
-- Female Status: ${baselineProfile.femaleStatus || 'none'}${baselineProfile.femaleStatus === 'pregnant' && baselineProfile.pregnancyTrimester ? ` (${baselineProfile.pregnancyTrimester === 't1' ? '1st Trimester (Bilaha 1-3)' : baselineProfile.pregnancyTrimester === 't3' ? '3rd Trimester (Bilaha 7-9)' : '2nd Trimester (Bilaha 4-6)'})` : ''}${baselineProfile.femaleStatus === 'breastfeeding' ? ` (${baselineProfile.postpartumStage || '0-6m'}, ${baselineProfile.birthRecoveryType === 'csection' ? 'C-Section Recovery' : 'Vaginal Birth'}, Core Separation: ${baselineProfile.coreSeparationConcern || 'yes'})` : ''}
+- Female Status: ${baselineProfile.femaleStatus || 'none'}${baselineProfile.femaleStatus === 'firming' ? ` (Loose Skin & Stretch Marks / Jir jilcay & Jeex-jeex — Focus: ${baselineProfile.firmingFocus || 'full_body'})` : ''}${baselineProfile.femaleStatus === 'pregnant' && baselineProfile.pregnancyTrimester ? ` (${baselineProfile.pregnancyTrimester === 't1' ? '1st Trimester (Bilaha 1-3)' : baselineProfile.pregnancyTrimester === 't3' ? '3rd Trimester (Bilaha 7-9)' : '2nd Trimester (Bilaha 4-6)'})` : ''}${baselineProfile.femaleStatus === 'breastfeeding' ? ` (${baselineProfile.postpartumStage || '0-6m'}, ${baselineProfile.birthRecoveryType === 'csection' ? 'C-Section Recovery' : 'Vaginal Birth'}, Core Separation: ${baselineProfile.coreSeparationConcern || 'yes'})` : ''}
 - Goal: ${baselineProfile.goal || pass.goal || 'general fitness'}
 - Age / Birth Year: ${baselineProfile.birthYear || 'not specified'}
 - Height (cm): ${baselineProfile.height || 'not specified'}
@@ -1173,10 +1253,11 @@ CHECK-IN DIAGNOSTIC INPUTS:
 CLINICAL RULES:
 1. If femaleStatus is 'pregnant', NEVER assign calorie deficits; respect pregnancy trimester (${baselineProfile.pregnancyTrimester || 't2'}), prioritize Folic Acid (600mcg), Iron (27mg), Calcium (1000mg), protein, hydration, strictly exclude jumping/prone/supine exercises, and explicitly advise consulting her doctor/midwife ("La tasho dhakhtarkaaga ama umulisada").
 2. If femaleStatus is 'breastfeeding', protect milk supply (never crash-diet; preserve +200 to +400 kcal for 0-6m stage), emphasize high protein (~1.65g/kg) for skin/muscle firming, extra water (+0.6-0.7L), Calcium/Iron, strictly replace crunches/sit-ups/jumping with diastasis-safe deep core recovery (diaphragmatic breathing, heel slides, pelvic tilts, glute bridges, bird-dog, Kegel) especially if C-Section or core separation is noted, and advise doctor clearance.
-3. Respect medical barriers (e.g., heart_condition -> low intensity only; knee_pain/back_pain -> joint-safe exercises).
-4. Calculate realistic daily calories, protein, carbs, fats, fiber, and water specifically recalibrated for their CURRENT weight (${currentWeightKg} kg) and the exact ${remainingDays} remaining days.
-5. Build 3 structured phases inside remainingSchedulePhases that span the exact ${remainingDays} remaining days cleanly (using Somali food options like canjeero qamadi, ukun, bariis, digaag, kalluun, hilib ari, oats, khudaar, and realistic portions).
-6. All text fields MUST be in natural, encouraging, clinically accurate Somali.`;
+3. If femaleStatus is 'firming' (loose skin / flabbiness & stretch marks — "jir jilcay & jeex-jeex"), NEVER prescribe crash diets or excessive steady-state cardio (which worsen skin laxity); use gentle recomposition or mild deficit (-160 to -300 kcal max), high protein (~1.65g/kg), Vitamin C + Zinc + Collagen-supporting foods, extra hydration, very low added sugar, topical skin moisturizing (olive oil/shea butter/Vitamin E), and structured resistance/toning workouts (glute bridges, squats, upper-arm & core firming).
+4. Respect medical barriers (e.g., heart_condition -> low intensity only; knee_pain/back_pain -> joint-safe exercises).
+5. Calculate realistic daily calories, protein, carbs, fats, fiber, and water specifically recalibrated for their CURRENT weight (${currentWeightKg} kg) and the exact ${remainingDays} remaining days.
+6. Build 3 structured phases inside remainingSchedulePhases that span the exact ${remainingDays} remaining days cleanly (using Somali food options like canjeero qamadi, ukun, bariis, digaag, kalluun, hilib ari, oats, khudaar, and realistic portions).
+7. All text fields MUST be in natural, encouraging, clinically accurate Somali.`;
 
       const aiResponse = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
