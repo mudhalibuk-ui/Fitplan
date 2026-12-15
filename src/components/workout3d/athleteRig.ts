@@ -1,221 +1,233 @@
 import * as THREE from 'three';
+import {
+  buildSculptedHumanHeadGeometry,
+  buildSkinnedLoftGeometry,
+  createRealisticSneaker,
+  createSculptedHandGroup,
+  MUSCLE_ZONE_ORDER,
+  type LoftRing,
+} from './humanMeshBuilder';
+import { createAthleteTextureSet } from './pbrTextures';
 import type { AthleteGender, MuscleGroupKey } from './types';
 
 export interface AthleteJoints {
   root: THREE.Group;
-  pelvis: THREE.Group;
-  spine: THREE.Group;
-  chest: THREE.Group;
-  neck: THREE.Group;
-  head: THREE.Group;
-  shoulderL: THREE.Group;
-  elbowL: THREE.Group;
-  wristL: THREE.Group;
-  shoulderR: THREE.Group;
-  elbowR: THREE.Group;
-  wristR: THREE.Group;
-  hipL: THREE.Group;
-  kneeL: THREE.Group;
-  ankleL: THREE.Group;
-  hipR: THREE.Group;
-  kneeR: THREE.Group;
-  ankleR: THREE.Group;
+  pelvis: THREE.Object3D;
+  spine: THREE.Object3D;
+  chest: THREE.Object3D;
+  neck: THREE.Object3D;
+  head: THREE.Object3D;
+  shoulderL: THREE.Object3D;
+  elbowL: THREE.Object3D;
+  wristL: THREE.Object3D;
+  shoulderR: THREE.Object3D;
+  elbowR: THREE.Object3D;
+  wristR: THREE.Object3D;
+  hipL: THREE.Object3D;
+  kneeL: THREE.Object3D;
+  ankleL: THREE.Object3D;
+  hipR: THREE.Object3D;
+  kneeR: THREE.Object3D;
+  ankleR: THREE.Object3D;
 }
 
 export interface AthleteRig {
   joints: AthleteJoints;
-  /** World-space contact marker Object3Ds for guaranteed floor grounding */
   contactMarkers: THREE.Object3D[];
-  /** Left & right dumbbells attached to hands */
   dumbbells: THREE.Group[];
-  /** Switch between regular athletic look and anatomical 3D muscle highlight mode */
   setMuscleHighlightMode: (enabled: boolean, activeMuscles: MuscleGroupKey[]) => void;
-  /** Toggle dumbbells visibility for resistance exercises */
   setDumbbellsVisible: (visible: boolean) => void;
-  /** Reset all joint rotations and root transform before applying a pose */
   resetPose: () => void;
-  /** Dispose all geometries and materials created by this rig */
   dispose: () => void;
-}
-
-interface TaggedMeshEntry {
-  mesh: THREE.Mesh;
-  baseMaterial: THREE.MeshStandardMaterial;
-  muscleTags: MuscleGroupKey[];
-}
-
-/**
- * Helper to create a smooth anatomical LatheGeometry along the Y axis.
- * profilePoints: array of [radius, y] pairs from bottom to top.
- */
-function createSculptedSegment(
-  profilePoints: Array<[number, number]>,
-  radialSegments = 24,
-  scaleX = 1,
-  scaleZ = 1,
-): THREE.LatheGeometry {
-  const pts = profilePoints.map(([r, y]) => new THREE.Vector2(Math.max(0.0005, r), y));
-  const geo = new THREE.LatheGeometry(pts, radialSegments);
-  if (scaleX !== 1 || scaleZ !== 1) {
-    geo.scale(scaleX, 1, scaleZ);
-  }
-  geo.computeVertexNormals();
-  return geo;
 }
 
 function createDumbbell(
   geometries: THREE.BufferGeometry[],
-  metalMat: THREE.MeshStandardMaterial,
-  rubberMat: THREE.MeshStandardMaterial,
+  metalMat: THREE.Material,
+  rubberMat: THREE.Material,
 ): THREE.Group {
   const group = new THREE.Group();
 
-  const handleGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.14, 14);
+  const handleGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.14, 14);
   handleGeo.rotateZ(Math.PI / 2);
   geometries.push(handleGeo);
   const handle = new THREE.Mesh(handleGeo, metalMat);
   handle.castShadow = true;
   group.add(handle);
 
-  const plateGeo = new THREE.CylinderGeometry(0.052, 0.052, 0.036, 8);
+  const plateGeo = new THREE.CylinderGeometry(0.050, 0.050, 0.034, 8);
   plateGeo.rotateZ(Math.PI / 2);
   geometries.push(plateGeo);
 
   const leftPlate = new THREE.Mesh(plateGeo, rubberMat);
-  leftPlate.position.x = -0.072;
+  leftPlate.position.x = -0.070;
   leftPlate.castShadow = true;
   group.add(leftPlate);
 
   const rightPlate = new THREE.Mesh(plateGeo, rubberMat);
-  rightPlate.position.x = 0.072;
+  rightPlate.position.x = 0.070;
   rightPlate.castShadow = true;
   group.add(rightPlate);
-
-  const collarGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.016, 12);
-  collarGeo.rotateZ(Math.PI / 2);
-  geometries.push(collarGeo);
-
-  const collarL = new THREE.Mesh(collarGeo, metalMat);
-  collarL.position.x = -0.048;
-  group.add(collarL);
-
-  const collarR = new THREE.Mesh(collarGeo, metalMat);
-  collarR.position.x = 0.048;
-  group.add(collarR);
 
   return group;
 }
 
-function createSneaker(
-  side: 1 | -1,
-  geometries: THREE.BufferGeometry[],
-  upperMat: THREE.MeshStandardMaterial,
-  soleMat: THREE.MeshStandardMaterial,
-  accentMat: THREE.MeshStandardMaterial,
-): THREE.Group {
-  const shoe = new THREE.Group();
+/** Anatomical contour helpers for natural human cross-sections */
+function gluteContour(theta: number): [number, number] {
+  const sinT = Math.sin(theta);
+  const cos2T = Math.cos(theta * 2);
+  // Subtle rear twin glute fullness (-Z, sinT < 0) and flat athletic front (+Z)
+  const backBoost = sinT < 0 ? 1.0 + 0.18 * (-sinT) * (0.65 - 0.35 * cos2T) : 0.92;
+  return [1.0, backBoost];
+}
 
-  // Cushioned midsole
-  const soleGeo = new THREE.BoxGeometry(0.092, 0.03, 0.245);
-  geometries.push(soleGeo);
-  const sole = new THREE.Mesh(soleGeo, soleMat);
-  sole.position.set(0, -0.055, 0.052);
-  sole.castShadow = true;
-  sole.receiveShadow = true;
-  shoe.add(sole);
+function waistContour(theta: number): [number, number] {
+  const sinT = Math.sin(theta);
+  const absCos = Math.abs(Math.cos(theta));
+  // Subtle spine groove in back (-Z) & flat athletic abdominal plane in front (+Z)
+  const spineGroove = sinT < -0.7 ? 1.0 - 0.07 * (-sinT - 0.7) / 0.3 : 1.0;
+  const frontFlat = sinT > 0.4 ? 0.96 : 1.0;
+  return [1.0 + 0.03 * absCos, spineGroove * frontFlat];
+}
 
-  // Rounded toe bumper
-  const toeSoleGeo = new THREE.CylinderGeometry(0.045, 0.046, 0.03, 16);
-  geometries.push(toeSoleGeo);
-  const toeSole = new THREE.Mesh(toeSoleGeo, soleMat);
-  toeSole.position.set(0, -0.055, 0.168);
-  toeSole.castShadow = true;
-  shoe.add(toeSole);
+function chestContour(isFemale: boolean) {
+  return (theta: number): [number, number] => {
+    const sinT = Math.sin(theta);
+    const cosT = Math.cos(theta);
+    // Natural twin chest/pectoral fullness in front (+Z) + lat/back breadth in rear (-Z)
+    let mz = 1.0;
+    if (sinT > 0.25) {
+      const twinPeak = Math.exp(-Math.pow((Math.abs(cosT) - 0.42) / 0.36, 2));
+      mz += (isFemale ? 0.22 : 0.13) * twinPeak * sinT;
+    } else if (sinT < -0.65) {
+      // Subtle vertebral spinal furrow down upper back
+      const centerBack = Math.exp(-Math.pow(cosT / 0.28, 2));
+      mz -= 0.08 * centerBack * (-sinT);
+    }
+    return [1.0, mz];
+  };
+}
 
-  // Knit upper foot body
-  const upperGeo = new THREE.CapsuleGeometry(0.043, 0.135, 8, 16);
-  upperGeo.rotateX(Math.PI / 2);
-  upperGeo.scale(1.0, 0.78, 1.0);
-  geometries.push(upperGeo);
-  const upper = new THREE.Mesh(upperGeo, upperMat);
-  upper.position.set(0, -0.026, 0.068);
-  upper.castShadow = true;
-  shoe.add(upper);
-
-  // Heel collar & teal accent stabilizer
-  const heelGeo = new THREE.CylinderGeometry(0.044, 0.046, 0.05, 16);
-  geometries.push(heelGeo);
-  const heel = new THREE.Mesh(heelGeo, upperMat);
-  heel.position.set(0, -0.02, -0.022);
-  heel.castShadow = true;
-  shoe.add(heel);
-
-  const stripeGeo = new THREE.BoxGeometry(0.095, 0.012, 0.075);
-  geometries.push(stripeGeo);
-  const stripe = new THREE.Mesh(stripeGeo, accentMat);
-  stripe.position.set(side * 0.001, -0.035, 0.01);
-  shoe.add(stripe);
-
-  return shoe;
+function limbMuscleContour(frontBulge: number, backBulge: number) {
+  return (theta: number): [number, number] => {
+    const sinT = Math.sin(theta);
+    const mz = sinT > 0 ? 1.0 + frontBulge * sinT : 1.0 + backBulge * (-sinT);
+    return [1.0, mz];
+  };
 }
 
 export function createAthleteRig(gender: AthleteGender): AthleteRig {
   const isFemale = gender === 'dumar';
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
-  const taggedMeshes: TaggedMeshEntry[] = [];
   const contactMarkers: THREE.Object3D[] = [];
+  const textures = createAthleteTextureSet(gender);
 
-  // Realistic PBR Materials
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: isFemale ? 0xc48660 : 0xbd7e58,
-    roughness: 0.56,
-    metalness: 0.02,
+  // Lifelike PBR Skin Material (soft subsurface-like sheen + micro-grain bump)
+  const skinMat = new THREE.MeshPhysicalMaterial({
+    map: textures.skinMap,
+    bumpMap: textures.skinBump,
+    bumpScale: 0.0018,
+    roughness: 0.54,
+    metalness: 0.0,
+    sheen: 0.28,
+    sheenRoughness: 0.65,
+    sheenColor: new THREE.Color(0xffe0cc),
+    clearcoat: 0.05,
+    clearcoatRoughness: 0.72,
     envMapIntensity: 0.55,
   });
 
-  const topMat = new THREE.MeshStandardMaterial({
-    color: isFemale ? 0x0f766e : 0x2b3b4e,
-    roughness: 0.82,
-    metalness: 0.02,
-    envMapIntensity: 0.4,
+  // Realistic Sculpted Head Face Material
+  const faceMat = new THREE.MeshPhysicalMaterial({
+    map: textures.faceMap,
+    bumpMap: textures.skinBump,
+    bumpScale: 0.0015,
+    roughness: 0.50,
+    metalness: 0.0,
+    sheen: 0.26,
+    sheenRoughness: 0.65,
+    sheenColor: new THREE.Color(0xffe2ce),
+    clearcoat: 0.06,
+    clearcoatRoughness: 0.68,
+    envMapIntensity: 0.55,
   });
 
-  const shortsMat = new THREE.MeshStandardMaterial({
-    color: 0x1a2433,
-    roughness: 0.85,
-    metalness: 0.02,
+  // Dri-FIT Performance Top Fabric
+  const topMat = new THREE.MeshPhysicalMaterial({
+    map: textures.topMap,
+    bumpMap: textures.fabricBump,
+    bumpScale: 0.0032,
+    roughness: 0.84,
+    metalness: 0.0,
+    sheen: 0.42,
+    sheenRoughness: 0.78,
+    sheenColor: new THREE.Color(isFemale ? 0x99f6e4 : 0x94a3b8),
     envMapIntensity: 0.35,
+  });
+
+  // Athletic Training Shorts / Leggings Fabric
+  const shortsMat = new THREE.MeshPhysicalMaterial({
+    map: textures.shortsMap,
+    bumpMap: textures.fabricBump,
+    bumpScale: 0.003,
+    roughness: 0.86,
+    metalness: 0.0,
+    sheen: 0.35,
+    sheenRoughness: 0.82,
+    sheenColor: new THREE.Color(0x64748b),
+    envMapIntensity: 0.32,
+  });
+
+  // Natural Hair Material (fine directional strands + soft natural sheen)
+  const hairMat = new THREE.MeshPhysicalMaterial({
+    map: textures.hairMap,
+    bumpMap: textures.hairBump,
+    bumpScale: 0.0045,
+    roughness: 0.56,
+    metalness: 0.04,
+    sheen: 0.45,
+    sheenRoughness: 0.52,
+    sheenColor: new THREE.Color(0x4a454f),
+    envMapIntensity: 0.65,
   });
 
   const accentMat = new THREE.MeshStandardMaterial({
     color: 0x14b8a6,
-    roughness: 0.55,
-    metalness: 0.05,
-  });
-
-  const hairMat = new THREE.MeshStandardMaterial({
-    color: 0x17171c,
-    roughness: 0.68,
-    metalness: 0.04,
+    roughness: 0.5,
+    metalness: 0.06,
   });
 
   const shoeUpperMat = new THREE.MeshStandardMaterial({
-    color: 0x2a3647,
-    roughness: 0.78,
+    map: textures.shoeMap,
+    bumpMap: textures.fabricBump,
+    bumpScale: 0.0025,
+    roughness: 0.76,
     metalness: 0.02,
   });
 
   const shoeSoleMat = new THREE.MeshStandardMaterial({
     color: 0xf1f5f9,
-    roughness: 0.46,
+    roughness: 0.44,
     metalness: 0.02,
+  });
+
+  const shoeRubberMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.78,
+    metalness: 0.04,
+  });
+
+  const sockMat = new THREE.MeshStandardMaterial({
+    color: 0xeef2f6,
+    roughness: 0.88,
+    metalness: 0.0,
   });
 
   const dumbbellMetalMat = new THREE.MeshStandardMaterial({
     color: 0xcbd5e1,
-    roughness: 0.25,
-    metalness: 0.85,
+    roughness: 0.24,
+    metalness: 0.86,
   });
 
   const dumbbellRubberMat = new THREE.MeshStandardMaterial({
@@ -224,10 +236,10 @@ export function createAthleteRig(gender: AthleteGender): AthleteRig {
     metalness: 0.08,
   });
 
-  // Materials used when 'Murqaha' (Muscle Focus) tab is active
+  // Muscle Highlight Mode materials (Murqaha tab)
   const muscleNeutralMat = new THREE.MeshStandardMaterial({
     color: 0xcbd5e1,
-    roughness: 0.48,
+    roughness: 0.46,
     metalness: 0.04,
     envMapIntensity: 0.5,
   });
@@ -235,515 +247,526 @@ export function createAthleteRig(gender: AthleteGender): AthleteRig {
   const muscleActiveMat = new THREE.MeshStandardMaterial({
     color: 0xef4444,
     emissive: 0xb91c1c,
-    emissiveIntensity: 0.38,
-    roughness: 0.36,
+    emissiveIntensity: 0.42,
+    roughness: 0.34,
     metalness: 0.06,
     envMapIntensity: 0.65,
   });
 
   materials.push(
     skinMat,
+    faceMat,
     topMat,
     shortsMat,
-    accentMat,
     hairMat,
+    accentMat,
     shoeUpperMat,
     shoeSoleMat,
+    shoeRubberMat,
+    sockMat,
     dumbbellMetalMat,
     dumbbellRubberMat,
     muscleNeutralMat,
     muscleActiveMat,
   );
 
-  const registerMesh = (
-    geo: THREE.BufferGeometry,
-    mat: THREE.MeshStandardMaterial,
-    muscleTags: MuscleGroupKey[],
-  ): THREE.Mesh => {
-    geometries.push(geo);
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    taggedMeshes.push({ mesh, baseMaterial: mat, muscleTags });
-    return mesh;
-  };
-
-  // Anthropometric dimensions (total height ~1.76m male / ~1.67m female)
-  const shoulderHalfW = isFemale ? 0.175 : 0.21;
-  const hipHalfW = isFemale ? 0.108 : 0.102;
+  // Realistic Human Proportions (~1.76m male / ~1.67m female)
+  const shoulderHalfW = isFemale ? 0.172 : 0.204;
+  const hipHalfW = isFemale ? 0.102 : 0.098;
   const thighLen = isFemale ? 0.41 : 0.43;
   const shinLen = isFemale ? 0.40 : 0.42;
   const upperArmLen = isFemale ? 0.28 : 0.30;
   const forearmLen = isFemale ? 0.25 : 0.27;
-  const hipY = thighLen + shinLen + 0.07;
+  const hipY = thighLen + shinLen + 0.072;
 
-  // Joint Hierarchy
+  // 17-Bone Anatomical Skeleton Hierarchy
   const root = new THREE.Group();
-  const pelvis = new THREE.Group();
-  pelvis.position.set(0, hipY, 0);
-  root.add(pelvis);
 
-  // Pelvis / Glutes sculpted segment
-  const pelvisGeo = createSculptedSegment(
-    [
-      [0.01, -0.075],
-      [isFemale ? 0.135 : 0.128, -0.055],
-      [isFemale ? 0.165 : 0.152, -0.005],
-      [isFemale ? 0.152 : 0.146, 0.055],
-      [isFemale ? 0.132 : 0.138, 0.105],
-      [0.01, 0.11],
-    ],
-    26,
-    1.12,
-    0.78,
-  );
-  const pelvisMesh = registerMesh(pelvisGeo, shortsMat, ['glutes', 'core']);
-  pelvis.add(pelvisMesh);
+  const bPelvis = new THREE.Bone(); // 0
+  bPelvis.position.set(0, hipY, 0);
+  root.add(bPelvis);
 
-  // Subtle sculpted glutes rear volume
-  const gluteGeo = new THREE.SphereGeometry(isFemale ? 0.088 : 0.078, 18, 16);
-  gluteGeo.scale(1.0, 0.96, 0.85);
-  geometries.push(gluteGeo);
-  const gluteL = new THREE.Mesh(gluteGeo, shortsMat);
-  gluteL.position.set(0.068, -0.018, -0.058);
-  gluteL.castShadow = true;
-  taggedMeshes.push({ mesh: gluteL, baseMaterial: shortsMat, muscleTags: ['glutes'] });
-  pelvis.add(gluteL);
+  const bSpine = new THREE.Bone(); // 1
+  bSpine.position.set(0, 0.11, 0);
+  bPelvis.add(bSpine);
 
-  const gluteR = new THREE.Mesh(gluteGeo, shortsMat);
-  gluteR.position.set(-0.068, -0.018, -0.058);
-  gluteR.castShadow = true;
-  taggedMeshes.push({ mesh: gluteR, baseMaterial: shortsMat, muscleTags: ['glutes'] });
-  pelvis.add(gluteR);
+  const bChest = new THREE.Bone(); // 2
+  bChest.position.set(0, 0.17, 0);
+  bSpine.add(bChest);
 
-  // Waistband accent ring
-  const bandGeo = new THREE.TorusGeometry(isFemale ? 0.134 : 0.14, 0.011, 10, 28);
-  bandGeo.rotateX(Math.PI / 2);
-  bandGeo.scale(1.1, 0.76, 1);
-  geometries.push(bandGeo);
-  const waistband = new THREE.Mesh(bandGeo, accentMat);
-  waistband.position.y = 0.095;
-  pelvis.add(waistband);
+  const bNeck = new THREE.Bone(); // 3
+  bNeck.position.set(0, 0.25, 0.004);
+  bChest.add(bNeck);
 
-  // Spine & Lower Torso (Core / Abs)
-  const spine = new THREE.Group();
-  spine.position.set(0, 0.095, 0);
-  pelvis.add(spine);
+  const bHead = new THREE.Bone(); // 4
+  bHead.position.set(0, 0.088, 0.006);
+  bNeck.add(bHead);
 
-  const abdomenGeo = createSculptedSegment(
-    [
-      [0.01, -0.01],
-      [isFemale ? 0.128 : 0.138, 0.01],
-      [isFemale ? 0.118 : 0.136, 0.085],
-      [isFemale ? 0.136 : 0.156, 0.17],
-      [0.01, 0.185],
-    ],
-    26,
-    1.1,
-    0.76,
-  );
-  const abdomenMesh = registerMesh(abdomenGeo, topMat, ['core', 'back']);
-  spine.add(abdomenMesh);
+  const bShoulderL = new THREE.Bone(); // 5
+  bShoulderL.position.set(shoulderHalfW, 0.212, 0);
+  bChest.add(bShoulderL);
 
-  // Upper Torso / Chest / Lats
-  const chest = new THREE.Group();
-  chest.position.set(0, 0.16, 0);
-  spine.add(chest);
+  const bElbowL = new THREE.Bone(); // 6
+  bElbowL.position.set(0, -upperArmLen, 0);
+  bShoulderL.add(bElbowL);
 
-  const chestGeo = createSculptedSegment(
-    [
-      [0.01, -0.02],
-      [isFemale ? 0.136 : 0.155, 0.01],
-      [isFemale ? 0.155 : 0.182, 0.105],
-      [isFemale ? 0.162 : 0.194, 0.19],
-      [isFemale ? 0.142 : 0.168, 0.245],
-      [0.068, 0.28],
-      [0.01, 0.285],
-    ],
-    28,
-    1.12,
-    0.72,
-  );
-  const chestMesh = registerMesh(chestGeo, topMat, ['chest', 'back']);
-  chest.add(chestMesh);
+  const bWristL = new THREE.Bone(); // 7
+  bWristL.position.set(0, -forearmLen, 0);
+  bElbowL.add(bWristL);
 
-  // Sculpted front chest definition (pec/bust contour)
-  const pecGeo = new THREE.SphereGeometry(isFemale ? 0.072 : 0.076, 18, 14);
-  pecGeo.scale(1.18, 0.88, 0.65);
-  geometries.push(pecGeo);
-  const pecL = new THREE.Mesh(pecGeo, topMat);
-  pecL.position.set(isFemale ? 0.062 : 0.072, 0.155, 0.088);
-  pecL.castShadow = true;
-  taggedMeshes.push({ mesh: pecL, baseMaterial: topMat, muscleTags: ['chest'] });
-  chest.add(pecL);
+  const bShoulderR = new THREE.Bone(); // 8
+  bShoulderR.position.set(-shoulderHalfW, 0.212, 0);
+  bChest.add(bShoulderR);
 
-  const pecR = new THREE.Mesh(pecGeo, topMat);
-  pecR.position.set(isFemale ? -0.062 : -0.072, 0.155, 0.088);
-  pecR.castShadow = true;
-  taggedMeshes.push({ mesh: pecR, baseMaterial: topMat, muscleTags: ['chest'] });
-  chest.add(pecR);
+  const bElbowR = new THREE.Bone(); // 9
+  bElbowR.position.set(0, -upperArmLen, 0);
+  bShoulderR.add(bElbowR);
 
-  // Upper back scapulae/lat contour
-  const backGeo = new THREE.SphereGeometry(isFemale ? 0.075 : 0.088, 16, 14);
-  backGeo.scale(1.22, 1.15, 0.55);
-  geometries.push(backGeo);
-  const backL = new THREE.Mesh(backGeo, topMat);
-  backL.position.set(0.068, 0.155, -0.078);
-  taggedMeshes.push({ mesh: backL, baseMaterial: topMat, muscleTags: ['back'] });
-  chest.add(backL);
+  const bWristR = new THREE.Bone(); // 10
+  bWristR.position.set(0, -forearmLen, 0);
+  bElbowR.add(bWristR);
 
-  const backR = new THREE.Mesh(backGeo, topMat);
-  backR.position.set(-0.068, 0.155, -0.078);
-  taggedMeshes.push({ mesh: backR, baseMaterial: topMat, muscleTags: ['back'] });
-  chest.add(backR);
+  const bHipL = new THREE.Bone(); // 11
+  bHipL.position.set(hipHalfW, -0.025, 0);
+  bPelvis.add(bHipL);
 
-  // Back contact marker (for supine poses like glute bridge & dead bug)
+  const bKneeL = new THREE.Bone(); // 12
+  bKneeL.position.set(0, -thighLen, 0);
+  bHipL.add(bKneeL);
+
+  const bAnkleL = new THREE.Bone(); // 13
+  bAnkleL.position.set(0, -shinLen, 0);
+  bKneeL.add(bAnkleL);
+
+  const bHipR = new THREE.Bone(); // 14
+  bHipR.position.set(-hipHalfW, -0.025, 0);
+  bPelvis.add(bHipR);
+
+  const bKneeR = new THREE.Bone(); // 15
+  bKneeR.position.set(0, -thighLen, 0);
+  bHipR.add(bKneeR);
+
+  const bAnkleR = new THREE.Bone(); // 16
+  bAnkleR.position.set(0, -shinLen, 0);
+  bKneeR.add(bAnkleR);
+
+  const bones = [
+    bPelvis,    // 0
+    bSpine,     // 1
+    bChest,     // 2
+    bNeck,      // 3
+    bHead,      // 4
+    bShoulderL, // 5
+    bElbowL,    // 6
+    bWristL,    // 7
+    bShoulderR, // 8
+    bElbowR,    // 9
+    bWristR,    // 10
+    bHipL,      // 11
+    bKneeL,     // 12
+    bAnkleL,    // 13
+    bHipR,      // 14
+    bKneeR,     // 15
+    bAnkleR,    // 16
+  ];
+
+  root.updateMatrixWorld(true);
+  const skeleton = new THREE.Skeleton(bones);
+
+  // Material array indexed by MUSCLE_ZONE_ORDER for seamless multi-zone muscle highlighting
+  const bodyMaterials: THREE.Material[] = MUSCLE_ZONE_ORDER.map(() => skinMat);
+
+  // =========================================================================
+  // 1. CONTINUOUS SCULPTED TORSO & NECK (Seamless SkinnedMesh)
+  // =========================================================================
+  const chestShape = chestContour(isFemale);
+  const torsoRings: LoftRing[] = [
+    { cx: 0, cy: hipY - 0.088, cz: -0.005, rx: isFemale ? 0.135 : 0.132, rz: 0.088, shapeFn: gluteContour, b0: 0, w0: 1.0, muscleZone: 'glutes' },
+    { cx: 0, cy: hipY - 0.028, cz: -0.008, rx: isFemale ? 0.172 : 0.158, rz: isFemale ? 0.116 : 0.108, shapeFn: gluteContour, b0: 0, w0: 1.0, muscleZone: 'glutes' },
+    { cx: 0, cy: hipY + 0.042, cz: -0.002, rx: isFemale ? 0.154 : 0.152, rz: 0.105, shapeFn: gluteContour, b0: 0, w0: 0.85, b1: 1, w1: 0.15, muscleZone: 'glutes' },
+    { cx: 0, cy: hipY + 0.108, cz: 0.002, rx: isFemale ? 0.130 : 0.144, rz: isFemale ? 0.094 : 0.102, shapeFn: waistContour, b0: 0, w0: 0.35, b1: 1, w1: 0.65, muscleZone: 'core' },
+    { cx: 0, cy: hipY + 0.175, cz: 0.004, rx: isFemale ? 0.126 : 0.146, rz: isFemale ? 0.095 : 0.105, shapeFn: waistContour, b0: 1, w0: 0.85, b1: 2, w1: 0.15, muscleZone: 'core' },
+    { cx: 0, cy: hipY + 0.255, cz: 0.005, rx: isFemale ? 0.144 : 0.168, rz: isFemale ? 0.106 : 0.114, shapeFn: waistContour, b0: 1, w0: 0.30, b1: 2, w1: 0.70, muscleZone: 'core' },
+    { cx: 0, cy: hipY + 0.345, cz: 0.006, rx: isFemale ? 0.162 : 0.190, rz: isFemale ? 0.118 : 0.122, shapeFn: chestShape, b0: 2, w0: 1.0, muscleZone: 'chest' },
+    { cx: 0, cy: hipY + 0.432, cz: 0.004, rx: isFemale ? 0.168 : 0.200, rz: isFemale ? 0.112 : 0.120, shapeFn: chestShape, b0: 2, w0: 1.0, muscleZone: 'chest' },
+    { cx: 0, cy: hipY + 0.492, cz: 0.002, rx: isFemale ? 0.138 : 0.162, rz: 0.088, b0: 2, w0: 0.85, b1: 3, w1: 0.15, muscleZone: 'shoulders' },
+    { cx: 0, cy: hipY + 0.532, cz: 0.004, rx: isFemale ? 0.056 : 0.066, rz: isFemale ? 0.054 : 0.062, b0: 2, w0: 0.35, b1: 3, w1: 0.65, muscleZone: 'none' },
+    { cx: 0, cy: hipY + 0.585, cz: 0.006, rx: isFemale ? 0.048 : 0.055, rz: isFemale ? 0.049 : 0.056, b0: 3, w0: 0.75, b1: 4, w1: 0.25, muscleZone: 'none' },
+    { cx: 0, cy: hipY + 0.635, cz: 0.008, rx: isFemale ? 0.046 : 0.052, rz: isFemale ? 0.048 : 0.054, b0: 4, w0: 1.0, muscleZone: 'none' },
+  ];
+
+  const torsoGeo = buildSkinnedLoftGeometry(torsoRings, 32, true, true, true);
+  geometries.push(torsoGeo);
+  const torsoMesh = new THREE.SkinnedMesh(torsoGeo, bodyMaterials);
+  torsoMesh.castShadow = true;
+  torsoMesh.receiveShadow = true;
+  torsoMesh.frustumCulled = false;
+  torsoMesh.bind(skeleton);
+  root.add(torsoMesh);
+
+  // =========================================================================
+  // 2. CONTINUOUS SEAMLESS ARMS (Left & Right SkinnedMeshes)
+  // =========================================================================
+  const buildSkinnedArm = (side: 1 | -1) => {
+    const shIdx = side === 1 ? 5 : 8;
+    const elIdx = side === 1 ? 6 : 9;
+    const wrIdx = side === 1 ? 7 : 10;
+    const shY = hipY + 0.492;
+    const elY = shY - upperArmLen;
+    const wrY = elY - forearmLen;
+    const cx = side * shoulderHalfW;
+    const armScale = isFemale ? 0.86 : 1.0;
+
+    const armRings: LoftRing[] = [
+      // Anchored smoothly into shoulder cavity (zero gap at any shoulder angle!)
+      { cx: cx - side * 0.036, cy: shY + 0.046, cz: 0, rx: 0.054 * armScale, rz: 0.056 * armScale, b0: 2, w0: 0.70, b1: shIdx, w1: 0.30, muscleZone: 'shoulders' },
+      { cx: cx - side * 0.008, cy: shY + 0.012, cz: 0, rx: 0.062 * armScale, rz: 0.060 * armScale, b0: 2, w0: 0.30, b1: shIdx, w1: 0.70, muscleZone: 'shoulders' },
+      { cx, cy: shY - 0.055, cz: 0, rx: 0.052 * armScale, rz: 0.055 * armScale, shapeFn: limbMuscleContour(0.08, 0.10), b0: shIdx, w0: 1.0, muscleZone: 'shoulders' },
+      { cx, cy: shY - upperArmLen * 0.45, cz: 0, rx: 0.048 * armScale, rz: 0.054 * armScale, shapeFn: limbMuscleContour(0.14, 0.10), b0: shIdx, w0: 1.0, muscleZone: 'arms' },
+      { cx, cy: shY - upperArmLen * 0.80, cz: 0, rx: 0.041 * armScale, rz: 0.044 * armScale, b0: shIdx, w0: 0.85, b1: elIdx, w1: 0.15, muscleZone: 'arms' },
+      // Smooth continuous elbow joint (zero ball seam!)
+      { cx, cy: elY, cz: -0.002, rx: 0.038 * armScale, rz: 0.041 * armScale, b0: shIdx, w0: 0.50, b1: elIdx, w1: 0.50, muscleZone: 'arms' },
+      { cx, cy: elY - forearmLen * 0.22, cz: 0.003, rx: 0.042 * armScale, rz: 0.044 * armScale, shapeFn: limbMuscleContour(0.08, 0.05), b0: shIdx, w0: 0.15, b1: elIdx, w1: 0.85, muscleZone: 'arms' },
+      { cx, cy: elY - forearmLen * 0.58, cz: 0.002, rx: 0.034 * armScale, rz: 0.036 * armScale, b0: elIdx, w0: 1.0, muscleZone: 'arms' },
+      { cx, cy: wrY + 0.018, cz: 0.002, rx: 0.025 * armScale, rz: 0.031 * armScale, b0: elIdx, w0: 0.55, b1: wrIdx, w1: 0.45, muscleZone: 'arms' },
+      { cx, cy: wrY - 0.015, cz: 0.003, rx: 0.021 * armScale, rz: 0.029 * armScale, b0: wrIdx, w0: 1.0, muscleZone: 'none' },
+    ];
+
+    const geo = buildSkinnedLoftGeometry(armRings, 22, false, true, true);
+    geometries.push(geo);
+    const mesh = new THREE.SkinnedMesh(geo, bodyMaterials);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    mesh.bind(skeleton);
+    root.add(mesh);
+    return armRings;
+  };
+
+  const armLRings = buildSkinnedArm(1);
+  const armRRings = buildSkinnedArm(-1);
+
+  // =========================================================================
+  // 3. CONTINUOUS SEAMLESS LEGS (Left & Right SkinnedMeshes)
+  // =========================================================================
+  const buildSkinnedLeg = (side: 1 | -1) => {
+    const hipIdx = side === 1 ? 11 : 14;
+    const knIdx = side === 1 ? 12 : 15;
+    const anIdx = side === 1 ? 13 : 16;
+    const hY = hipY - 0.025;
+    const kY = hY - thighLen;
+    const aY = kY - shinLen;
+    const cx = side * hipHalfW;
+    const legScale = isFemale ? 0.94 : 1.0;
+
+    const legRings: LoftRing[] = [
+      // Embedded smoothly into pelvis/glute mass
+      { cx: cx - side * 0.014, cy: hY + 0.055, cz: -0.006, rx: 0.088 * legScale, rz: 0.094 * legScale, b0: 0, w0: 0.72, b1: hipIdx, w1: 0.28, muscleZone: 'glutes' },
+      { cx, cy: hY - 0.015, cz: -0.004, rx: 0.086 * legScale, rz: 0.094 * legScale, shapeFn: limbMuscleContour(0.08, 0.14), b0: 0, w0: 0.32, b1: hipIdx, w1: 0.68, muscleZone: 'quads' },
+      { cx, cy: hY - thighLen * 0.34, cz: 0.004, rx: 0.080 * legScale, rz: 0.086 * legScale, shapeFn: limbMuscleContour(0.14, 0.10), b0: hipIdx, w0: 1.0, muscleZone: 'quads' },
+      { cx, cy: hY - thighLen * 0.72, cz: 0.004, rx: 0.065 * legScale, rz: 0.069 * legScale, shapeFn: limbMuscleContour(0.09, 0.05), b0: hipIdx, w0: 0.85, b1: knIdx, w1: 0.15, muscleZone: 'quads' },
+      // Smooth continuous knee joint with subtle patella contour
+      { cx, cy: kY, cz: 0.006, rx: 0.054 * legScale, rz: 0.058 * legScale, shapeFn: limbMuscleContour(0.10, -0.04), b0: hipIdx, w0: 0.50, b1: knIdx, w1: 0.50, muscleZone: 'quads' },
+      // Anatomical gastrocnemius calf contour
+      { cx, cy: kY - shinLen * 0.26, cz: -0.006, rx: 0.058 * legScale, rz: 0.062 * legScale, shapeFn: limbMuscleContour(0.02, 0.18), b0: hipIdx, w0: 0.10, b1: knIdx, w1: 0.90, muscleZone: 'calves' },
+      { cx, cy: kY - shinLen * 0.54, cz: -0.004, rx: 0.047 * legScale, rz: 0.050 * legScale, shapeFn: limbMuscleContour(0.0, 0.12), b0: knIdx, w0: 1.0, muscleZone: 'calves' },
+      { cx, cy: aY + 0.032, cz: 0, rx: 0.036 * legScale, rz: 0.040 * legScale, b0: knIdx, w0: 0.65, b1: anIdx, w1: 0.35, muscleZone: 'calves' },
+      { cx, cy: aY - 0.012, cz: 0.004, rx: 0.035 * legScale, rz: 0.042 * legScale, b0: anIdx, w0: 1.0, muscleZone: 'none' },
+    ];
+
+    const geo = buildSkinnedLoftGeometry(legRings, 24, false, true, true);
+    geometries.push(geo);
+    const mesh = new THREE.SkinnedMesh(geo, bodyMaterials);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    mesh.bind(skeleton);
+    root.add(mesh);
+    return legRings;
+  };
+
+  const legLRings = buildSkinnedLeg(1);
+  const legRRings = buildSkinnedLeg(-1);
+
+  // =========================================================================
+  // 4. FITTED SKINNED SPORTSWEAR (Moves seamlessly with skeleton!)
+  // =========================================================================
+  const clothingMeshes: THREE.Object3D[] = [];
+  const offsetRings = (rings: LoftRing[], dr: number): LoftRing[] =>
+    rings.map((r) => ({ ...r, rx: r.rx + dr, rz: r.rz + dr, muscleZone: 'none' as const }));
+
+  // Athletic Dri-FIT Top (from waist/hip up to collarbone)
+  const topRings = offsetRings(torsoRings.slice(2, 9), 0.0065);
+  const topGeo = buildSkinnedLoftGeometry(topRings, 32, false, false, false);
+  geometries.push(topGeo);
+  const topMesh = new THREE.SkinnedMesh(topGeo, topMat);
+  topMesh.castShadow = true;
+  topMesh.receiveShadow = true;
+  topMesh.frustumCulled = false;
+  topMesh.bind(skeleton);
+  root.add(topMesh);
+  clothingMeshes.push(topMesh);
+
+  // Ribbed athletic neckline trim
+  const collarGeo = new THREE.TorusGeometry(isFemale ? 0.072 : 0.080, 0.009, 10, 28);
+  collarGeo.rotateX(Math.PI / 2 + 0.14);
+  geometries.push(collarGeo);
+  const collar = new THREE.Mesh(collarGeo, topMat);
+  collar.position.set(0, 0.228, 0.008);
+  bChest.add(collar);
+  clothingMeshes.push(collar);
+
+  // Fitted short T-shirt sleeves for male athlete
+  if (!isFemale) {
+    for (const armR of [armLRings, armRRings]) {
+      const sleeveRings = offsetRings(armR.slice(0, 4), 0.007);
+      const sleeveGeo = buildSkinnedLoftGeometry(sleeveRings, 22, false, false, false);
+      geometries.push(sleeveGeo);
+      const sleeveMesh = new THREE.SkinnedMesh(sleeveGeo, topMat);
+      sleeveMesh.castShadow = true;
+      sleeveMesh.frustumCulled = false;
+      sleeveMesh.bind(skeleton);
+      root.add(sleeveMesh);
+      clothingMeshes.push(sleeveMesh);
+    }
+  }
+
+  // Training Shorts (male) or Full Athletic Leggings (female)
+  const pelvisClothRings = offsetRings(torsoRings.slice(0, 4), 0.0075);
+  const pelvisClothGeo = buildSkinnedLoftGeometry(pelvisClothRings, 32, false, true, false);
+  geometries.push(pelvisClothGeo);
+  const pelvisCloth = new THREE.SkinnedMesh(pelvisClothGeo, shortsMat);
+  pelvisCloth.castShadow = true;
+  pelvisCloth.receiveShadow = true;
+  pelvisCloth.frustumCulled = false;
+  pelvisCloth.bind(skeleton);
+  root.add(pelvisCloth);
+  clothingMeshes.push(pelvisCloth);
+
+  // Athletic waistband with subtle teal trim
+  const waistBandGeo = new THREE.TorusGeometry(isFemale ? 0.138 : 0.146, 0.011, 10, 32);
+  waistBandGeo.rotateX(Math.PI / 2);
+  waistBandGeo.scale(1.04, 0.72, 1.0);
+  geometries.push(waistBandGeo);
+  const waistBand = new THREE.Mesh(waistBandGeo, accentMat);
+  waistBand.position.set(0, 0.092, 0.002);
+  bPelvis.add(waistBand);
+  clothingMeshes.push(waistBand);
+
+  const legClothEndIdx = isFemale ? 8 : 4; // Leggings go to ankle; shorts end above knee
+  for (const legR of [legLRings, legRRings]) {
+    const legClothRings = offsetRings(legR.slice(0, legClothEndIdx), isFemale ? 0.0055 : 0.0095);
+    const legClothGeo = buildSkinnedLoftGeometry(legClothRings, 24, false, false, false);
+    geometries.push(legClothGeo);
+    const legCloth = new THREE.SkinnedMesh(legClothGeo, shortsMat);
+    legCloth.castShadow = true;
+    legCloth.receiveShadow = true;
+    legCloth.frustumCulled = false;
+    legCloth.bind(skeleton);
+    root.add(legCloth);
+    clothingMeshes.push(legCloth);
+  }
+
+  // =========================================================================
+  // 5. SCULPTED LIFELIKE HUMAN HEAD, EARS & LAYERED HAIR
+  // =========================================================================
+  const headGeo = buildSculptedHumanHeadGeometry(isFemale);
+  geometries.push(headGeo);
+  const headMesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material> = new THREE.Mesh(headGeo, faceMat);
+  headMesh.castShadow = true;
+  headMesh.receiveShadow = true;
+  bHead.add(headMesh);
+
+  // Realistic anatomical ears
+  const earGeo = new THREE.SphereGeometry(0.019, 12, 12);
+  earGeo.scale(0.36, 1.28, 0.76);
+  geometries.push(earGeo);
+  const earL: THREE.Mesh<THREE.BufferGeometry, THREE.Material> = new THREE.Mesh(earGeo, skinMat);
+  earL.position.set(isFemale ? 0.084 : 0.088, 0.104, -0.006);
+  earL.rotation.y = -0.18;
+  bHead.add(earL);
+
+  const earR: THREE.Mesh<THREE.BufferGeometry, THREE.Material> = new THREE.Mesh(earGeo, skinMat);
+  earR.position.set(isFemale ? -0.084 : -0.088, 0.104, -0.006);
+  earR.rotation.y = 0.18;
+  bHead.add(earR);
+
+  // Sculpted 3D athletic hair crown (conforms closely to cranium, zero helmet look)
+  const hairCrownGeo = new THREE.SphereGeometry(0.106, 28, 22, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  hairCrownGeo.scale(isFemale ? 0.87 : 0.90, 1.13, 1.07);
+  geometries.push(hairCrownGeo);
+  const hairCrown = new THREE.Mesh(hairCrownGeo, hairMat);
+  hairCrown.position.set(0, 0.114, -0.006);
+  hairCrown.rotation.x = -0.22;
+  hairCrown.castShadow = true;
+  bHead.add(hairCrown);
+
+  if (isFemale) {
+    // Sleek sculpted athletic ponytail & hair tie
+    const tieGeo = new THREE.TorusGeometry(0.025, 0.007, 10, 20);
+    geometries.push(tieGeo);
+    const tie = new THREE.Mesh(tieGeo, accentMat);
+    tie.position.set(0, 0.145, -0.105);
+    tie.rotation.x = 0.35;
+    bHead.add(tie);
+
+    const ponyCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.145, -0.105),
+      new THREE.Vector3(0, 0.125, -0.145),
+      new THREE.Vector3(0, 0.065, -0.165),
+      new THREE.Vector3(0, -0.005, -0.155),
+    ]);
+    const ponyGeo = new THREE.TubeGeometry(ponyCurve, 18, 0.026, 14, false);
+    // Taper ponytail smoothly toward tip
+    const pPos = ponyGeo.attributes.position;
+    for (let i = 0; i < pPos.count; i++) {
+      const py = pPos.getY(i);
+      const t = THREE.MathUtils.clamp((0.145 - py) / 0.16, 0, 1);
+      const factor = 1.0 - 0.52 * t * t;
+      pPos.setX(i, pPos.getX(i) * factor);
+    }
+    ponyGeo.computeVertexNormals();
+    geometries.push(ponyGeo);
+    const pony = new THREE.Mesh(ponyGeo, hairMat);
+    pony.castShadow = true;
+    bHead.add(pony);
+  } else {
+    // Clean short athletic tapered fade crown volume
+    const fadeTopGeo = new THREE.SphereGeometry(0.088, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.44);
+    fadeTopGeo.scale(0.86, 0.65, 1.05);
+    geometries.push(fadeTopGeo);
+    const fadeTop = new THREE.Mesh(fadeTopGeo, hairMat);
+    fadeTop.position.set(0, 0.178, 0.002);
+    fadeTop.castShadow = true;
+    bHead.add(fadeTop);
+  }
+
+  // =========================================================================
+  // 6. SCULPTED HANDS, ATHLETIC SNEAKERS, DUMBBELLS & GROUNDING MARKERS
+  // =========================================================================
+  const handL = createSculptedHandGroup(1, isFemale, skinMat, geometries);
+  bWristL.add(handL);
+  const handR = createSculptedHandGroup(-1, isFemale, skinMat, geometries);
+  bWristR.add(handR);
+
+  const dumbbells: THREE.Group[] = [];
+  for (const wBone of [bWristL, bWristR]) {
+    const db = createDumbbell(geometries, dumbbellMetalMat, dumbbellRubberMat);
+    db.position.set(0, -0.052, 0.016);
+    db.visible = false;
+    wBone.add(db);
+    dumbbells.push(db);
+
+    const handMarker = new THREE.Object3D();
+    handMarker.position.set(0, -0.088, 0.01);
+    wBone.add(handMarker);
+    contactMarkers.push(handMarker);
+  }
+
+  // Athletic crew socks & sculpted sneakers
+  const sockGeo = new THREE.CylinderGeometry(0.039, 0.037, 0.068, 18);
+  geometries.push(sockGeo);
+
+  for (const [side, anBone, knBone] of [
+    [1 as const, bAnkleL, bKneeL],
+    [-1 as const, bAnkleR, bKneeR],
+  ] as const) {
+    const sock = new THREE.Mesh(sockGeo, sockMat);
+    sock.position.set(0, -shinLen + 0.030, 0);
+    knBone.add(sock);
+    clothingMeshes.push(sock);
+
+    const sneaker = createRealisticSneaker(
+      side,
+      isFemale,
+      shoeUpperMat,
+      shoeSoleMat,
+      shoeRubberMat,
+      accentMat,
+      geometries,
+    );
+    anBone.add(sneaker);
+
+    const heelMarker = new THREE.Object3D();
+    heelMarker.position.set(0, -0.072, -0.055);
+    anBone.add(heelMarker);
+    contactMarkers.push(heelMarker);
+
+    const toeMarker = new THREE.Object3D();
+    toeMarker.position.set(0, -0.072, 0.185);
+    anBone.add(toeMarker);
+    contactMarkers.push(toeMarker);
+
+    const kneeMarker = new THREE.Object3D();
+    kneeMarker.position.set(0, -0.032, 0.056);
+    knBone.add(kneeMarker);
+    contactMarkers.push(kneeMarker);
+  }
+
+  // Elbow & back grounding markers (for plank, glute bridge, dead bug)
+  for (const elBone of [bElbowL, bElbowR]) {
+    const elMarker = new THREE.Object3D();
+    elMarker.position.set(0, -0.02, -0.042);
+    elBone.add(elMarker);
+    contactMarkers.push(elMarker);
+  }
+
   const upperBackMarker = new THREE.Object3D();
-  upperBackMarker.position.set(0, 0.16, -0.13);
-  chest.add(upperBackMarker);
+  upperBackMarker.position.set(0, 0.14, -0.125);
+  bChest.add(upperBackMarker);
   contactMarkers.push(upperBackMarker);
 
   const pelvisBackMarker = new THREE.Object3D();
   pelvisBackMarker.position.set(0, -0.02, -0.125);
-  pelvis.add(pelvisBackMarker);
+  bPelvis.add(pelvisBackMarker);
   contactMarkers.push(pelvisBackMarker);
-
-  // Neck & Head
-  const neck = new THREE.Group();
-  neck.position.set(0, 0.275, 0.005);
-  chest.add(neck);
-
-  const neckGeo = new THREE.CylinderGeometry(0.048, 0.056, 0.095, 18);
-  const neckMesh = registerMesh(neckGeo, skinMat, []);
-  neckMesh.position.y = 0.038;
-  neck.add(neckMesh);
-
-  const head = new THREE.Group();
-  head.position.set(0, 0.095, 0.008);
-  neck.add(head);
-
-  // Sculpted head cranium + jaw
-  const headGeo = createSculptedSegment(
-    [
-      [0.005, -0.015],
-      [0.052, 0.005],
-      [0.074, 0.045],
-      [0.086, 0.10],
-      [0.088, 0.155],
-      [0.074, 0.20],
-      [0.042, 0.222],
-      [0.004, 0.228],
-    ],
-    24,
-    0.94,
-    1.08,
-  );
-  const headMesh = registerMesh(headGeo, skinMat, []);
-  head.add(headMesh);
-
-  // Subtle nose bridge & ears so camera orientation is instantly readable
-  const noseGeo = new THREE.ConeGeometry(0.014, 0.036, 10);
-  noseGeo.rotateX(Math.PI / 2.2);
-  geometries.push(noseGeo);
-  const nose = new THREE.Mesh(noseGeo, skinMat);
-  nose.position.set(0, 0.095, 0.095);
-  head.add(nose);
-
-  const earGeo = new THREE.SphereGeometry(0.018, 10, 10);
-  earGeo.scale(0.45, 1.15, 0.72);
-  geometries.push(earGeo);
-  const earL = new THREE.Mesh(earGeo, skinMat);
-  earL.position.set(0.082, 0.105, -0.005);
-  head.add(earL);
-  const earR = new THREE.Mesh(earGeo, skinMat);
-  earR.position.set(-0.082, 0.105, -0.005);
-  head.add(earR);
-
-  // Sculpted athletic hair
-  const hairCapGeo = new THREE.SphereGeometry(0.091, 22, 18, 0, Math.PI * 2, 0, Math.PI * 0.62);
-  hairCapGeo.scale(0.95, 1.08, 1.1);
-  geometries.push(hairCapGeo);
-  const hairCap = new THREE.Mesh(hairCapGeo, hairMat);
-  hairCap.position.set(0, 0.128, -0.008);
-  hairCap.rotation.x = -0.22;
-  hairCap.castShadow = true;
-  head.add(hairCap);
-
-  if (isFemale) {
-    // Sleek athletic ponytail bun
-    const bunGeo = new THREE.SphereGeometry(0.048, 16, 14);
-    geometries.push(bunGeo);
-    const bun = new THREE.Mesh(bunGeo, hairMat);
-    bun.position.set(0, 0.152, -0.108);
-    bun.castShadow = true;
-    head.add(bun);
-
-    const bandTieGeo = new THREE.TorusGeometry(0.032, 0.008, 8, 18);
-    geometries.push(bandTieGeo);
-    const bandTie = new THREE.Mesh(bandTieGeo, accentMat);
-    bandTie.position.set(0, 0.145, -0.086);
-    bandTie.rotation.x = 0.25;
-    head.add(bandTie);
-  }
-
-  // Helper to build Left / Right Arm
-  const dumbbells: THREE.Group[] = [];
-  const buildArm = (side: 1 | -1) => {
-    const shoulder = new THREE.Group();
-    shoulder.position.set(side * shoulderHalfW, 0.228, 0.0);
-    chest.add(shoulder);
-
-    // Deltoid shoulder cap
-    const deltGeo = new THREE.SphereGeometry(isFemale ? 0.056 : 0.065, 18, 16);
-    deltGeo.scale(0.95, 1.06, 0.96);
-    const delt = registerMesh(deltGeo, isFemale ? skinMat : topMat, ['shoulders']);
-    delt.position.set(0, -0.008, 0);
-    shoulder.add(delt);
-
-    // Sculpted upper arm (biceps + triceps)
-    const upperArmGeo = createSculptedSegment(
-      [
-        [0.01, -upperArmLen - 0.015],
-        [isFemale ? 0.036 : 0.042, -upperArmLen],
-        [isFemale ? 0.042 : 0.050, -upperArmLen * 0.55],
-        [isFemale ? 0.045 : 0.055, -upperArmLen * 0.28],
-        [isFemale ? 0.044 : 0.052, -0.01],
-        [0.01, 0.01],
-      ],
-      20,
-      0.95,
-      1.04,
-    );
-    const upperArm = registerMesh(upperArmGeo, skinMat, ['arms']);
-    shoulder.add(upperArm);
-
-    // Short sleeve cap for male T-shirt
-    if (!isFemale) {
-      const sleeveGeo = new THREE.CylinderGeometry(0.057, 0.052, 0.115, 18);
-      const sleeve = registerMesh(sleeveGeo, topMat, ['shoulders']);
-      sleeve.position.y = -0.055;
-      shoulder.add(sleeve);
-    }
-
-    // Elbow joint
-    const elbow = new THREE.Group();
-    elbow.position.set(0, -upperArmLen, 0);
-    shoulder.add(elbow);
-
-    const elbowCapGeo = new THREE.SphereGeometry(isFemale ? 0.035 : 0.041, 14, 12);
-    const elbowCap = registerMesh(elbowCapGeo, skinMat, ['arms']);
-    elbow.add(elbowCap);
-
-    // Elbow ground marker (for forearm plank!)
-    const elbowFloorMarker = new THREE.Object3D();
-    elbowFloorMarker.position.set(0, -0.02, -0.04);
-    elbow.add(elbowFloorMarker);
-    contactMarkers.push(elbowFloorMarker);
-
-    // Sculpted forearm
-    const forearmGeo = createSculptedSegment(
-      [
-        [0.01, -forearmLen - 0.01],
-        [isFemale ? 0.024 : 0.028, -forearmLen],
-        [isFemale ? 0.032 : 0.038, -forearmLen * 0.45],
-        [isFemale ? 0.037 : 0.044, -forearmLen * 0.18],
-        [isFemale ? 0.034 : 0.040, 0.0],
-      ],
-      18,
-      0.94,
-      1.04,
-    );
-    const forearm = registerMesh(forearmGeo, skinMat, ['arms']);
-    elbow.add(forearm);
-
-    // Wrist & Hand
-    const wrist = new THREE.Group();
-    wrist.position.set(0, -forearmLen, 0);
-    elbow.add(wrist);
-
-    const handGeo = new THREE.CapsuleGeometry(isFemale ? 0.023 : 0.027, 0.048, 8, 12);
-    handGeo.scale(0.65, 1.0, 1.15);
-    const hand = registerMesh(handGeo, skinMat, ['arms']);
-    hand.position.set(0, -0.042, 0.008);
-    wrist.add(hand);
-
-    // Hand contact marker (for push-ups & bird-dog)
-    const handMarker = new THREE.Object3D();
-    handMarker.position.set(0, -0.075, 0.01);
-    wrist.add(handMarker);
-    contactMarkers.push(handMarker);
-
-    // Attach sleek studio dumbbell (hidden unless resistance exercise)
-    const db = createDumbbell(geometries, dumbbellMetalMat, dumbbellRubberMat);
-    db.position.set(0, -0.048, 0.018);
-    db.visible = false;
-    wrist.add(db);
-    dumbbells.push(db);
-
-    return { shoulder, elbow, wrist };
-  };
-
-  const armL = buildArm(1);
-  const armR = buildArm(-1);
-
-  // Helper to build Left / Right Leg
-  const buildLeg = (side: 1 | -1) => {
-    const hip = new THREE.Group();
-    hip.position.set(side * hipHalfW, -0.03, 0);
-    pelvis.add(hip);
-
-    // Upper thigh (quads + hamstrings)
-    const thighGeo = createSculptedSegment(
-      [
-        [0.01, -thighLen - 0.015],
-        [isFemale ? 0.056 : 0.060, -thighLen],
-        [isFemale ? 0.070 : 0.076, -thighLen * 0.52],
-        [isFemale ? 0.082 : 0.086, -thighLen * 0.22],
-        [isFemale ? 0.084 : 0.085, 0.0],
-        [0.01, 0.02],
-      ],
-      22,
-      0.98,
-      1.06,
-    );
-    const thighMat = isFemale ? shortsMat : skinMat;
-    const thigh = registerMesh(thighGeo, thighMat, ['quads', 'legs']);
-    hip.add(thigh);
-
-    // Athletic shorts leg sleeve for male
-    if (!isFemale) {
-      const shortLegGeo = createSculptedSegment(
-        [
-          [0.080, -thighLen * 0.62],
-          [0.086, -thighLen * 0.3],
-          [0.090, 0.0],
-        ],
-        20,
-        1.01,
-        1.08,
-      );
-      const shortLeg = registerMesh(shortLegGeo, shortsMat, ['quads', 'glutes', 'legs']);
-      hip.add(shortLeg);
-
-      // Teal side trim stripe on shorts
-      const trimGeo = new THREE.BoxGeometry(0.012, thighLen * 0.56, 0.018);
-      geometries.push(trimGeo);
-      const trim = new THREE.Mesh(trimGeo, accentMat);
-      trim.position.set(side * 0.088, -thighLen * 0.31, 0);
-      hip.add(trim);
-    }
-
-    // Knee joint
-    const knee = new THREE.Group();
-    knee.position.set(0, -thighLen, 0);
-    hip.add(knee);
-
-    const kneeCapGeo = new THREE.SphereGeometry(isFemale ? 0.054 : 0.058, 16, 14);
-    const kneeCap = registerMesh(kneeCapGeo, isFemale ? shortsMat : skinMat, ['quads', 'legs']);
-    knee.add(kneeCap);
-
-    // Knee ground marker (for bird-dog / lunges)
-    const kneeMarker = new THREE.Object3D();
-    kneeMarker.position.set(0, -0.03, 0.055);
-    knee.add(kneeMarker);
-    contactMarkers.push(kneeMarker);
-
-    // Sculpted Shin & Calf
-    const shinGeo = createSculptedSegment(
-      [
-        [0.01, -shinLen - 0.01],
-        [isFemale ? 0.035 : 0.039, -shinLen],
-        [isFemale ? 0.044 : 0.048, -shinLen * 0.62],
-        [isFemale ? 0.056 : 0.062, -shinLen * 0.30],
-        [isFemale ? 0.052 : 0.056, -0.02],
-        [0.01, 0.01],
-      ],
-      20,
-      0.96,
-      1.06,
-    );
-    const shinMat = isFemale ? shortsMat : skinMat;
-    const shin = registerMesh(shinGeo, shinMat, ['calves', 'legs']);
-    knee.add(shin);
-
-    // Athletic sock cuff
-    const sockGeo = new THREE.CylinderGeometry(0.042, 0.040, 0.065, 16);
-    geometries.push(sockGeo);
-    const sock = new THREE.Mesh(sockGeo, shoeSoleMat);
-    sock.position.y = -shinLen + 0.025;
-    knee.add(sock);
-
-    // Ankle & Sneaker
-    const ankle = new THREE.Group();
-    ankle.position.set(0, -shinLen, 0);
-    knee.add(ankle);
-
-    const sneaker = createSneaker(side, geometries, shoeUpperMat, shoeSoleMat, accentMat);
-    ankle.add(sneaker);
-
-    // Heel and Toe ground markers (ensures flat soles sit perfectly at y=0)
-    const heelMarker = new THREE.Object3D();
-    heelMarker.position.set(0, -0.070, -0.065);
-    ankle.add(heelMarker);
-    contactMarkers.push(heelMarker);
-
-    const toeMarker = new THREE.Object3D();
-    toeMarker.position.set(0, -0.070, 0.195);
-    ankle.add(toeMarker);
-    contactMarkers.push(toeMarker);
-
-    return { hip, knee, ankle };
-  };
-
-  const legL = buildLeg(1);
-  const legR = buildLeg(-1);
 
   const joints: AthleteJoints = {
     root,
-    pelvis,
-    spine,
-    chest,
-    neck,
-    head,
-    shoulderL: armL.shoulder,
-    elbowL: armL.elbow,
-    wristL: armL.wrist,
-    shoulderR: armR.shoulder,
-    elbowR: armR.elbow,
-    wristR: armR.wrist,
-    hipL: legL.hip,
-    kneeL: legL.knee,
-    ankleL: legL.ankle,
-    hipR: legR.hip,
-    kneeR: legR.knee,
-    ankleR: legR.ankle,
+    pelvis: bPelvis,
+    spine: bSpine,
+    chest: bChest,
+    neck: bNeck,
+    head: bHead,
+    shoulderL: bShoulderL,
+    elbowL: bElbowL,
+    wristL: bWristL,
+    shoulderR: bShoulderR,
+    elbowR: bElbowR,
+    wristR: bWristR,
+    hipL: bHipL,
+    kneeL: bKneeL,
+    ankleL: bAnkleL,
+    hipR: bHipR,
+    kneeR: bKneeR,
+    ankleR: bAnkleR,
   };
 
   const resetPose = () => {
     root.position.set(0, 0, 0);
     root.rotation.set(0, 0, 0);
-    pelvis.position.set(0, hipY, 0);
-    pelvis.rotation.set(0, 0, 0);
-    spine.rotation.set(0, 0, 0);
-    chest.rotation.set(0, 0, 0);
-    neck.rotation.set(0, 0, 0);
-    head.rotation.set(0, 0, 0);
+    bPelvis.position.set(0, hipY, 0);
+    bPelvis.rotation.set(0, 0, 0);
+    bSpine.rotation.set(0, 0, 0);
+    bChest.rotation.set(0, 0, 0);
+    bNeck.rotation.set(0, 0, 0);
+    bHead.rotation.set(0, 0, 0);
 
-    joints.shoulderL.rotation.set(0, 0, 0.08);
-    joints.elbowL.rotation.set(-0.08, 0, 0);
-    joints.wristL.rotation.set(0, 0, 0);
+    bShoulderL.rotation.set(0, 0, 0.09);
+    bElbowL.rotation.set(-0.08, 0, 0);
+    bWristL.rotation.set(0, 0, 0);
 
-    joints.shoulderR.rotation.set(0, 0, -0.08);
-    joints.elbowR.rotation.set(-0.08, 0, 0);
-    joints.wristR.rotation.set(0, 0, 0);
+    bShoulderR.rotation.set(0, 0, -0.09);
+    bElbowR.rotation.set(-0.08, 0, 0);
+    bWristR.rotation.set(0, 0, 0);
 
-    joints.hipL.rotation.set(0, 0, 0.03);
-    joints.kneeL.rotation.set(0.04, 0, 0);
-    joints.ankleL.rotation.set(0, 0, 0);
+    bHipL.rotation.set(0, 0, 0.03);
+    bKneeL.rotation.set(0.04, 0, 0);
+    bAnkleL.rotation.set(0, 0, 0);
 
-    joints.hipR.rotation.set(0, 0, -0.03);
-    joints.kneeR.rotation.set(0.04, 0, 0);
-    joints.ankleR.rotation.set(0, 0, 0);
+    bHipR.rotation.set(0, 0, -0.03);
+    bKneeR.rotation.set(0.04, 0, 0);
+    bAnkleR.rotation.set(0, 0, 0);
   };
 
   const setMuscleHighlightMode = (enabled: boolean, activeMuscles: MuscleGroupKey[]) => {
@@ -753,15 +776,26 @@ export function createAthleteRig(gender: AthleteGender): AthleteRig {
       activeSet.add('calves');
       activeSet.add('glutes');
     }
-    for (let i = 0; i < taggedMeshes.length; i++) {
-      const entry = taggedMeshes[i];
+
+    // Hide outerwear cleanly in anatomical Murqaha view so every working muscle is visible
+    for (let i = 0; i < clothingMeshes.length; i++) {
+      clothingMeshes[i].visible = !enabled;
+    }
+
+    // Swap material slots on the continuous seamless SkinnedMesh body
+    for (let i = 0; i < MUSCLE_ZONE_ORDER.length; i++) {
+      const zone = MUSCLE_ZONE_ORDER[i];
       if (!enabled) {
-        entry.mesh.material = entry.baseMaterial;
+        bodyMaterials[i] = skinMat;
       } else {
-        const isTarget = entry.muscleTags.some((tag) => activeSet.has(tag));
-        entry.mesh.material = isTarget ? muscleActiveMat : muscleNeutralMat;
+        const isTarget = zone !== 'none' && activeSet.has(zone);
+        bodyMaterials[i] = isTarget ? muscleActiveMat : muscleNeutralMat;
       }
     }
+
+    headMesh.material = enabled ? muscleNeutralMat : faceMat;
+    earL.material = enabled ? muscleNeutralMat : skinMat;
+    earR.material = enabled ? muscleNeutralMat : skinMat;
   };
 
   const setDumbbellsVisible = (visible: boolean) => {
@@ -771,12 +805,10 @@ export function createAthleteRig(gender: AthleteGender): AthleteRig {
   };
 
   const dispose = () => {
-    for (let i = 0; i < geometries.length; i++) {
-      geometries[i].dispose();
-    }
-    for (let i = 0; i < materials.length; i++) {
-      materials[i].dispose();
-    }
+    skeleton.dispose();
+    textures.dispose();
+    for (let i = 0; i < geometries.length; i++) geometries[i].dispose();
+    for (let i = 0; i < materials.length; i++) materials[i].dispose();
   };
 
   resetPose();
