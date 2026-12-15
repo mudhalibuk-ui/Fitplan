@@ -29,8 +29,8 @@ function createRadialShadowTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const grad = ctx.createRadialGradient(size / 2, size / 2, 6, size / 2, size / 2, size / 2);
-    grad.addColorStop(0, 'rgba(15, 23, 42, 0.26)');
-    grad.addColorStop(0.55, 'rgba(15, 23, 42, 0.11)');
+    grad.addColorStop(0, 'rgba(15, 23, 42, 0.28)');
+    grad.addColorStop(0.55, 'rgba(15, 23, 42, 0.12)');
     grad.addColorStop(1, 'rgba(15, 23, 42, 0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
@@ -43,6 +43,7 @@ function createRadialShadowTexture(): THREE.CanvasTexture {
 export function createStudioStage(
   renderer: THREE.WebGLRenderer,
   enableShadows: boolean,
+  enableEnvironment = true,
 ): StudioStage {
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -52,20 +53,27 @@ export function createStudioStage(
   scene.background = new THREE.Color(0xf3f6fa);
   scene.fog = new THREE.Fog(0xf3f6fa, 5.2, 11.5);
 
-  // Studio environment reflections (PMREM + RoomEnvironment)
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
-  scene.environment = envTarget.texture;
-  scene.environmentIntensity = 0.65;
-  pmrem.dispose();
+  // Studio environment reflections (safely guarded for mobile GPUs)
+  let envTarget: THREE.WebGLRenderTarget | null = null;
+  if (enableEnvironment) {
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+      scene.environment = envTarget.texture;
+      scene.environmentIntensity = 0.65;
+      pmrem.dispose();
+    } catch {
+      envTarget = null;
+    }
+  }
 
   // Three-point studio lighting + Hemisphere ambient gradient
-  const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 0.85);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, envTarget ? 0.85 : 1.15);
   hemi.position.set(0, 8, 0);
   scene.add(hemi);
 
   // Warm main key light (front-right-top)
-  const keyLight = new THREE.DirectionalLight(0xfff8ed, 1.55);
+  const keyLight = new THREE.DirectionalLight(0xfff8ed, envTarget ? 1.55 : 1.85);
   keyLight.position.set(2.8, 4.6, 3.2);
   if (enableShadows) {
     keyLight.castShadow = true;
@@ -82,12 +90,12 @@ export function createStudioStage(
   scene.add(keyLight);
 
   // Soft cool fill light (left)
-  const fillLight = new THREE.DirectionalLight(0xdbeafe, 0.72);
+  const fillLight = new THREE.DirectionalLight(0xdbeafe, envTarget ? 0.72 : 0.95);
   fillLight.position.set(-3.2, 2.5, 2.2);
   scene.add(fillLight);
 
   // Crisp studio rim light (back) to separate silhouette from bright backdrop
-  const rimLight = new THREE.DirectionalLight(0xffffff, 0.85);
+  const rimLight = new THREE.DirectionalLight(0xffffff, 0.9);
   rimLight.position.set(-1.2, 3.4, -3.5);
   scene.add(rimLight);
 
@@ -189,7 +197,7 @@ export function createStudioStage(
   setFloorMode(false);
 
   const dispose = () => {
-    envTarget.dispose();
+    if (envTarget) envTarget.dispose();
     for (let i = 0; i < geometries.length; i++) geometries[i].dispose();
     for (let i = 0; i < materials.length; i++) materials[i].dispose();
     for (let i = 0; i < textures.length; i++) textures[i].dispose();

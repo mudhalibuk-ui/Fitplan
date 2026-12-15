@@ -110,16 +110,25 @@ export default function App() {
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const pwaRef = useRef({ isInstallable, isInstalled, isIOS, install });
+  pwaRef.current = { isInstallable, isInstalled, isIOS, install };
 
   const postPwaStateToIframe = () => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
+    const { isInstallable: inst, isInstalled: done, isIOS: ios } = pwaRef.current;
     win.postMessage(
       {
         type: 'FITPLAN_PWA_STATE',
-        isInstallable,
-        isInstalled,
-        isIOS,
+        isInstallable: inst,
+        isInstalled: done,
+        isIOS: ios,
+      },
+      window.location.origin
+    );
+    win.postMessage(
+      {
+        type: 'FITPLAN_3D_BRIDGE_READY',
       },
       window.location.origin
     );
@@ -151,8 +160,8 @@ export default function App() {
       } else if (ev.data && ev.data.type === 'FITPLAN_QUERY_PWA_STATE') {
         postPwaStateToIframe();
       } else if (ev.data && ev.data.type === 'FITPLAN_TRIGGER_INSTALL') {
-        if (isInstallable) {
-          await install();
+        if (pwaRef.current.isInstallable) {
+          await pwaRef.current.install();
           postPwaStateToIframe();
         } else {
           setShowInstallGuide(true);
@@ -167,12 +176,12 @@ export default function App() {
           ? (ev.data.poseKeys as ExercisePoseKey[])
           : [];
         const gender: AthleteGender = ev.data.gender === 'dumar' ? 'dumar' : 'rag';
-        if (poseKeys.length > 0) {
-          window.setTimeout(() => {
+        const replyWin = (ev.source as Window | null) || iframeRef.current?.contentWindow;
+        if (poseKeys.length > 0 && replyWin) {
+          requestAnimationFrame(() => {
             const thumbs = renderExerciseThumbnails3D(poseKeys, gender);
-            const win = iframeRef.current?.contentWindow;
-            if (win) {
-              win.postMessage(
+            try {
+              replyWin.postMessage(
                 {
                   type: 'FITPLAN_3D_THUMBS_READY',
                   gender,
@@ -180,8 +189,10 @@ export default function App() {
                 },
                 window.location.origin,
               );
+            } catch {
+              // ignore detached iframe
             }
-          }, 30);
+          });
         }
       }
     };
@@ -194,7 +205,7 @@ export default function App() {
       window.removeEventListener('popstate', onHashOrPop);
       window.removeEventListener('message', onMessage);
     };
-  }, [isInstallable, isInstalled, isIOS, install]);
+  }, []);
 
   const showingSubView = showAdmin || checkinCode !== null;
   const iframeSrc = bookPassCode

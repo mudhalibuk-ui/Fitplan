@@ -132,11 +132,20 @@ export function Workout3DModal({
       renderer = new THREE.WebGLRenderer({
         antialias: true,
         alpha: false,
-        powerPreference: 'high-performance',
+        powerPreference: 'default',
+        failIfMajorPerformanceCaveat: false,
       });
     } catch {
-      setWebglUnavailable(true);
-      return;
+      try {
+        renderer = new THREE.WebGLRenderer({
+          antialias: false,
+          alpha: false,
+          failIfMajorPerformanceCaveat: false,
+        });
+      } catch {
+        setWebglUnavailable(true);
+        return;
+      }
     }
 
     const isSw = detectSoftwareWebGL(renderer);

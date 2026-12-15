@@ -360,7 +360,21 @@
     }
 
     const _fp3dThumbsCache = {};
-    function request3DThumbnails(poseKeys, gender) {
+    let _fp3dLastReq = { poseKeys: [], gender: 'rag' };
+    let _fp3dRetryTimers = [];
+
+    function apply3DThumbToDom(poseKey, gKey, url) {
+      if (!url) return;
+      document.querySelectorAll(`img[data-fp-3d-thumb="${poseKey}"][data-fp-3d-gender="${gKey}"]`).forEach((imgEl) => {
+        imgEl.src = url;
+        imgEl.classList.remove('hidden', 'opacity-0');
+      });
+      document.querySelectorAll(`[data-fp-3d-placeholder="${poseKey}"][data-fp-3d-gender="${gKey}"]`).forEach((phEl) => {
+        phEl.classList.add('hidden');
+      });
+    }
+
+    function send3DThumbRequest(poseKeys, gender) {
       try {
         if (!window.parent || window.parent === window) return;
         const gKey = gender === 'dumar' ? 'dumar' : 'rag';
@@ -371,6 +385,28 @@
           window.location.origin
         );
       } catch (_e) {}
+    }
+
+    function request3DThumbnails(poseKeys, gender) {
+      const gKey = gender === 'dumar' ? 'dumar' : 'rag';
+      const uniqueKeys = Array.from(new Set((poseKeys || []).filter(Boolean)));
+      _fp3dLastReq = { poseKeys: uniqueKeys, gender: gKey };
+
+      // Paint any already-cached thumbnails immediately
+      uniqueKeys.forEach((k) => {
+        const cached = _fp3dThumbsCache[`${k}_${gKey}`];
+        if (cached) apply3DThumbToDom(k, gKey, cached);
+      });
+
+      send3DThumbRequest(uniqueKeys, gKey);
+
+      // Schedule automatic retries in case parent shell is still initializing
+      _fp3dRetryTimers.forEach((t) => clearTimeout(t));
+      _fp3dRetryTimers = [350, 1100, 2400].map((delay) =>
+        setTimeout(() => {
+          send3DThumbRequest(_fp3dLastReq.poseKeys, _fp3dLastReq.gender);
+        }, delay)
+      );
     }
 
     window.addEventListener('message', (ev) => {
@@ -390,19 +426,17 @@
             }
           }
         }
+      } else if (ev.data && ev.data.type === 'FITPLAN_3D_BRIDGE_READY') {
+        if (_fp3dLastReq.poseKeys && _fp3dLastReq.poseKeys.length) {
+          send3DThumbRequest(_fp3dLastReq.poseKeys, _fp3dLastReq.gender);
+        }
       } else if (ev.data && ev.data.type === 'FITPLAN_3D_THUMBS_READY' && ev.data.thumbs) {
         const gKey = ev.data.gender === 'dumar' ? 'dumar' : 'rag';
         Object.keys(ev.data.thumbs).forEach((poseKey) => {
           const url = ev.data.thumbs[poseKey];
           if (!url) return;
           _fp3dThumbsCache[`${poseKey}_${gKey}`] = url;
-          document.querySelectorAll(`img[data-fp-3d-thumb="${poseKey}"][data-fp-3d-gender="${gKey}"]`).forEach((imgEl) => {
-            imgEl.src = url;
-            imgEl.classList.remove('opacity-0');
-          });
-          document.querySelectorAll(`[data-fp-3d-placeholder="${poseKey}"][data-fp-3d-gender="${gKey}"]`).forEach((phEl) => {
-            phEl.classList.add('hidden');
-          });
+          apply3DThumbToDom(poseKey, gKey, url);
         });
       } else if (ev.data && ev.data.type === 'FITPLAN_3D_EXERCISE_TOGGLED') {
         const dNum = Number(ev.data.dayNum);
@@ -6765,11 +6799,11 @@
                     ${(() => {
                       const cachedUrl = _fp3dThumbsCache[`breathing_${gKey3d}`] || '';
                       return `
-                        <img data-fp-3d-thumb="breathing" data-fp-3d-gender="${gKey3d}" src="${escapeAttr(cachedUrl)}" alt="3D Neefsi"
-                          class="w-full h-full object-cover transition-opacity duration-300 ${cachedUrl ? '' : 'opacity-0'}" />
+                        <img data-fp-3d-thumb="breathing" data-fp-3d-gender="${gKey3d}" ${cachedUrl ? `src="${escapeAttr(cachedUrl)}"` : ''} alt="3D Neefsi"
+                          class="w-full h-full object-cover transition-opacity duration-300 ${cachedUrl ? '' : 'hidden opacity-0'}" />
                         <div data-fp-3d-placeholder="breathing" data-fp-3d-gender="${gKey3d}"
-                          class="${cachedUrl ? 'hidden' : ''} absolute inset-0 flex items-center justify-center text-[11px] font-extrabold text-[#0D9488]">
-                          3D
+                          class="${cachedUrl ? 'hidden' : ''} absolute inset-0 flex items-center justify-center bg-[#F3F6FA]">
+                          <div class="w-5 h-5 rounded-full border-2 border-[#0D9488] border-t-transparent animate-spin"></div>
                         </div>
                       `;
                     })()}
@@ -6789,11 +6823,11 @@
                         <button type="button" data-ex-idx="${exIdx}"
                           class="open-exercise-modal-btn flex items-center gap-3.5 sm:gap-4 flex-1 min-w-0 text-left group">
                           <div class="relative w-[100px] h-[68px] sm:w-[118px] sm:h-[78px] rounded-2xl overflow-hidden shrink-0 border border-slate-200 bg-[#F3F6FA] group-hover:border-[#0D9488] transition">
-                            <img data-fp-3d-thumb="${escapeAttr(exInfo.poseKey)}" data-fp-3d-gender="${gKey3d}" src="${escapeAttr(cachedThumb)}" alt="${escapeAttr(exInfo.title)}"
-                              class="w-full h-full object-cover transition-opacity duration-300 ${cachedThumb ? '' : 'opacity-0'}" />
+                            <img data-fp-3d-thumb="${escapeAttr(exInfo.poseKey)}" data-fp-3d-gender="${gKey3d}" ${cachedThumb ? `src="${escapeAttr(cachedThumb)}"` : ''} alt="${escapeAttr(exInfo.title)}"
+                              class="w-full h-full object-cover transition-opacity duration-300 ${cachedThumb ? '' : 'hidden opacity-0'}" />
                             <div data-fp-3d-placeholder="${escapeAttr(exInfo.poseKey)}" data-fp-3d-gender="${gKey3d}"
-                              class="${cachedThumb ? 'hidden' : ''} absolute inset-0 flex flex-col items-center justify-center bg-[#F3F6FA] text-[#0D9488] text-[10px] font-black tracking-wide">
-                              <span>3D</span>
+                              class="${cachedThumb ? 'hidden' : ''} absolute inset-0 flex items-center justify-center bg-[#F3F6FA]">
+                              <div class="w-5 h-5 rounded-full border-2 border-[#0D9488] border-t-transparent animate-spin"></div>
                             </div>
                             <span class="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-md bg-[#13202E]/80 text-white text-[9px] font-black tracking-wider">3D</span>
                           </div>
