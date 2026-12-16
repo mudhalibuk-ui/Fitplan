@@ -6241,7 +6241,9 @@
             </div>
 
             <p class="text-xs sm:text-sm text-offWhite/85 mb-3.5 leading-relaxed">
-              Bixi <strong>$${activePlan.priceUsd} (hal mar oo keliya)</strong> xirmada <strong>${activePlan.label}</strong> adigoo adeegsanaya <strong>Manual Payment</strong> (EVC / eDahab / Premier) ama <strong>Hormuud EVC API</strong>.
+              ${state.hormuudConfig.evcApiConfigured
+                ? `Bixi <strong>$${activePlan.priceUsd} (hal mar oo keliya)</strong> xirmada <strong>${activePlan.label}</strong> adigoo adeegsanaya <strong>Manual Payment</strong> (EVC / eDahab / Premier) ama <strong>Hormuud EVC API</strong>.`
+                : `Bixi <strong>$${activePlan.priceUsd} (hal mar oo keliya)</strong> xirmada <strong>${activePlan.label}</strong> adigoo adeegsanaya <strong>Manual Payment</strong> (EVC Plus / eDahab / Premier Wallet) — lacag-bixinta tooska ah (API) dhowaan ayay furmaysaa.`}
             </p>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-3.5">
@@ -6249,14 +6251,27 @@
                 class="pay-method-btn p-3.5 sm:p-3 rounded-xl border-2 text-left transition ${state.paymentMethod === 'manual' ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
                 <div class="flex items-center justify-between gap-1">
                   <span class="text-xs font-extrabold text-emeraldBrand">Manual Payment</span>
-                  ${!state.hormuudConfig.evcApiConfigured ? '<span class="text-[10px] font-extrabold text-amberBrand">Toos</span>' : ''}
+                  <span class="text-[10px] font-extrabold text-emeraldBrand">${!state.hormuudConfig.evcApiConfigured ? 'Diyaar Hadda' : 'Toos'}</span>
                 </div>
                 <div class="text-[11px] text-offWhite/75 mt-0.5">U dir lambarka &amp; sheeg number-kaaga</div>
               </button>
               <button type="button" data-pay-method="evc_plus"
-                class="pay-method-btn p-3.5 sm:p-3 rounded-xl border-2 text-left transition ${state.paymentMethod === 'evc_plus' ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
-                <div class="text-xs font-extrabold text-amberBrand">EVC Plus API</div>
-                <div class="text-[11px] text-offWhite/75 mt-0.5">Codsi toos ah ($${activePlan.priceUsd})</div>
+                class="pay-method-btn p-3.5 sm:p-3 rounded-xl border-2 text-left transition ${
+                  !state.hormuudConfig.evcApiConfigured
+                    ? (state.paymentMethod === 'evc_plus' ? 'bg-amberBrand/10 border-amberBrand/60 text-offWhite/85' : 'bg-navy/70 border-offWhite/10 text-offWhite/60')
+                    : (state.paymentMethod === 'evc_plus' ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75')
+                }">
+                <div class="flex items-center justify-between gap-1.5">
+                  <span class="text-xs font-extrabold text-amberBrand">EVC Plus API (Auto)</span>
+                  ${!state.hormuudConfig.evcApiConfigured
+                    ? '<span class="text-[10px] font-extrabold text-amberBrand whitespace-nowrap">Coming Soon</span>'
+                    : ''}
+                </div>
+                <div class="text-[11px] text-offWhite/70 mt-0.5">
+                  ${!state.hormuudConfig.evcApiConfigured
+                    ? 'Shaqo ayaa ka socota · Ku bixi Manual'
+                    : `Codsi toos ah ($${activePlan.priceUsd})`}
+                </div>
               </button>
             </div>
 
@@ -6346,6 +6361,21 @@
                 <div id="manualPayFeedback" class="${state.paymentStatusMsg ? '' : 'hidden'} p-2.5 rounded-lg bg-emeraldBrand/10 border border-emeraldBrand/30 text-[11px] text-offWhite/90 leading-relaxed">
                   ${escapeHtmlText(state.paymentStatusMsg)}
                 </div>
+              </div>
+            ` : !state.hormuudConfig.evcApiConfigured ? `
+              <div class="bg-navy border border-amberBrand/45 rounded-xl p-4 mb-3.5 text-xs space-y-3">
+                <div class="space-y-1.5">
+                  <div class="text-xs font-extrabold text-amberBrand">
+                    Lacag-bixinta Automatic-ka (EVC Plus API) — Coming Soon
+                  </div>
+                  <p class="text-[11px] sm:text-xs text-offWhite/85 leading-relaxed">
+                    Qaybtan hadda shaqo ayaa ka socota inta API-ga rasmiga ah laga helayo. Fadlan ha ku daalin — ku bixi <strong class="text-emeraldBrand">Manual Payment</strong> (EVC Plus, eDahab ama Premier Wallet) si buuggaagu degdeg kuugu furmo (1–5 daqiiqo).
+                  </p>
+                </div>
+                <button type="button" id="btnSwitchToManualPay"
+                  class="w-full min-h-[44px] py-3 px-4 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs sm:text-sm transition shadow-lg">
+                  Ku Bixi Manual Payment Hadda ($${activePlan.priceUsd}) →
+                </button>
               </div>
             ` : `
               <div class="bg-navy border border-amberBrand/40 rounded-xl p-4 mb-3.5 text-xs space-y-2.5">
@@ -7759,6 +7789,14 @@
           }
         });
       });
+
+      const btnSwitchToManualPay = document.getElementById('btnSwitchToManualPay');
+      if (btnSwitchToManualPay) {
+        btnSwitchToManualPay.addEventListener('click', () => {
+          state.paymentMethod = 'manual';
+          render();
+        });
+      }
 
       document.querySelectorAll('.btnCopyProvider').forEach((btn) => {
         btn.addEventListener('click', () => {
