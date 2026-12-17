@@ -92,7 +92,7 @@ export default defineConfig(() => {
               urlPattern: /\/assets\/aistudio\/.*\.html/i,
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'fitplan-book-html-v5',
+                cacheName: 'fitplan-book-html-v7',
                 networkTimeoutSeconds: 4,
                 matchOptions: {
                   ignoreSearch: true,

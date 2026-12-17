@@ -1,5 +1,6 @@
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import http from 'http';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import fs from 'fs';
@@ -36,6 +37,7 @@ interface PaymentOrderRow {
   status: 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
   rejection_reason: string;
   verified_by: string;
+  referral_code?: string;
   created_at: string;
   updated_at: string;
 }
@@ -101,6 +103,14 @@ function sanitizePhone(raw: unknown): string {
 
 function sanitizeText(raw: unknown, maxLen: number): string {
   return String(raw || '').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+}
+
+function sanitizeReferralCode(raw: unknown): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '');
+  return cleaned.length >= 2 ? cleaned.slice(0, 40) : '';
 }
 
 async function startServer() {
@@ -459,6 +469,7 @@ async function startServer() {
       const planId = sanitizeText(req.body?.planId, 20);
       const customerName = sanitizeText(req.body?.customerName, 120);
       const deviceType = detectDeviceType(req.body?.deviceType, req);
+      const referralCode = sanitizeReferralCode(req.body?.refCode || req.body?.referralCode);
       const now = new Date().toISOString();
 
       await db.upsertVisitorSession({
@@ -475,6 +486,7 @@ async function startServer() {
         plan_id: planId,
         customer_name: customerName,
         device_type: deviceType,
+        referral_code: referralCode,
         started_at: now,
         last_active_at: now,
       });
@@ -610,7 +622,7 @@ Return valid JSON only with structure:
   // Hormuud EVC Plus API Checkout Endpoint
   app.post('/api/payments/hormuud/evc-pay', async (req, res) => {
     try {
-      const { phone, planId, customerName, goal, profileSnapshot } = req.body || {};
+      const { phone, planId, customerName, goal, profileSnapshot, refCode } = req.body || {};
       const cleanPhone = sanitizePhone(phone);
       const planKey = String(planId || '3m');
       const canonicalTier = PLAN_TIERS_SERVER[planKey];
@@ -631,6 +643,7 @@ Return valid JSON only with structure:
 
       const safeName = sanitizeText(customerName, 100) || 'Macmiilka FitPlan';
       const safeGoal = sanitizeText(goal, 40);
+      const safeRefCode = sanitizeReferralCode(refCode);
       const cleanProfile = sanitizeProfileSnapshot(profileSnapshot);
       const profileJsonStr = cleanProfile ? JSON.stringify(cleanProfile) : '{}';
       const numericAmount = canonicalTier.priceUsd;
@@ -680,8 +693,8 @@ Return valid JSON only with structure:
           `INSERT INTO payment_orders (
             id, reference_id, plan_id, amount_usd, payment_method, customer_name,
             sender_phone, receiver_number, customer_note, goal, external_tx_id,
-            status, rejection_reason, verified_by, profile_snapshot, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`,
+            status, rejection_reason, verified_by, profile_snapshot, referral_code, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`,
           [
             orderId,
             referenceId,
@@ -696,6 +709,7 @@ Return valid JSON only with structure:
             orderStatus,
             approved ? 'EVC API' : '',
             profileJsonStr,
+            safeRefCode,
             now,
             now,
           ]
@@ -737,8 +751,8 @@ Return valid JSON only with structure:
         `INSERT INTO payment_orders (
           id, reference_id, plan_id, amount_usd, payment_method, customer_name,
           sender_phone, receiver_number, customer_note, goal, external_tx_id,
-          status, rejection_reason, verified_by, profile_snapshot, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, ?, 'PENDING_VERIFICATION', '', '', ?, ?, ?)`,
+          status, rejection_reason, verified_by, profile_snapshot, referral_code, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, ?, 'PENDING_VERIFICATION', '', '', ?, ?, ?, ?)`,
         [
           orderId,
           referenceId,
@@ -751,6 +765,7 @@ Return valid JSON only with structure:
           safeGoal,
           referenceId,
           profileJsonStr,
+          safeRefCode,
           now,
           now,
         ]
@@ -779,7 +794,7 @@ Return valid JSON only with structure:
   // Manual Payment Submission Endpoint (Customer sends money to merchant number, then reports sender phone)
   app.post('/api/payments/manual/submit', async (req, res) => {
     try {
-      const { planId, senderPhone, customerName, customerNote, externalTxId, goal, profileSnapshot } = req.body || {};
+      const { planId, senderPhone, customerName, customerNote, externalTxId, goal, profileSnapshot, refCode } = req.body || {};
       const planKey = String(planId || '3m');
       const canonicalTier = PLAN_TIERS_SERVER[planKey];
 
@@ -802,6 +817,7 @@ Return valid JSON only with structure:
       const safeNote = sanitizeText(customerNote, 200);
       const safeExternalTx = sanitizeText(externalTxId, 80);
       const safeGoal = sanitizeText(goal, 40);
+      const safeRefCode = sanitizeReferralCode(refCode);
       const cleanProfile = sanitizeProfileSnapshot(profileSnapshot);
       const profileJsonStr = cleanProfile ? JSON.stringify(cleanProfile) : '{}';
       const receiverNumber = await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'));
@@ -813,8 +829,8 @@ Return valid JSON only with structure:
         `INSERT INTO payment_orders (
           id, reference_id, plan_id, amount_usd, payment_method, customer_name,
           sender_phone, receiver_number, customer_note, goal, external_tx_id,
-          status, rejection_reason, verified_by, profile_snapshot, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, 'PENDING_VERIFICATION', '', '', ?, ?, ?)`,
+          status, rejection_reason, verified_by, profile_snapshot, referral_code, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, 'PENDING_VERIFICATION', '', '', ?, ?, ?, ?)`,
         [
           orderId,
           referenceId,
@@ -827,6 +843,7 @@ Return valid JSON only with structure:
           safeGoal,
           safeExternalTx,
           profileJsonStr,
+          safeRefCode,
           now,
           now,
         ]
@@ -1606,6 +1623,7 @@ CLINICAL RULES:
         plan_id: string;
         customer_name: string;
         device_type: string;
+        referral_code: string;
         started_at: string;
         last_active_at: string;
         order_status: string | null;
@@ -1631,6 +1649,7 @@ CLINICAL RULES:
            vs.plan_id,
            vs.customer_name,
            vs.device_type,
+           vs.referral_code,
            vs.started_at,
            vs.last_active_at,
            po.status AS order_status,
@@ -1700,6 +1719,7 @@ CLINICAL RULES:
           plan_id: r.order_plan_id || r.plan_id || '',
           customer_name: r.order_customer_name || r.customer_name || '',
           device_type: r.device_type || 'desktop',
+          referral_code: r.referral_code || '',
           started_at: r.started_at,
           last_active_at: r.last_active_at,
         };
@@ -1766,6 +1786,170 @@ CLINICAL RULES:
     } catch (err) {
       console.error('Admin analytics error:', err);
       res.status(500).json({ success: false, message: 'Soo dejinta tirakoobka booqdaha way fashilantay.' });
+    }
+  });
+
+  // Promoter / Referral Link Analytics & CRUD
+  app.get('/api/admin/referrals', requireAdmin, async (_req, res) => {
+    try {
+      interface PartnerRow {
+        code: string;
+        name: string;
+        phone: string;
+        commission_pct: number;
+        notes: string;
+        created_at: string;
+        updated_at: string;
+      }
+      interface VisitAggRow {
+        referral_code: string;
+        visits_count: number;
+        completed_count: number;
+        submitted_count: number;
+      }
+      interface OrderAggRow {
+        referral_code: string;
+        status: string;
+        cnt: number;
+        total_usd: number;
+      }
+
+      const partners = await db.all<PartnerRow>('SELECT * FROM referral_partners ORDER BY created_at DESC');
+      const visitAggs = await db.all<VisitAggRow>(
+        `SELECT referral_code, COUNT(*) as visits_count,
+                SUM(CASE WHEN completed_questions = 1 THEN 1 ELSE 0 END) as completed_count,
+                SUM(CASE WHEN payment_submitted = 1 THEN 1 ELSE 0 END) as submitted_count
+         FROM visitor_sessions
+         WHERE referral_code <> ''
+         GROUP BY referral_code`
+      );
+      const orderAggs = await db.all<OrderAggRow>(
+        `SELECT referral_code, status, COUNT(*) as cnt, COALESCE(SUM(amount_usd), 0) as total_usd
+         FROM payment_orders
+         WHERE referral_code <> ''
+         GROUP BY referral_code, status`
+      );
+
+      const visitMap = new Map<string, VisitAggRow>();
+      for (const v of visitAggs) {
+        if (v.referral_code) visitMap.set(v.referral_code.toLowerCase(), v);
+      }
+
+      const orderMap = new Map<string, { pendingCount: number; paidCount: number; revenueUsd: number }>();
+      for (const o of orderAggs) {
+        const key = (o.referral_code || '').toLowerCase();
+        if (!key) continue;
+        const cur = orderMap.get(key) || { pendingCount: 0, paidCount: 0, revenueUsd: 0 };
+        if (o.status === 'APPROVED') {
+          cur.paidCount += Number(o.cnt) || 0;
+          cur.revenueUsd += Number(o.total_usd) || 0;
+        } else if (o.status === 'PENDING_VERIFICATION') {
+          cur.pendingCount += Number(o.cnt) || 0;
+        }
+        orderMap.set(key, cur);
+      }
+
+      const allCodes = new Set<string>();
+      for (const p of partners) allCodes.add(p.code.toLowerCase());
+      for (const k of visitMap.keys()) allCodes.add(k);
+      for (const k of orderMap.keys()) allCodes.add(k);
+
+      const partnerByCode = new Map(partners.map((p) => [p.code.toLowerCase(), p]));
+      const items = Array.from(allCodes).map((code) => {
+        const p = partnerByCode.get(code);
+        const v = visitMap.get(code);
+        const o = orderMap.get(code) || { pendingCount: 0, paidCount: 0, revenueUsd: 0 };
+        const visitsCount = Number(v?.visits_count) || 0;
+        const completedCount = Number(v?.completed_count) || 0;
+        const commissionPct = p ? Math.max(0, Math.min(70, Number(p.commission_pct) || 0)) : 0;
+        const commissionUsd = Number(((o.revenueUsd * commissionPct) / 100).toFixed(2));
+        return {
+          code,
+          name: p?.name || `Code: ${code}`,
+          phone: p?.phone || '',
+          commissionPct,
+          notes: p?.notes || '',
+          registered: Boolean(p),
+          visitsCount,
+          completedQuestionsCount: completedCount,
+          pendingOrdersCount: o.pendingCount,
+          paidOrdersCount: o.paidCount,
+          revenueUsd: o.revenueUsd,
+          commissionUsd,
+          createdAt: p?.created_at || '',
+        };
+      });
+
+      items.sort((a, b) => b.revenueUsd - a.revenueUsd || b.visitsCount - a.visitsCount);
+
+      const summary = items.reduce(
+        (acc, it) => {
+          acc.totalPartners += it.registered ? 1 : 0;
+          acc.totalReferralVisits += it.visitsCount;
+          acc.totalReferralPaid += it.paidOrdersCount;
+          acc.totalReferralRevenueUsd += it.revenueUsd;
+          return acc;
+        },
+        { totalPartners: 0, totalReferralVisits: 0, totalReferralPaid: 0, totalReferralRevenueUsd: 0 }
+      );
+
+      res.json({ success: true, summary, partners: items });
+    } catch (err) {
+      console.error('Admin referrals list error:', err);
+      res.status(500).json({ success: false, message: 'Soo dejinta xogta xayeysiinta way fashilantay.' });
+    }
+  });
+
+  app.post('/api/admin/referrals', requireAdmin, async (req, res) => {
+    try {
+      const code = sanitizeReferralCode(req.body?.code || req.body?.name);
+      const name = sanitizeText(req.body?.name, 100);
+      const phone = sanitizeText(req.body?.phone, 30);
+      const notes = sanitizeText(req.body?.notes, 240);
+      const commissionPct = Math.max(0, Math.min(70, Math.round(Number(req.body?.commissionPct) || 0)));
+
+      if (!code || code.length < 2) {
+        return res.status(400).json({
+          success: false,
+          message: 'Fadlan geli koodh linki oo sax ah (ugu yaraan 2 xaraf/lambar, tusaale: axmed ama tiktok1).'
+        });
+      }
+      if (!name || name.length < 2) {
+        return res.status(400).json({
+          success: false,
+          message: 'Fadlan geli magaca qofka ama barta xayeysiinta.'
+        });
+      }
+
+      const now = new Date().toISOString();
+      await db.upsertReferralPartner({
+        code,
+        name,
+        phone,
+        commission_pct: commissionPct,
+        notes,
+        created_at: now,
+        updated_at: now,
+      });
+
+      res.json({ success: true, code });
+    } catch (err) {
+      console.error('Admin create referral error:', err);
+      res.status(500).json({ success: false, message: 'Kaydinta linkiga xayeysiinta way fashilantay.' });
+    }
+  });
+
+  app.delete('/api/admin/referrals/:code', requireAdmin, async (req, res) => {
+    try {
+      const code = sanitizeReferralCode(req.params.code);
+      if (!code) {
+        return res.status(400).json({ success: false, message: 'Koodhka ma saxna.' });
+      }
+      await db.run('DELETE FROM referral_partners WHERE code = ?', [code]);
+      res.json({ success: true });
+    } catch (err) {
+      console.error('Admin delete referral error:', err);
+      res.status(500).json({ success: false, message: 'Tirtiridda linkiga way fashilantay.' });
     }
   });
 
@@ -1933,17 +2117,19 @@ CLINICAL RULES:
       const planPasses = await db.all('SELECT * FROM plan_passes ORDER BY created_at ASC');
       const planRecalibrations = await db.all('SELECT * FROM plan_recalibrations ORDER BY created_at ASC');
       const visitorSessions = await db.all('SELECT * FROM visitor_sessions ORDER BY started_at ASC');
+      const referralPartners = await db.all('SELECT * FROM referral_partners ORDER BY created_at ASC');
 
       res.json({
         success: true,
         backup: {
-          version: 2,
+          version: 3,
           exportedAt: new Date().toISOString(),
           appSettings,
           paymentOrders,
           planPasses,
           planRecalibrations,
           visitorSessions,
+          referralPartners,
         },
       });
     } catch (err: any) {
@@ -1963,12 +2149,14 @@ CLINICAL RULES:
     const planPasses = Array.isArray(payload.planPasses) ? payload.planPasses : [];
     const planRecalibrations = Array.isArray(payload.planRecalibrations) ? payload.planRecalibrations : [];
     const visitorSessions = Array.isArray(payload.visitorSessions) ? payload.visitorSessions : [];
+    const referralPartners = Array.isArray(payload.referralPartners) ? payload.referralPartners : [];
 
     let settingsRestored = 0;
     let ordersRestored = 0;
     let passesRestored = 0;
     let recalibrationsRestored = 0;
     let visitorsRestored = 0;
+    let referralsRestored = 0;
     const now = new Date().toISOString();
 
     try {
@@ -2006,6 +2194,7 @@ CLINICAL RULES:
               rejection_reason: sanitizeText(o.rejection_reason, 220),
               verified_by: sanitizeText(o.verified_by, 80),
               profile_snapshot: typeof o.profile_snapshot === 'string' ? o.profile_snapshot.slice(0, 16000) : '{}',
+              referral_code: sanitizeReferralCode(o.referral_code),
               created_at: sanitizeText(o.created_at, 64) || now,
               updated_at: sanitizeText(o.updated_at, 64) || now,
             },
@@ -2075,12 +2264,31 @@ CLINICAL RULES:
               plan_id: sanitizeText(v.plan_id, 20),
               customer_name: sanitizeText(v.customer_name, 120),
               device_type: sanitizeText(v.device_type, 20) || 'desktop',
+              referral_code: sanitizeReferralCode(v.referral_code),
               started_at: sanitizeText(v.started_at, 64) || now,
               last_active_at: sanitizeText(v.last_active_at, 64) || now,
             },
             tx
           );
           visitorsRestored++;
+        }
+
+        for (const rp of referralPartners) {
+          const cleanCode = sanitizeReferralCode(rp?.code);
+          if (!cleanCode) continue;
+          await db.upsertReferralPartner(
+            {
+              code: cleanCode,
+              name: sanitizeText(rp.name, 100) || cleanCode,
+              phone: sanitizeText(rp.phone, 30),
+              commission_pct: Math.max(0, Math.min(70, Math.round(Number(rp.commission_pct) || 0))),
+              notes: sanitizeText(rp.notes, 240),
+              created_at: sanitizeText(rp.created_at, 64) || now,
+              updated_at: sanitizeText(rp.updated_at, 64) || now,
+            },
+            tx
+          );
+          referralsRestored++;
         }
       });
 
@@ -2092,6 +2300,7 @@ CLINICAL RULES:
           passesRestored,
           recalibrationsRestored,
           visitorsRestored,
+          referralsRestored,
         },
       });
     } catch (err: any) {
@@ -2100,10 +2309,16 @@ CLINICAL RULES:
     }
   });
 
+  const httpServer = http.createServer(app);
+
   // Setup Vite middleware in development or serve static files in production
   if (process.env.NODE_ENV !== 'production') {
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: disableHmr ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -2129,7 +2344,7 @@ CLINICAL RULES:
     });
   }
 
-  app.listen(Number(PORT), '0.0.0.0', () => {
+  httpServer.listen(Number(PORT), '0.0.0.0', () => {
     console.log(`FitPlan server running on port ${PORT}`);
   });
 }

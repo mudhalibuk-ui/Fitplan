@@ -26,6 +26,7 @@ export interface OrderUpsertInput {
   rejection_reason: string;
   verified_by: string;
   profile_snapshot: string;
+  referral_code?: string;
   created_at: string;
   updated_at: string;
 }
@@ -74,8 +75,19 @@ export interface VisitorSessionUpsertInput {
   plan_id: string;
   customer_name: string;
   device_type: string;
+  referral_code?: string;
   started_at: string;
   last_active_at: string;
+}
+
+export interface ReferralPartnerUpsertInput {
+  code: string;
+  name: string;
+  phone: string;
+  commission_pct: number;
+  notes: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface FitPlanDb extends DbRunner {
@@ -85,6 +97,7 @@ export interface FitPlanDb extends DbRunner {
   upsertPass(pass: PassUpsertInput, runner?: DbRunner): Promise<void>;
   upsertRecalibration(recal: RecalUpsertInput, runner?: DbRunner): Promise<void>;
   upsertVisitorSession(visit: VisitorSessionUpsertInput, runner?: DbRunner): Promise<void>;
+  upsertReferralPartner(partner: ReferralPartnerUpsertInput, runner?: DbRunner): Promise<void>;
 }
 
 function toSqliteParams(params: unknown[] = []): SQLInputValue[] {
@@ -229,10 +242,24 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
       plan_id VARCHAR(32) NOT NULL DEFAULT '',
       customer_name VARCHAR(191) NOT NULL DEFAULT '',
       device_type VARCHAR(32) NOT NULL DEFAULT '',
+      referral_code VARCHAR(64) NOT NULL DEFAULT '',
       started_at VARCHAR(64) NOT NULL,
       last_active_at VARCHAR(64) NOT NULL,
       INDEX idx_visitor_sessions_last_active (last_active_at),
-      INDEX idx_visitor_sessions_highest_step (highest_step)
+      INDEX idx_visitor_sessions_highest_step (highest_step),
+      INDEX idx_visitor_sessions_ref (referral_code)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS referral_partners (
+      code VARCHAR(64) PRIMARY KEY,
+      name VARCHAR(191) NOT NULL,
+      phone VARCHAR(40) NOT NULL DEFAULT '',
+      commission_pct INT NOT NULL DEFAULT 0,
+      notes VARCHAR(512) NOT NULL DEFAULT '',
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
@@ -241,6 +268,20 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
   );
   if (!cols || cols.length === 0) {
     await pool.query(`ALTER TABLE payment_orders ADD COLUMN profile_snapshot LONGTEXT NULL`);
+  }
+
+  const [orderRefCols] = await pool.query<RowDataPacket[]>(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_orders' AND COLUMN_NAME = 'referral_code'`
+  );
+  if (!orderRefCols || orderRefCols.length === 0) {
+    await pool.query(`ALTER TABLE payment_orders ADD COLUMN referral_code VARCHAR(64) NOT NULL DEFAULT ''`);
+  }
+
+  const [visitRefCols] = await pool.query<RowDataPacket[]>(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'visitor_sessions' AND COLUMN_NAME = 'referral_code'`
+  );
+  if (!visitRefCols || visitRefCols.length === 0) {
+    await pool.query(`ALTER TABLE visitor_sessions ADD COLUMN referral_code VARCHAR(64) NOT NULL DEFAULT ''`);
   }
 
   const now = new Date().toISOString();
@@ -366,8 +407,19 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
       plan_id TEXT NOT NULL DEFAULT '',
       customer_name TEXT NOT NULL DEFAULT '',
       device_type TEXT NOT NULL DEFAULT '',
+      referral_code TEXT NOT NULL DEFAULT '',
       started_at TEXT NOT NULL,
       last_active_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS referral_partners (
+      code TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      phone TEXT NOT NULL DEFAULT '',
+      commission_pct INTEGER NOT NULL DEFAULT 0,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     );
 
     CREATE INDEX IF NOT EXISTS idx_visitor_sessions_last_active ON visitor_sessions(last_active_at);
@@ -379,6 +431,20 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
   } catch {
     // Column already exists
   }
+
+  try {
+    db.exec(`ALTER TABLE payment_orders ADD COLUMN referral_code TEXT NOT NULL DEFAULT ''`);
+  } catch {
+    // Column already exists
+  }
+
+  try {
+    db.exec(`ALTER TABLE visitor_sessions ADD COLUMN referral_code TEXT NOT NULL DEFAULT ''`);
+  } catch {
+    // Column already exists
+  }
+
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_visitor_sessions_ref ON visitor_sessions(referral_code);`);
 
   const now = new Date().toISOString();
   const seedSetting = db.prepare(`
@@ -435,8 +501,8 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
           `INSERT INTO payment_orders (
             id, reference_id, plan_id, amount_usd, payment_method, customer_name,
             sender_phone, receiver_number, customer_note, goal, external_tx_id,
-            status, rejection_reason, verified_by, profile_snapshot, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            status, rejection_reason, verified_by, profile_snapshot, referral_code, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE
             plan_id = VALUES(plan_id),
             amount_usd = VALUES(amount_usd),
@@ -451,6 +517,7 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
             rejection_reason = VALUES(rejection_reason),
             verified_by = VALUES(verified_by),
             profile_snapshot = VALUES(profile_snapshot),
+            referral_code = IF(referral_code = '' AND VALUES(referral_code) <> '', VALUES(referral_code), referral_code),
             updated_at = VALUES(updated_at)`,
           [
             o.id,
@@ -468,6 +535,7 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
             o.rejection_reason,
             o.verified_by,
             o.profile_snapshot,
+            o.referral_code || '',
             o.created_at,
             o.updated_at,
           ]
@@ -544,8 +612,8 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
           `INSERT INTO visitor_sessions (
             session_id, highest_step, current_step, total_steps, last_step_label,
             completed_questions, reached_payment, payment_submitted, order_reference_id,
-            goal, plan_id, customer_name, device_type, started_at, last_active_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            goal, plan_id, customer_name, device_type, referral_code, started_at, last_active_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE
             highest_step = GREATEST(highest_step, VALUES(highest_step)),
             current_step = VALUES(current_step),
@@ -559,6 +627,7 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
             plan_id = IF(VALUES(plan_id) <> '', VALUES(plan_id), plan_id),
             customer_name = IF(VALUES(customer_name) <> '', VALUES(customer_name), customer_name),
             device_type = IF(VALUES(device_type) <> '', VALUES(device_type), device_type),
+            referral_code = IF(referral_code = '' AND VALUES(referral_code) <> '', VALUES(referral_code), referral_code),
             last_active_at = VALUES(last_active_at)`,
           [
             v.session_id,
@@ -574,9 +643,24 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
             v.plan_id,
             v.customer_name,
             v.device_type,
+            v.referral_code || '',
             v.started_at,
             v.last_active_at,
           ]
+        );
+      },
+      async upsertReferralPartner(p, runner = rootRunner) {
+        await runner.run(
+          `INSERT INTO referral_partners (
+            code, name, phone, commission_pct, notes, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE
+            name = VALUES(name),
+            phone = VALUES(phone),
+            commission_pct = VALUES(commission_pct),
+            notes = VALUES(notes),
+            updated_at = VALUES(updated_at)`,
+          [p.code, p.name, p.phone, p.commission_pct, p.notes, p.created_at, p.updated_at]
         );
       },
     };
@@ -632,8 +716,8 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
         `INSERT INTO payment_orders (
           id, reference_id, plan_id, amount_usd, payment_method, customer_name,
           sender_phone, receiver_number, customer_note, goal, external_tx_id,
-          status, rejection_reason, verified_by, profile_snapshot, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          status, rejection_reason, verified_by, profile_snapshot, referral_code, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(reference_id) DO UPDATE SET
           plan_id = excluded.plan_id,
           amount_usd = excluded.amount_usd,
@@ -648,6 +732,7 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
           rejection_reason = excluded.rejection_reason,
           verified_by = excluded.verified_by,
           profile_snapshot = excluded.profile_snapshot,
+          referral_code = CASE WHEN referral_code = '' AND excluded.referral_code <> '' THEN excluded.referral_code ELSE referral_code END,
           updated_at = excluded.updated_at`,
         [
           o.id,
@@ -665,6 +750,7 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
           o.rejection_reason,
           o.verified_by,
           o.profile_snapshot,
+          o.referral_code || '',
           o.created_at,
           o.updated_at,
         ]
@@ -741,8 +827,8 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
         `INSERT INTO visitor_sessions (
           session_id, highest_step, current_step, total_steps, last_step_label,
           completed_questions, reached_payment, payment_submitted, order_reference_id,
-          goal, plan_id, customer_name, device_type, started_at, last_active_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          goal, plan_id, customer_name, device_type, referral_code, started_at, last_active_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(session_id) DO UPDATE SET
           highest_step = MAX(highest_step, excluded.highest_step),
           current_step = excluded.current_step,
@@ -756,6 +842,7 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
           plan_id = CASE WHEN excluded.plan_id <> '' THEN excluded.plan_id ELSE plan_id END,
           customer_name = CASE WHEN excluded.customer_name <> '' THEN excluded.customer_name ELSE customer_name END,
           device_type = CASE WHEN excluded.device_type <> '' THEN excluded.device_type ELSE device_type END,
+          referral_code = CASE WHEN referral_code = '' AND excluded.referral_code <> '' THEN excluded.referral_code ELSE referral_code END,
           last_active_at = excluded.last_active_at`,
         [
           v.session_id,
@@ -771,9 +858,24 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
           v.plan_id,
           v.customer_name,
           v.device_type,
+          v.referral_code || '',
           v.started_at,
           v.last_active_at,
         ]
+      );
+    },
+    async upsertReferralPartner(p, runner = sqliteRunner) {
+      await runner.run(
+        `INSERT INTO referral_partners (
+          code, name, phone, commission_pct, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(code) DO UPDATE SET
+          name = excluded.name,
+          phone = excluded.phone,
+          commission_pct = excluded.commission_pct,
+          notes = excluded.notes,
+          updated_at = excluded.updated_at`,
+        [p.code, p.name, p.phone, p.commission_pct, p.notes, p.created_at, p.updated_at]
       );
     },
   };

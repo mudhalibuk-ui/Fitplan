@@ -50,9 +50,52 @@ function getCheckinCodeFromLocation(): string | null {
   return null;
 }
 
-function getInitialPassParamFromLocation(): string {
-  if (typeof window === 'undefined') return '';
-  return (new URLSearchParams(window.location.search).get('pass') || '').trim();
+function getInitialEntryParamsFromLocation(): {
+  pass: string;
+  start: boolean;
+  quiz: boolean;
+  home: boolean;
+  ref: string;
+} {
+  if (typeof window === 'undefined') {
+    return { pass: '', start: false, quiz: false, home: false, ref: '' };
+  }
+  const sp = new URLSearchParams(window.location.search);
+  const path = (window.location.pathname || '').replace(/\/+$/, '').toLowerCase();
+  const rawRef = (sp.get('ref') || sp.get('r') || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 40);
+
+  if (rawRef.length >= 2) {
+    try {
+      localStorage.setItem('fp_ref_code', rawRef);
+    } catch {
+      // ignore storage failure
+    }
+  }
+
+  let storedRef = rawRef;
+  if (!storedRef) {
+    try {
+      storedRef = (localStorage.getItem('fp_ref_code') || '').trim();
+    } catch {
+      storedRef = '';
+    }
+  }
+
+  const start =
+    sp.get('start') === '1' ||
+    sp.get('onboard') === '1' ||
+    sp.get('ad') === '1' ||
+    path === '/start' ||
+    path === '/onboard';
+  const quiz = sp.get('quiz') === '1' || path === '/quiz';
+  const home = sp.get('home') === '1';
+  const pass = (sp.get('pass') || '').trim();
+
+  return { pass, start, quiz, home, ref: storedRef };
 }
 
 class ViewErrorBoundary extends React.Component<
@@ -98,7 +141,7 @@ class ViewErrorBoundary extends React.Component<
 export default function App() {
   const [showAdmin, setShowAdmin] = useState<boolean>(isAdminLocation);
   const [checkinCode, setCheckinCode] = useState<string | null>(getCheckinCodeFromLocation);
-  const [bookPassCode, setBookPassCode] = useState<string>(getInitialPassParamFromLocation);
+  const [entryParams, setEntryParams] = useState(getInitialEntryParamsFromLocation);
   const [adminToken, setAdminToken] = useState<string>('');
   const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
   const [workout3DPayload, setWorkout3DPayload] = useState<Workout3DModalPayload | null>(null);
@@ -137,7 +180,7 @@ export default function App() {
     const onHashOrPop = () => {
       setShowAdmin(isAdminLocation());
       setCheckinCode(getCheckinCodeFromLocation());
-      setBookPassCode(getInitialPassParamFromLocation());
+      setEntryParams(getInitialEntryParamsFromLocation());
     };
 
     const onMessage = async (ev: MessageEvent) => {
@@ -180,8 +223,15 @@ export default function App() {
   }, []);
 
   const showingSubView = showAdmin || checkinCode !== null;
-  const iframeSrc = bookPassCode
-    ? `/assets/aistudio/gemini-code-1796374329003_5455ff16.html?pass=${encodeURIComponent(bookPassCode)}`
+  const iframeQuery = new URLSearchParams();
+  if (entryParams.pass) iframeQuery.set('pass', entryParams.pass);
+  if (entryParams.start) iframeQuery.set('start', '1');
+  if (entryParams.quiz) iframeQuery.set('quiz', '1');
+  if (entryParams.home) iframeQuery.set('home', '1');
+  if (entryParams.ref) iframeQuery.set('ref', entryParams.ref);
+  const qs = iframeQuery.toString();
+  const iframeSrc = qs
+    ? `/assets/aistudio/gemini-code-1796374329003_5455ff16.html?${qs}`
     : '/assets/aistudio/gemini-code-1796374329003_5455ff16.html';
 
   return (
@@ -224,7 +274,7 @@ export default function App() {
                 const clean = String(passCode || '').trim();
                 const nextUrl = clean ? `/?pass=${encodeURIComponent(clean)}` : '/';
                 window.history.pushState(null, '', nextUrl);
-                setBookPassCode(clean);
+                setEntryParams((prev) => ({ ...prev, pass: clean, start: false, quiz: false, home: false }));
                 setCheckinCode(null);
               }}
             />

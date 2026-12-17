@@ -4,10 +4,13 @@ import {
   BarChart3,
   Check,
   Clock,
+  Copy,
   CreditCard,
   Download,
+  Link2,
   LogOut,
   Monitor,
+  Plus,
   RefreshCw,
   Search,
   Settings,
@@ -122,7 +125,30 @@ interface AdminPanelProps {
   onBackToApp: () => void;
 }
 
-type AdminSection = 'orders' | 'analytics' | 'customers' | 'settings';
+interface ReferralPartnerMetric {
+  code: string;
+  name: string;
+  phone: string;
+  commissionPct: number;
+  notes: string;
+  registered: boolean;
+  visitsCount: number;
+  completedQuestionsCount: number;
+  pendingOrdersCount: number;
+  paidOrdersCount: number;
+  revenueUsd: number;
+  commissionUsd: number;
+  createdAt: string;
+}
+
+interface ReferralsSummary {
+  totalPartners: number;
+  totalReferralVisits: number;
+  totalReferralPaid: number;
+  totalReferralRevenueUsd: number;
+}
+
+type AdminSection = 'orders' | 'analytics' | 'referrals' | 'customers' | 'settings';
 type StatusFilter = 'ALL' | 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
 type MethodFilter = 'ALL' | 'manual' | 'evc_api';
 type VisitorFilter = 'ALL' | 'COMPLETED' | 'DROPPED' | 'PAID' | 'SUBMITTED_UNPAID';
@@ -229,6 +255,21 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   const [funnelSteps, setFunnelSteps] = useState<FunnelStepMetric[]>([]);
   const [visitors, setVisitors] = useState<VisitorSessionRow[]>([]);
 
+  const [referralsLoading, setReferralsLoading] = useState<boolean>(false);
+  const [referralsSummary, setReferralsSummary] = useState<ReferralsSummary>({
+    totalPartners: 0,
+    totalReferralVisits: 0,
+    totalReferralPaid: 0,
+    totalReferralRevenueUsd: 0,
+  });
+  const [referralPartners, setReferralPartners] = useState<ReferralPartnerMetric[]>([]);
+  const [refNameDraft, setRefNameDraft] = useState<string>('');
+  const [refCodeDraft, setRefCodeDraft] = useState<string>('');
+  const [refPhoneDraft, setRefPhoneDraft] = useState<string>('');
+  const [refCommissionDraft, setRefCommissionDraft] = useState<string>('20');
+  const [savingReferral, setSavingReferral] = useState<boolean>(false);
+  const [copiedKey, setCopiedKey] = useState<string>('');
+
   const fetchAuthStatus = useCallback(async (bearer?: string) => {
     setAuthLoading(true);
     try {
@@ -328,6 +369,33 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
     [visitorFilter, visitorSearch, setToken]
   );
 
+  const fetchReferrals = useCallback(
+    async (authToken: string) => {
+      if (!authToken) return;
+      setReferralsLoading(true);
+      try {
+        const res = await fetch('/api/admin/referrals', {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (res.status === 401) {
+          setToken('');
+          setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+          return;
+        }
+        const data = await res.json();
+        if (data.success) {
+          if (data.summary) setReferralsSummary(data.summary);
+          setReferralPartners(Array.isArray(data.partners) ? data.partners : []);
+        }
+      } catch {
+        setPanelNotice({ type: 'error', text: 'Soo dejinta xogta linkiyada xayeysiinta way fashilantay.' });
+      } finally {
+        setReferralsLoading(false);
+      }
+    },
+    [setToken]
+  );
+
   useEffect(() => {
     if (token) {
       fetchOverview(token);
@@ -337,8 +405,10 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   useEffect(() => {
     if (token && section === 'analytics') {
       fetchAnalytics(token);
+    } else if (token && section === 'referrals') {
+      fetchReferrals(token);
     }
-  }, [token, section, fetchAnalytics]);
+  }, [token, section, fetchAnalytics, fetchReferrals]);
 
   // Auto-refresh orders or analytics every 15 seconds while viewing dashboard
   useEffect(() => {
@@ -346,12 +416,14 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
     const timer = setInterval(() => {
       if (section === 'analytics') {
         fetchAnalytics(token);
+      } else if (section === 'referrals') {
+        fetchReferrals(token);
       } else {
         fetchOverview(token);
       }
     }, 15000);
     return () => clearInterval(timer);
-  }, [token, section, fetchOverview, fetchAnalytics]);
+  }, [token, section, fetchOverview, fetchAnalytics, fetchReferrals]);
 
   async function handleSetupSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -647,6 +719,96 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
     }
   }
 
+  async function handleSaveReferralPartner(e: React.FormEvent) {
+    e.preventDefault();
+    setPanelNotice(null);
+    const cleanName = refNameDraft.trim();
+    const rawCode = (refCodeDraft.trim() || cleanName)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '');
+
+    if (!cleanName || rawCode.length < 2) {
+      setPanelNotice({
+        type: 'error',
+        text: 'Fadlan geli magaca qofka xayeysiinaya iyo koodh linki (ugu yaraan 2 xaraf, tusaale: axmed).',
+      });
+      return;
+    }
+
+    setSavingReferral(true);
+    try {
+      const res = await fetch('/api/admin/referrals', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name: cleanName,
+          code: rawCode,
+          phone: refPhoneDraft.trim(),
+          commissionPct: Number(refCommissionDraft) || 0,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setPanelNotice({ type: 'error', text: data.message || 'Kaydinta linkiga way fashilantay.' });
+        return;
+      }
+      setRefNameDraft('');
+      setRefCodeDraft('');
+      setRefPhoneDraft('');
+      setPanelNotice({
+        type: 'success',
+        text: `Linkiga xayeysiinta ee "${data.code}" waa la diyaariyey! Hadda waad koobiyeyn kartaa.`,
+      });
+      await fetchReferrals(token);
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Cilad xiriir ayaa dhacday.' });
+    } finally {
+      setSavingReferral(false);
+    }
+  }
+
+  async function handleDeleteReferralPartner(code: string) {
+    setPanelNotice(null);
+    try {
+      const res = await fetch(`/api/admin/referrals/${encodeURIComponent(code)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        setPanelNotice({ type: 'error', text: 'Tirtiridda linkiga way fashilantay.' });
+        return;
+      }
+      setPanelNotice({ type: 'success', text: `Linkiga ${code} waa la tirtiray.` });
+      await fetchReferrals(token);
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
+    }
+  }
+
+  async function handleCopyLink(urlText: string, keyId: string) {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(urlText);
+      } else {
+        const inp = document.createElement('input');
+        inp.value = urlText;
+        document.body.appendChild(inp);
+        inp.select();
+        document.execCommand('copy');
+        document.body.removeChild(inp);
+      }
+      setCopiedKey(keyId);
+      setTimeout(() => {
+        setCopiedKey((cur) => (cur === keyId ? '' : cur));
+      }, 2200);
+    } catch {
+      setPanelNotice({ type: 'success', text: `Linkigaagu waa: ${urlText}` });
+    }
+  }
+
   const displayedOrders = useMemo(() => orders, [orders]);
   const funnelTotalSteps = funnelSteps.length || 11;
 
@@ -813,6 +975,21 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
 
             <button
               type="button"
+              onClick={() => setSection('referrals')}
+              className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
+                section === 'referrals'
+                  ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30'
+                  : 'text-slate-300 hover:bg-slate-800/60 hover:text-[#F8FAFC]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Link2 className="w-4 h-4" />
+                <span>Links &amp; Xayeysiis</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSection('customers')}
               className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
                 section === 'customers'
@@ -870,6 +1047,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                 ? 'Xaqiijinta Lacag-bixinta'
                 : section === 'analytics'
                 ? 'Tirakoobka Booqdaha & Su’aalaha'
+                : section === 'referrals'
+                ? 'Linkiyada Xayeysiinta & Xisaabinta'
                 : section === 'customers'
                 ? 'Macaamiisha La Fasaxay'
                 : 'Dejinta Lambarka & EVC API'}
@@ -882,11 +1061,12 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
               onClick={() => {
                 fetchOverview(token);
                 if (section === 'analytics') fetchAnalytics(token);
+                if (section === 'referrals') fetchReferrals(token);
               }}
-              disabled={dataLoading || analyticsLoading}
+              disabled={dataLoading || analyticsLoading || referralsLoading}
               className="py-2 px-4 rounded-xl bg-[#152639] border border-slate-700 hover:border-[#10B981] text-xs font-semibold text-[#F8FAFC] flex items-center gap-2 transition whitespace-nowrap shrink-0"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${dataLoading || analyticsLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${dataLoading || analyticsLoading || referralsLoading ? 'animate-spin' : ''}`} />
               <span>Cusboonaysii</span>
             </button>
             <button
@@ -1429,6 +1609,292 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                     </table>
                   </div>
                 )}
+              </div>
+            </div>
+          ) : section === 'referrals' ? (
+            <div className="space-y-6">
+              {/* Main Direct Links Box (Home Page & Direct Social Ad Link) */}
+              <div className="bg-[#152639] border border-[#10B981]/35 rounded-xl p-5 space-y-4">
+                <div>
+                  <h2 className="text-base font-bold text-[#F8FAFC]">
+                    Linkiyada Rasmiga ah ee FitPlan (Home Page &amp; Xayeysiinta Tooska Ah)
+                  </h2>
+                  <p className="text-xs text-slate-300 mt-1">
+                    Adeegso labadan linki marka aad adigu xayeysiis samaynayso, ama u samee linki gaar ah qof kasta oo kuu xayeysiinaya hoosta si aad u xisaabiso inta soo raacday &amp; inta iibsatay.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  <div className="bg-[#0F1E2E] border border-slate-700 rounded-xl p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#10B981]">1. Linkiga Xayeysiinta Social Media (Toos Onboard &amp; Su’aalo)</span>
+                    </div>
+                    <div className="font-mono text-xs text-slate-200 break-all bg-[#132436] px-3 py-2 rounded-lg border border-slate-800">
+                      {typeof window !== 'undefined' ? `${window.location.origin}/?start=1` : '/?start=1'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyLink(
+                          typeof window !== 'undefined' ? `${window.location.origin}/?start=1` : '/?start=1',
+                          'direct_ad'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] font-bold text-xs transition"
+                    >
+                      {copiedKey === 'direct_ad' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedKey === 'direct_ad' ? 'Waa La Koobiyeeyey' : 'Koobiyee Linkiga Xayeysiinta'}</span>
+                    </button>
+                  </div>
+
+                  <div className="bg-[#0F1E2E] border border-slate-700 rounded-xl p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#F59E0B]">2. Linkiga Home Page-ka (Faahfaahin, Tusaale &amp; Qiimo)</span>
+                    </div>
+                    <div className="font-mono text-xs text-slate-200 break-all bg-[#132436] px-3 py-2 rounded-lg border border-slate-800">
+                      {typeof window !== 'undefined' ? `${window.location.origin}/` : '/'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyLink(
+                          typeof window !== 'undefined' ? `${window.location.origin}/` : '/',
+                          'direct_home'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#F59E0B] hover:bg-amber-400 text-[#0F1E2E] font-bold text-xs transition"
+                    >
+                      {copiedKey === 'direct_home' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedKey === 'direct_home' ? 'Waa La Koobiyeeyey' : 'Koobiyee Linkiga Home Page'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Referral Stats & Create Partner Form */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <form
+                  onSubmit={handleSaveReferralPartner}
+                  className="lg:col-span-5 bg-[#152639] border border-slate-700/60 rounded-xl p-5 space-y-3.5"
+                >
+                  <div className="flex items-center gap-2">
+                    <Plus className="w-4 h-4 text-[#10B981]" />
+                    <h2 className="text-base font-bold text-[#F8FAFC]">Samee Linki Qof Xayeysiinaya</h2>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    Qof kasta oo aad xayeysiin u dhiibto u samee koodh gaar ah. Nidaamku si toos ah ayuu u xisaabinayaa inta soo booqatay iyo inta lacagta bixisay.
+                  </p>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1" htmlFor="refNameInp">
+                      Magaca Qofka / Barta (tusaale: Axmed TikTok)
+                    </label>
+                    <input
+                      id="refNameInp"
+                      type="text"
+                      value={refNameDraft}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setRefNameDraft(v);
+                        if (!refCodeDraft) {
+                          // keep explicit or allow auto-fill visually via placeholder
+                        }
+                      }}
+                      placeholder="Axmed TikTok"
+                      className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-3.5 py-2 text-sm text-[#F8FAFC] outline-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1" htmlFor="refCodeInp">
+                        Koodhka Linkiga (Ref)
+                      </label>
+                      <input
+                        id="refCodeInp"
+                        type="text"
+                        value={refCodeDraft}
+                        onChange={(e) => setRefCodeDraft(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''))}
+                        placeholder="axmed"
+                        className="w-full font-mono bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-3.5 py-2 text-sm text-[#F8FAFC] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1" htmlFor="refCommInp">
+                        Saamiga (%)
+                      </label>
+                      <input
+                        id="refCommInp"
+                        type="number"
+                        min={0}
+                        max={70}
+                        value={refCommissionDraft}
+                        onChange={(e) => setRefCommissionDraft(e.target.value)}
+                        className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-3.5 py-2 text-sm text-[#F8FAFC] outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1" htmlFor="refPhoneInp">
+                      Lambarka Telefoonka (ikhtiyaari)
+                    </label>
+                    <input
+                      id="refPhoneInp"
+                      type="text"
+                      value={refPhoneDraft}
+                      onChange={(e) => setRefPhoneDraft(e.target.value)}
+                      placeholder="061XXXXXXX"
+                      className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-3.5 py-2 text-sm text-[#F8FAFC] outline-none"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingReferral}
+                    className="w-full py-2.5 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] font-bold text-sm transition disabled:opacity-60"
+                  >
+                    {savingReferral ? 'Waa la samaynayaa...' : 'Abuur Linkiga Xayeysiinta'}
+                  </button>
+                </form>
+
+                <div className="lg:col-span-7 space-y-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-3.5">
+                      <div className="text-[11px] text-slate-400">Linkiyada Firfircoon</div>
+                      <div className="font-mono-tabular text-xl font-bold text-[#F8FAFC] mt-1">
+                        {referralsSummary.totalPartners}
+                      </div>
+                    </div>
+                    <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-3.5">
+                      <div className="text-[11px] text-slate-400">Dadka Soo Raacay</div>
+                      <div className="font-mono-tabular text-xl font-bold text-[#F59E0B] mt-1">
+                        {referralsSummary.totalReferralVisits}
+                      </div>
+                    </div>
+                    <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-3.5">
+                      <div className="text-[11px] text-slate-400">Dadka Iibsaday</div>
+                      <div className="font-mono-tabular text-xl font-bold text-[#10B981] mt-1">
+                        {referralsSummary.totalReferralPaid}
+                      </div>
+                    </div>
+                    <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-3.5">
+                      <div className="text-[11px] text-slate-400">Dakhliga Linkiyada</div>
+                      <div className="font-mono-tabular text-xl font-bold text-[#F8FAFC] mt-1">
+                        ${referralsSummary.totalReferralRevenueUsd}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-[#152639] border border-slate-700/60 rounded-xl overflow-hidden">
+                    <div className="px-4 py-3 border-b border-slate-700/60 flex items-center justify-between">
+                      <span className="text-sm font-bold text-[#F8FAFC]">Xisaabinta Xayeysiinta (Link kasta)</span>
+                    </div>
+
+                    {referralsLoading && referralPartners.length === 0 ? (
+                      <div className="p-6 space-y-2.5">
+                        {[1, 2].map((i) => (
+                          <div key={i} className="h-12 rounded-lg bg-[#0F1E2E]/60 animate-pulse" />
+                        ))}
+                      </div>
+                    ) : referralPartners.length === 0 ? (
+                      <div className="p-8 text-center text-xs text-slate-400">
+                        Weli lama abuurin linki xayeysiin ah. Ka abuur dhanka bidix si aad u bilowdo xisaabinta!
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-800">
+                        {referralPartners.map((rp) => {
+                          const origin = typeof window !== 'undefined' ? window.location.origin : '';
+                          const adUrl = `${origin}/?start=1&ref=${encodeURIComponent(rp.code)}`;
+                          const homeUrl = `${origin}/?ref=${encodeURIComponent(rp.code)}`;
+                          const convRate =
+                            rp.visitsCount > 0 ? Math.round((rp.paidOrdersCount / rp.visitsCount) * 100) : 0;
+                          return (
+                            <div key={rp.code} className="p-4 space-y-2.5 hover:bg-slate-800/30 transition">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-bold text-sm text-[#F8FAFC]">{rp.name}</span>
+                                    <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-[#0F1E2E] border border-slate-700 text-[#10B981]">
+                                      ref={rp.code}
+                                    </span>
+                                    {rp.commissionPct > 0 && (
+                                      <span className="text-[11px] text-[#F59E0B] font-semibold">
+                                        {rp.commissionPct}% saami
+                                      </span>
+                                    )}
+                                  </div>
+                                  {rp.phone && (
+                                    <div className="font-mono-tabular text-[11px] text-slate-400 mt-0.5">
+                                      Tel: {rp.phone}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  {rp.registered && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteReferralPartner(rp.code)}
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-300 hover:bg-red-500/10 transition"
+                                      title="Tirtir"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs bg-[#0F1E2E]/70 rounded-lg p-2.5">
+                                <div>
+                                  <div className="text-[10px] text-slate-400">Soo Galay</div>
+                                  <div className="font-mono-tabular font-bold text-[#F8FAFC]">{rp.visitsCount}</div>
+                                </div>
+                                <div>
+                                  <div className="text-[10px] text-slate-400">Dhammeeyay Su’aalaha</div>
+                                  <div className="font-mono-tabular font-bold text-[#10B981]">{rp.completedQuestionsCount}</div>
+                                </div>
+                                <div>
+                                  <div className="text-[10px] text-slate-400">Iibsaday (Paid)</div>
+                                  <div className="font-mono-tabular font-bold text-[#10B981]">
+                                    {rp.paidOrdersCount} ({convRate}%)
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[10px] text-slate-400">Dakhliga</div>
+                                  <div className="font-mono-tabular font-bold text-[#F8FAFC]">${rp.revenueUsd}</div>
+                                </div>
+                                <div>
+                                  <div className="text-[10px] text-slate-400">Saamiga Qofka</div>
+                                  <div className="font-mono-tabular font-bold text-[#F59E0B]">${rp.commissionUsd}</div>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyLink(adUrl, `ad_${rp.code}`)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] hover:bg-[#10B981] hover:text-[#0F1E2E] font-bold text-[11px] transition"
+                                >
+                                  {copiedKey === `ad_${rp.code}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                                  <span>{copiedKey === `ad_${rp.code}` ? 'Koobiyey!' : 'Koobiyee Ad Link (?start=1&ref=...)'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyLink(homeUrl, `home_${rp.code}`)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F1E2E] border border-slate-700 text-slate-200 hover:border-[#F59E0B] hover:text-[#F59E0B] font-bold text-[11px] transition"
+                                >
+                                  {copiedKey === `home_${rp.code}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                                  <span>{copiedKey === `home_${rp.code}` ? 'Koobiyey!' : 'Koobiyee Home Link (?ref=...)'}</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
           ) : (

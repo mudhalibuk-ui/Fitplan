@@ -151,18 +151,24 @@
 <body class="min-h-screen flex flex-col items-center py-2.5 px-2 sm:py-9 sm:px-5 transition-colors duration-200">
 
   <div id="mainShell" class="w-full max-w-4xl transition-all duration-200">
-    <header class="no-print mb-3.5 sm:mb-5 px-0.5">
+    <header id="mainHeader" class="no-print mb-3.5 sm:mb-5 px-0.5">
       <div class="flex items-center justify-between gap-3 mb-2.5">
-        <span id="brandWordmark" class="text-xl sm:text-2xl font-extrabold tracking-tight text-offWhite whitespace-nowrap shrink-0 transition-colors">
-          Fit<span id="brandAccentSpan" class="text-emeraldBrand">Plan</span>
-        </span>
+        <button type="button" id="brandWordmarkBtn" class="text-left focus:outline-none">
+          <span id="brandWordmark" class="text-xl sm:text-2xl font-extrabold tracking-tight text-offWhite whitespace-nowrap shrink-0 transition-colors">
+            Fit<span id="brandAccentSpan" class="text-emeraldBrand">Plan</span>
+          </span>
+        </button>
         <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="btnHeaderHome"
+            class="hidden px-3 py-1.5 rounded-xl bg-navyLight border border-offWhite/15 text-offWhite/85 hover:text-emeraldBrand hover:border-emeraldBrand/45 font-bold text-[11px] transition whitespace-nowrap shrink-0 min-h-[36px]">
+            Home
+          </button>
           <button type="button" id="btnHeaderInstallApp"
             class="hidden px-3 py-1.5 rounded-xl bg-amberBrand/15 border border-amberBrand/45 text-amberBrand hover:bg-amberBrand hover:text-navy font-extrabold text-[11px] transition whitespace-nowrap shrink-0 min-h-[36px]">
             📲 App
           </button>
           <span id="stepBadge" class="text-xs sm:text-sm font-semibold text-amberBrand tabular-nums whitespace-nowrap shrink-0">
-            Hordhaca · 1 / 4
+            FitPlan Home
           </span>
         </div>
       </div>
@@ -268,8 +274,13 @@
     }
 
     const state = {
-      showOnboarding: true,
+      showHome: true,
+      showOnboarding: false,
       onboardingSlide: 0,
+      homeSlide: 0,
+      homeMobileMenuOpen: false,
+      homeFaqOpen: 0,
+      refCode: '',
       isCalculatingPlan: false,
       step: 0,
       fullName: '',
@@ -7856,6 +7867,7 @@
                 customerName: state.fullName || 'Macmiilka FitPlan',
                 customerNote: noteVal,
                 goal: state.goal || '',
+                refCode: getStoredReferralCode(),
                 profileSnapshot: buildProfileSnapshot()
               })
             });
@@ -7935,6 +7947,7 @@
                 phone: phoneVal,
                 customerName: state.fullName || 'Macmiilka FitPlan',
                 goal: state.goal || '',
+                refCode: getStoredReferralCode(),
                 profileSnapshot: buildProfileSnapshot()
               })
             });
@@ -8376,6 +8389,84 @@
         });
       }
 
+      const btnGoHomeFromOnboard = document.getElementById('btnGoHomeFromOnboard');
+      if (btnGoHomeFromOnboard) {
+        btnGoHomeFromOnboard.addEventListener('click', () => {
+          state.showHome = true;
+          state.showOnboarding = false;
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      }
+
+      document.querySelectorAll('.home-start-onboard-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.showHome = false;
+          state.showOnboarding = true;
+          state.homeMobileMenuOpen = false;
+          state.onboardingSlide = 0;
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      });
+
+      document.querySelectorAll('.home-start-quiz-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.showHome = false;
+          state.showOnboarding = false;
+          state.homeMobileMenuOpen = false;
+          state.step = 0;
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      });
+
+      document.querySelectorAll('.home-select-plan-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const pId = btn.getAttribute('data-plan-id');
+          if (pId && PLAN_TIERS[pId]) {
+            state.selectedPlan = pId;
+          }
+          state.showHome = false;
+          state.showOnboarding = false;
+          state.homeMobileMenuOpen = false;
+          state.step = 0;
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      });
+
+      document.querySelectorAll('.home-faq-toggle').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const faqIdx = parseInt(btn.getAttribute('data-faq-idx') || '0', 10);
+          state.homeFaqOpen = state.homeFaqOpen === faqIdx ? -1 : faqIdx;
+          render();
+        });
+      });
+
+      const btnHomeMobileMenu = document.getElementById('btnHomeMobileMenu');
+      const homeMobileDrawer = document.getElementById('homeMobileDrawer');
+      if (btnHomeMobileMenu && homeMobileDrawer) {
+        btnHomeMobileMenu.addEventListener('click', () => {
+          state.homeMobileMenuOpen = !state.homeMobileMenuOpen;
+          homeMobileDrawer.classList.toggle('hidden', !state.homeMobileMenuOpen);
+          btnHomeMobileMenu.setAttribute('aria-expanded', state.homeMobileMenuOpen ? 'true' : 'false');
+        });
+        homeMobileDrawer.querySelectorAll('a, button').forEach(item => {
+          item.addEventListener('click', () => {
+            state.homeMobileMenuOpen = false;
+            homeMobileDrawer.classList.add('hidden');
+          });
+        });
+      }
+
+      const btnHomeInstallTop = document.getElementById('btnHomeInstallTop');
+      if (btnHomeInstallTop) {
+        btnHomeInstallTop.addEventListener('click', triggerPwaInstallFlow);
+      }
+
+      mountHomeCarouselEvents();
+
       const onboardWrap = document.getElementById('onboardingTouchZone');
       if (onboardWrap) {
         let touchStartX = 0;
@@ -8411,6 +8502,9 @@
         desc: 'FitPlan waa khabiir kuu xisaabiya baahida jirkaaga dhabta ah (BMR, TDEE & BMI). Halkii aad ka raaci lahayd qorshe qof kale loogu talagalay, jawaabahaaga kooban ayaa kuu soo saaraya buug gaar kuu ah.',
         image: '/src/assets/images/onboard_expert_coach_1797161459886.jpg',
         imageAlt: 'Khabiirka FitPlan oo diyaarinaya qorshaha nafaqada iyo jimicsiga',
+        posterBadge: 'Qorshe Cilmiyeysan',
+        posterHeadline: 'Buug Cunto & Jimicsi Oo Adiga Kuu Gaar Ah',
+        posterTags: ['BMR & TDEE Sax Ah', 'Garaam & Koob Cad', 'QR Check-in'],
         points: [
           { title: 'Xisaab Cilmiyeysan', detail: 'Kalooriyo, borotiin, fiber & biyo jirkaaga u gaar ah' },
           { title: 'Buug PDF Dhammaystiran', detail: '1 Bil ($5), 3 Bilood ($10), ama 6 Bilood ($15)' },
@@ -8424,6 +8518,9 @@
         desc: 'Bariis, digaag, kalluun, hilib, canjeero qamadi, rooti, ukun iyo oats — khabiirka FitPlan wuxuu cunto walba kuugu qorayaa garaamkeeda iyo cabbirka koobka ama qaaddada.',
         image: '/src/assets/images/onboard_somali_meals_1797161458425.jpg',
         imageAlt: 'Cuntooyin caafimaad leh oo Soomaali ah oo miisaaman',
+        posterBadge: 'Cuntada Guriga',
+        posterHeadline: 'Canjeero, Bariis, Digaag & Ukun Qiyaas Sax Ah',
+        posterTags: ['4 Waqti oo Cunto Ah', 'Liiska Suuqa (Grocery)', 'Gaajo La’aan'],
         points: [
           { title: 'Cabbir Cad oo Fudud', detail: 'Garaam (g) iyo Koob / Qaaddo si aadan u wareerin' },
           { title: '4 Waqti oo Cunto ah', detail: 'Quraac, Qado, Casho iyo Cuntooyin Fudud (Snacks)' },
@@ -8437,6 +8534,9 @@
         desc: 'Haddiiba aad rabto miisaan dhimis, jir fudud, kubadda cagta, ama murqo dhisid — jadwalkaagu wuxuu la qabsanayaa waqtigaaga wuxuuna ilaalinayaa jilbahaaga iyo dhabarkaaga.',
         image: '/src/assets/images/onboard_workout_training_1797161457559.jpg',
         imageAlt: 'Jimicsi iyo tababar jirdhis oo lala qabsado goobtaada',
+        posterBadge: '24+ Jimicsi Dhaqdhaqaaqaya',
+        posterHeadline: 'Guriga, Garoonka ama Gym-ka — Jilbo & Dhabar Safe',
+        posterTags: ['Muuqaal Dhaqdhaqaaqaya', 'Saacadda Nasashada', 'Jimco Fasax Ah'],
         points: [
           { title: 'Adigaa Dooranaya Goobta', detail: 'Guriga 100%, Garoonka, Gym-ka, ama Isku-dhaf' },
           { title: 'Ilaalinta Caafimaadka', detail: 'Jimicsi ammaan ah haddii aad qabto jilbo ama dhabar xanuun' },
@@ -8447,9 +8547,12 @@
         tabLabel: '04 Bilow',
         kicker: '04 · 2 Daqiiqo Kahor Natiijadaada',
         title: 'Dhammee Su’aalaha si Khabiirku Kuu Soo Saaro Qorshahaaga',
-        desc: '10 su’aalood oo kooban ayaa u sheegaya nidaamka FitPlan da’daada, miisaankaaga, hurdadaada, biyahaaga, iyo cuntada aad heli karto. Marka aad dhammayso waxaad isla markiiba arkaysaa natiijadaada!',
+        desc: 'Su’aalaha kooban ayaa u sheegaya nidaamka FitPlan da’daada, miisaankaaga, hurdadaada, biyahaaga, iyo cuntada aad heli karto. Marka aad dhammayso waxaad isla markiiba arkaysaa natiijadaada!',
         image: '/src/assets/images/onboard_book_lifestyle_1797161459758.jpg',
         imageAlt: 'Qof eegaya jadwalkiisa gaarka ah ee FitPlan kadib tababarka',
+        posterBadge: '2 Daqiiqo Keliya',
+        posterHeadline: 'Ka Jawaab Su’aalaha · Hel Natiijadaada Isla Hadda',
+        posterTags: ['PDF + App Offline Ah', 'Laga Bilaabo $5', '100% Shakhsi'],
         points: [
           { title: 'Natiijo Degdeg ah', detail: 'Arag kalooriyadaada, biyahaaga & macros-kaaga isla markiiba' },
           { title: '100% Shakhsi Kuu Ah', detail: 'Qof kasta buuggiisu wuu ka duwan yahay qofka kale' },
@@ -8465,22 +8568,41 @@
 
       return `
         <div id="onboardingTouchZone" class="animate-card grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-stretch">
-          <div class="lg:col-span-6 relative rounded-2xl overflow-hidden bg-navy border border-offWhite/10 min-h-[210px] sm:min-h-[300px] lg:min-h-[430px]">
+          <div class="lg:col-span-6 relative rounded-2xl overflow-hidden bg-navy border border-offWhite/15 min-h-[290px] sm:min-h-[360px] lg:min-h-[450px] group">
             <img
               src="${escapeAttr(slide.image)}"
               alt="${escapeAttr(slide.imageAlt)}"
               referrerpolicy="no-referrer"
               onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.classList.remove('hidden');}"
-              class="w-full h-full object-cover object-center lg:h-full"
+              class="w-full h-full object-cover object-center transition-transform duration-700 group-hover:scale-[1.03]"
             />
             <div class="hidden absolute inset-0 bg-gradient-to-br from-navy via-[#13293E] to-[#0B1724] flex flex-col items-center justify-center p-6 text-center">
               <div class="text-3xl font-extrabold text-emeraldBrand mb-2">FitPlan</div>
               <p class="text-xs text-offWhite/75 max-w-xs">${slide.title}</p>
             </div>
-            <div class="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-navy/85 via-navy/35 to-transparent"></div>
-            <div class="absolute bottom-3 left-4 right-4 flex items-center justify-between text-xs text-offWhite/90 font-semibold">
-              <span>${slide.tabLabel}</span>
-              <span class="tabular-nums text-amberBrand">${idx + 1} / ${ONBOARDING_SLIDES.length}</span>
+            <div class="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-[#08121D]/85 via-[#08121D]/35 to-transparent"></div>
+            <div class="pointer-events-none absolute inset-x-0 bottom-0 h-52 bg-gradient-to-t from-[#08121D] via-[#08121D]/85 to-transparent"></div>
+
+            <div class="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between gap-2">
+              <span class="px-3 py-1 rounded-lg bg-emeraldBrand text-navy font-extrabold text-[11px] tracking-wide shadow-md">
+                ${slide.posterBadge}
+              </span>
+              <span class="px-2.5 py-1 rounded-lg bg-[#08121D]/80 border border-offWhite/20 text-amberBrand font-extrabold text-[11px] tabular-nums">
+                ${idx + 1} / ${ONBOARDING_SLIDES.length}
+              </span>
+            </div>
+
+            <div class="absolute inset-x-0 bottom-0 p-4 sm:p-5 space-y-2.5">
+              <div class="font-display text-lg sm:text-xl font-extrabold text-white leading-snug drop-shadow-md">
+                ${slide.posterHeadline}
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                ${(slide.posterTags || []).map(tag => `
+                  <span class="px-2.5 py-1 rounded-md bg-white/12 backdrop-blur-sm border border-white/20 text-white font-bold text-[11px]">
+                    ✓ ${tag}
+                  </span>
+                `).join('')}
+              </div>
             </div>
           </div>
 
@@ -8549,8 +8671,744 @@
                   Horay u bilow su’aalaha hadda →
                 </button>
               `}
+              <div class="pt-1 text-center">
+                <button type="button" id="btnGoHomeFromOnboard" class="text-xs font-bold text-offWhite/55 hover:text-emeraldBrand transition">
+                  ← Eeg Bogga Hore (Faahfaahinta, Tusaalaha &amp; Qiimaha)
+                </button>
+              </div>
             </div>
           </div>
+        </div>
+      `;
+    }
+
+    const HOME_FAQS = [
+      {
+        q: 'Sideen lacagta u bixiyaa haddii aan EVC Plus, eDahab ama Premier haysto?',
+        a: 'Marka aad dhammayso su’aalaha, waxaad arki doontaa lambarka rasmiga ah ee FitPlan (EVC Plus, eDahab & Premier Wallet). Lacagta ayaad diraysaa, ka dibna lambarkaaga ayaad gelinaysaa — maamulka ayaa 1 ilaa 5 daqiiqo gudahood kuugu fasaxaya Buuggaaga & QR Pass-kaaga.'
+      },
+      {
+        q: 'Cuntada buugga ku qoran ma tahay cunto aan guryaha Soomaalida ka heli karno?',
+        a: 'Haa 100%! Qorshahaagu wuxuu ku salaysan yahay cuntooyinka Soomaalida sida canjeero qamadi, ukun, bariis, digaag, kalluun, hilib ari, oats, muus iyo khudaar — iyadoo cunto kasta lagu qoray garaamkeeda iyo cabbirka koobka/qaaddada.'
+      },
+      {
+        q: 'Maxaan helayaa haddii aan qaato 1 Bil ($5), 3 Bilood ($10), ama 6 Bilood ($15)?',
+        a: 'Xirmo kasta waxaa ku jira Buug PDF oo dhammaystiran, Tracker maalinle ah oo internet la’aan shaqeeya (App Mode), 24+ jimicsi dhaqdhaqaaqaya oo leh saacad nasasho, Liiska Suuqa (Grocery), iyo QR Code Pass kuu sahlaya dib-u-habaynta jadwalkaaga.'
+      },
+      {
+        q: 'Haddii aan jilbo/dhabar xanuun qabo, ama aan uur/naas-nuujin leeyahay miyuu ii shaqeeyaa?',
+        a: 'Haa. Su’aalaha FitPlan waxay weydiiyaan xaaladdaada caafimaadka, jilbaha, dhabarka, uurka ama nuujinta, waxayna si otomaatig ah uga saaraan jimicsiyada khatarta ah iyagoo beddelaya nafaqada si ammaan ah.'
+      },
+    ];
+
+    const HOME_SHOWCASE_SLIDES = [
+      {
+        tabLabel: '01 Cunto',
+        kicker: '01 · Qorshaha Cuntada Soomaaliga Ah',
+        title: 'Canjeero Qamadi, Ukun & Cabbir Garaam Leh',
+        metrics: '440 kcal · 28g Borotiin · Cabbir Koob & Qaaddo',
+        note: 'Cuntooyin gurigaaga laga helo oo si cilmiyeysan loogu xisaabiyey yoolkaaga.',
+        type: 'photo',
+        image: '/src/assets/images/meal_canjeero_eggs_1797265051243.jpg',
+        imageAlt: 'Tusaalaha quraacda canjeerada iyo ukunta FitPlan'
+      },
+      {
+        tabLabel: '02 Jimicsi',
+        kicker: '02 · 24+ Jimicsi Dhaqdhaqaaqaya',
+        title: 'Dhaqdhaqaaq Toos Ah + Saacadda Nasashada',
+        metrics: '3 Sets × 12 · Guriga ama Gym-ka · Tilmaan Af-Soomaali',
+        note: 'Jimicsi kasta wuxuu leeyahay qaab-samaynta saxda ah, murqaha shaqeeya, iyo saacadda 30s/45s/60s.',
+        type: 'exercise',
+        frameA: '/assets/exercises/squat.jpg',
+        frameB: '/assets/exercises/squat_b.jpg',
+        imageAlt: 'Squat jimicsi dhaqdhaqaaqaya'
+      },
+      {
+        tabLabel: '03 Suuqa',
+        kicker: '03 · 4 Waqti & Liiska Suuqa',
+        title: 'Qado, Casho, Snacks & Liis Adeeg Diyaar Ah',
+        metrics: '560 kcal · 42g Borotiin · Liis Toddobaadle Ah',
+        note: 'Ogow waxaad soo iibsanayso toddobaad walba adigoon gaajoon ama wakhti lumin.',
+        type: 'photo',
+        image: '/src/assets/images/meal_rice_chicken_1797265051571.jpg',
+        imageAlt: 'Qado bariis iyo digaag FitPlan'
+      },
+      {
+        tabLabel: '04 App & QR',
+        kicker: '04 · Buug PDF, Offline App & QR Pass',
+        title: 'Ku Dar Telefoonka Sida App Internet La’aan Ah',
+        metrics: 'PDF Daabacan · Offline Tracker · QR Check-in Dib-u-Habayn',
+        note: 'Marka miisaanku isbeddelo, bogga QR Check-in ayaa dib kuu xisaabinaya jadwalkaaga.',
+        type: 'photo',
+        image: '/src/assets/images/onboard_book_lifestyle_1797161459758.jpg',
+        imageAlt: 'Buugga FitPlan PDF iyo Offline App'
+      },
+      {
+        tabLabel: '05 Caafimaad',
+        kicker: '05 · Ilaalinta Caafimaadka & Jilbaha',
+        title: 'Qorshe U Ammaan Ah Jilbaha, Dhabarka & Haweenka',
+        metrics: 'Jilbo & Dhabar Safe · Uur & Naas-nuujin · Jimco Fasax',
+        note: 'Nidaamku si otomaatig ah ayuu u beddelaa jimicsiga khatarta ku ah meelaha ku xanuunaya.',
+        type: 'photo',
+        image: '/src/assets/images/workout_strength_core_1797265053907.jpg',
+        imageAlt: 'Tababar iyo ilaalin caafimaad FitPlan'
+      }
+    ];
+
+    let _homeCarouselTimer = null;
+    let _homeCarouselPausedUntil = 0;
+
+    function prefersReducedMotionHome() {
+      try {
+        return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      } catch (_e) {
+        return false;
+      }
+    }
+
+    function stopHomeCarouselAutoplay() {
+      if (_homeCarouselTimer) {
+        clearInterval(_homeCarouselTimer);
+        _homeCarouselTimer = null;
+      }
+    }
+
+    function renderHomeCarouselInner() {
+      const total = HOME_SHOWCASE_SLIDES.length;
+      const idx = ((Number(state.homeSlide) || 0) % total + total) % total;
+      const slide = HOME_SHOWCASE_SLIDES[idx];
+      const pad = (n) => (n + 1 < 10 ? `0${n + 1}` : `${n + 1}`);
+
+      return `
+        <div class="rounded-2xl border border-offWhite/15 bg-[#0A1522] overflow-hidden shadow-2xl">
+          <div id="homeCarouselTouchZone" class="relative h-[300px] sm:h-[360px] lg:h-[400px] overflow-hidden ${slide.type === 'exercise' ? 'bg-white' : 'bg-navy'}">
+            ${slide.type === 'exercise' ? `
+              <img src="${escapeAttr(slide.frameA)}" alt="${escapeAttr(slide.imageAlt)}"
+                class="w-full h-full object-contain object-center pb-20" />
+              <img src="${escapeAttr(slide.frameB)}" alt="${escapeAttr(slide.imageAlt)} motion"
+                class="fp-ex-frame-b absolute inset-0 w-full h-full object-contain object-center pb-20" />
+            ` : `
+              <img src="${escapeAttr(slide.image)}" alt="${escapeAttr(slide.imageAlt)}"
+                referrerpolicy="no-referrer"
+                onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.classList.remove('hidden');}"
+                class="w-full h-full object-cover object-center transition-transform duration-700" />
+              <div class="hidden absolute inset-0 bg-gradient-to-br from-navy via-[#13293E] to-[#08121D] flex flex-col items-center justify-center p-6 text-center">
+                <div class="text-2xl font-extrabold text-emeraldBrand mb-2">FitPlan</div>
+                <div class="text-xs text-offWhite/75">${escapeHtmlText(slide.title)}</div>
+              </div>
+            `}
+
+            <div class="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-[#07111C]/80 via-[#07111C]/35 to-transparent"></div>
+            <div class="pointer-events-none absolute inset-x-0 bottom-0 h-52 bg-gradient-to-t from-[#07111C] via-[#07111C]/90 to-transparent"></div>
+
+            <div class="absolute top-3.5 left-4 right-4 flex items-center justify-between gap-2">
+              <span class="text-[11px] font-extrabold tracking-wide uppercase ${slide.type === 'exercise' ? 'text-amberBrand' : 'text-emeraldBrand'} drop-shadow">
+                ${escapeHtmlText(slide.kicker)}
+              </span>
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs font-extrabold text-offWhite/90 tabular-nums mr-1.5 drop-shadow">
+                  ${pad(idx)} / ${pad(total - 1)}
+                </span>
+                <button type="button" id="btnHomeSlidePrev" aria-label="Slide-kii hore"
+                  class="w-9 h-9 rounded-lg bg-[#08121D]/75 hover:bg-emeraldBrand text-offWhite hover:text-navy border border-white/20 flex items-center justify-center font-extrabold text-base transition">
+                  ‹
+                </button>
+                <button type="button" id="btnHomeSlideNext" aria-label="Slide-ka xiga"
+                  class="w-9 h-9 rounded-lg bg-[#08121D]/75 hover:bg-emeraldBrand text-offWhite hover:text-navy border border-white/20 flex items-center justify-center font-extrabold text-base transition">
+                  ›
+                </button>
+              </div>
+            </div>
+
+            <div class="absolute inset-x-0 bottom-0 p-4 sm:p-6 space-y-1.5">
+              <div class="font-display text-xl sm:text-2xl font-extrabold text-white leading-tight tracking-tight" style="text-wrap: balance;">
+                ${escapeHtmlText(slide.title)}
+              </div>
+              <div class="text-xs font-bold text-emeraldBrand tabular-nums">
+                ${escapeHtmlText(slide.metrics)}
+              </div>
+              <p class="text-xs text-offWhite/75 leading-relaxed max-w-xl">
+                ${escapeHtmlText(slide.note)}
+              </p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-5 border-t border-offWhite/10 bg-[#0D1A29]">
+            ${HOME_SHOWCASE_SLIDES.map((s, sIdx) => {
+              const active = sIdx === idx;
+              return `
+                <button type="button" data-home-slide="${sIdx}"
+                  class="home-slide-tab py-3 px-1.5 sm:px-3 text-center border-r last:border-r-0 border-offWhite/10 transition relative ${
+                    active ? 'bg-navyLight text-offWhite' : 'text-offWhite/55 hover:text-offWhite hover:bg-navyLight/40'
+                  }">
+                  <span class="block text-[10px] sm:text-xs font-extrabold whitespace-nowrap truncate ${active ? 'text-emeraldBrand' : ''}">
+                    ${escapeHtmlText(s.tabLabel)}
+                  </span>
+                  <span class="block h-0.5 mt-2 rounded-full transition-all ${active ? 'bg-emeraldBrand w-full' : 'bg-transparent w-0 mx-auto'}"></span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function updateHomeCarouselSlide(nextIdx, fromUser) {
+      const total = HOME_SHOWCASE_SLIDES.length;
+      state.homeSlide = ((Number(nextIdx) || 0) % total + total) % total;
+      if (fromUser) {
+        _homeCarouselPausedUntil = Date.now() + 10000;
+      }
+      const root = document.getElementById('homeCarouselRoot');
+      if (root) {
+        root.innerHTML = renderHomeCarouselInner();
+        mountHomeCarouselEvents();
+      }
+    }
+
+    function mountHomeCarouselEvents() {
+      const root = document.getElementById('homeCarouselRoot');
+      if (!root) return;
+
+      const prevBtn = document.getElementById('btnHomeSlidePrev');
+      const nextBtn = document.getElementById('btnHomeSlideNext');
+      if (prevBtn) {
+        prevBtn.addEventListener('click', () => updateHomeCarouselSlide((state.homeSlide || 0) - 1, true));
+      }
+      if (nextBtn) {
+        nextBtn.addEventListener('click', () => updateHomeCarouselSlide((state.homeSlide || 0) + 1, true));
+      }
+
+      root.querySelectorAll('.home-slide-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const idx = parseInt(btn.getAttribute('data-home-slide') || '0', 10);
+          if (Number.isFinite(idx)) {
+            updateHomeCarouselSlide(idx, true);
+          }
+        });
+      });
+
+      const touchZone = document.getElementById('homeCarouselTouchZone');
+      if (touchZone) {
+        let sx = 0;
+        let sy = 0;
+        touchZone.addEventListener('touchstart', (ev) => {
+          if (ev.touches && ev.touches[0]) {
+            sx = ev.touches[0].clientX;
+            sy = ev.touches[0].clientY;
+          }
+        }, { passive: true });
+        touchZone.addEventListener('touchend', (ev) => {
+          if (!ev.changedTouches || !ev.changedTouches[0]) return;
+          const dx = ev.changedTouches[0].clientX - sx;
+          const dy = ev.changedTouches[0].clientY - sy;
+          if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy)) {
+            updateHomeCarouselSlide((state.homeSlide || 0) + (dx < 0 ? 1 : -1), true);
+          }
+        }, { passive: true });
+      }
+    }
+
+    function startHomeCarouselAutoplay() {
+      stopHomeCarouselAutoplay();
+      if (!state.showHome || prefersReducedMotionHome()) return;
+      _homeCarouselTimer = setInterval(() => {
+        if (!state.showHome) {
+          stopHomeCarouselAutoplay();
+          return;
+        }
+        if (Date.now() < _homeCarouselPausedUntil) return;
+        if (document.visibilityState === 'hidden') return;
+        updateHomeCarouselSlide((state.homeSlide || 0) + 1, false);
+      }, 5500);
+    }
+
+    function bindDynamicFooterEvents() {
+      const supportFooterBtn = document.getElementById('btnOpenSupportModal');
+      if (supportFooterBtn) {
+        supportFooterBtn.addEventListener('click', () => openInfoModal('support'));
+      }
+      const termsFooterBtn = document.getElementById('btnOpenTermsModal');
+      if (termsFooterBtn) {
+        termsFooterBtn.addEventListener('click', () => openInfoModal('terms'));
+      }
+      document.querySelectorAll('#mainFooter .open-support-modal').forEach(btn => {
+        btn.addEventListener('click', () => openInfoModal('support'));
+      });
+      document.querySelectorAll('#mainFooter .open-terms-modal').forEach(btn => {
+        btn.addEventListener('click', () => openInfoModal('terms'));
+      });
+      document.querySelectorAll('#mainFooter .home-footer-goal-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const g = btn.getAttribute('data-home-goal');
+          if (g) state.goal = g;
+          state.showHome = false;
+          state.showOnboarding = false;
+          state.step = 0;
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      });
+      document.querySelectorAll('#mainFooter .home-start-onboard-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.showHome = false;
+          state.showOnboarding = true;
+          state.onboardingSlide = 0;
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      });
+      const btnFooterCheckin = document.getElementById('btnFooterCheckin');
+      if (btnFooterCheckin) {
+        btnFooterCheckin.addEventListener('click', () => openAiCheckinView(''));
+      }
+      const btnFooterAdmin = document.getElementById('btnFooterAdmin');
+      if (btnFooterAdmin) {
+        btnFooterAdmin.addEventListener('click', openAdminPanelView);
+      }
+      const btnFooterInstallApp = document.getElementById('btnFooterInstallApp');
+      if (btnFooterInstallApp) {
+        btnFooterInstallApp.addEventListener('click', triggerPwaInstallFlow);
+      }
+    }
+
+    function renderFooterHtml(isHome, isLightReader) {
+      const footer = document.getElementById('mainFooter');
+      if (!footer) return;
+
+      if (isHome) {
+        const supportPhone = state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101';
+        const supportHours = state.hormuudConfig.supportHours || 'Sabti – Khamiis · 08:00 AM – 09:00 PM';
+        footer.className = 'no-print mt-16 border-t border-offWhite/12 pt-10 pb-8 text-offWhite';
+        footer.innerHTML = `
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 pb-10 border-b border-offWhite/10">
+            <div class="lg:col-span-4 space-y-3.5">
+              <div class="text-2xl font-extrabold tracking-tight text-offWhite">
+                Fit<span class="text-emeraldBrand">Plan</span>
+              </div>
+              <p class="text-xs sm:text-sm text-offWhite/65 leading-relaxed max-w-sm">
+                Nidaam cilmiyeysan oo nafaqada iyo jimicsiga Soomaalida u beddela buug maalinle ah oo kuu gaar ah, iyadoo la adeegsanayo cuntooyinka guriga iyo app offline ah.
+              </p>
+              <div class="text-xs font-semibold text-offWhite/75 pt-1">
+                Lacag-bixinta: <span class="text-emeraldBrand">EVC Plus · eDahab · Premier Wallet</span>
+              </div>
+              ${!pwaBridgeState.isInstalled ? `
+                <div class="pt-1">
+                  <button type="button" id="btnFooterInstallApp"
+                    class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-navyLight border border-offWhite/15 hover:border-emeraldBrand/50 text-xs font-bold text-offWhite transition whitespace-nowrap">
+                    📲 Ku Dar Telefoonka (Offline App)
+                  </button>
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="lg:col-span-2 space-y-3">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-offWhite/90">Barnaamijka</div>
+              <ul class="space-y-2.5 text-xs text-offWhite/65">
+                <li><a href="#sec-slides" class="hover:text-emeraldBrand transition">Slides &amp; Tusaalaha</a></li>
+                <li><a href="#sec-preview" class="hover:text-emeraldBrand transition">Gudaha Buugga</a></li>
+                <li><a href="#sec-how" class="hover:text-emeraldBrand transition">Sida Uu Shaqeeyo</a></li>
+                <li><a href="#sec-pricing" class="hover:text-emeraldBrand transition">Qiimaha ($5 – $15)</a></li>
+                <li><a href="#sec-faq" class="hover:text-emeraldBrand transition">Su’aalaha (FAQ)</a></li>
+              </ul>
+            </div>
+
+            <div class="lg:col-span-3 space-y-3">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-offWhite/90">Yoolalka Jirdhiska</div>
+              <ul class="space-y-2.5 text-xs text-offWhite/65">
+                <li><button type="button" data-home-goal="loss" class="home-footer-goal-btn hover:text-emeraldBrand transition text-left">Miisaan Dhimis Caafimaad Leh</button></li>
+                <li><button type="button" data-home-goal="lean" class="home-footer-goal-btn hover:text-emeraldBrand transition text-left">Jir Fudud &amp; Murqo Siman</button></li>
+                <li><button type="button" data-home-goal="football" class="home-footer-goal-btn hover:text-emeraldBrand transition text-left">Kubadda Cagta &amp; Xawaare</button></li>
+                <li><button type="button" data-home-goal="gain" class="home-footer-goal-btn hover:text-emeraldBrand transition text-left">Miisaan &amp; Murqo Kordhin</button></li>
+                <li><button type="button" class="home-start-onboard-btn font-bold text-emeraldBrand hover:text-emerald-300 transition text-left">Bilow Hordhaca &amp; Su’aalaha →</button></li>
+              </ul>
+            </div>
+
+            <div class="lg:col-span-3 space-y-3">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-offWhite/90">Taageero &amp; Adeegga</div>
+              <ul class="space-y-2.5 text-xs text-offWhite/65">
+                <li><button type="button" id="btnOpenSupportModal" class="open-support-modal font-bold text-emeraldBrand hover:text-emerald-300 transition text-left">Adeegga Macaamiisha (WhatsApp / Tel)</button></li>
+                <li><button type="button" id="btnOpenTermsModal" class="open-terms-modal font-bold text-amberBrand hover:text-amber-300 transition text-left">Shuruudaha &amp; Caafimaadka</button></li>
+                <li><button type="button" id="btnFooterCheckin" class="hover:text-offWhite transition text-left">QR Check-in Pass &amp; Dib-u-Habayn</button></li>
+                <li class="pt-1 text-[11px] text-offWhite/50 tabular-nums">
+                  Xarunta Taageerada: <span class="text-offWhite/80 font-semibold">${escapeHtmlText(supportPhone)}</span>
+                  <div class="mt-0.5">${escapeHtmlText(supportHours)}</div>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-offWhite/50">
+            <div>© ${new Date().getFullYear()} FitPlan Somalia · Qorshaha Nafaqada &amp; Jimicsiga Cilmiyeysan.</div>
+            <div class="flex items-center gap-4">
+              <button type="button" id="btnFooterAdmin" class="hover:text-offWhite/80 transition">Maamulka</button>
+              <span class="text-offWhite/20">·</span>
+              <button type="button" class="open-terms-modal hover:text-offWhite/80 transition">Privacy &amp; Medical Terms</button>
+            </div>
+          </div>
+        `;
+      } else {
+        footer.className = isLightReader
+          ? 'no-print mt-8 flex flex-col sm:flex-row items-center justify-between gap-2.5 px-2 text-xs text-slate-600'
+          : 'no-print mt-6 flex flex-col sm:flex-row items-center justify-between gap-2.5 px-2 text-[11px] text-offWhite/55';
+        footer.innerHTML = `
+          <span>FitPlan · Qorshaha Nafaqada &amp; Jimicsiga</span>
+          <div class="flex flex-wrap items-center justify-center gap-3">
+            <button type="button" id="btnOpenSupportModal" class="${isLightReader ? 'font-bold text-[#059669] hover:text-emerald-700 underline underline-offset-2 transition' : 'font-bold text-emeraldBrand hover:text-emerald-300 underline underline-offset-2 transition'}">
+              Adeegga Macaamiisha (Customer Service)
+            </button>
+            <span id="footerDivider" class="${isLightReader ? 'text-slate-300' : 'text-offWhite/25'}">•</span>
+            <button type="button" id="btnOpenTermsModal" class="${isLightReader ? 'font-bold text-[#B45309] hover:text-amber-700 underline underline-offset-2 transition' : 'font-bold text-amberBrand hover:text-amber-300 underline underline-offset-2 transition'}">
+              Shuruudaha &amp; Caafimaadka (Terms)
+            </button>
+          </div>
+        `;
+      }
+
+      bindDynamicFooterEvents();
+    }
+
+    function renderHomePage() {
+      const hasSavedBook = Boolean(loadSavedBookSnapshot());
+      const openFaqIdx = Number.isFinite(state.homeFaqOpen) ? state.homeFaqOpen : 0;
+      const tierList = [
+        { ...PLAN_TIERS['1m'], popular: false, tagline: 'Bilow Degdeg Ah · 30 Maalmood', highlights: ['Buugga 4 Toddobaad (PDF + App)', 'Cunto Soomaali ah & Liiska Suuqa', '24+ Jimicsi Dhaqdhaqaaqaya', '2x QR Check-in Dib-u-Habayn'] },
+        { ...PLAN_TIERS['3m'], popular: true, tagline: 'Ugu Caansan · Isbeddel Dhab Ah (90 Maalmood)', highlights: ['Buugga 12 Toddobaad (3 Waji oo Horumar Leh)', 'Cunto Soomaali ah + Snacks + Cabitaan', '24+ Jimicsi + Tracker Maalinle Offline Ah', '6x QR Check-in Dib-u-Habayn'] },
+        { ...PLAN_TIERS['6m'], popular: false, tagline: 'Qorshaha Dhammaystiran · 180 Maalmood', highlights: ['Buugga 24 Toddobaad oo Joogto Ah', 'Qiimaha Ugu Jaban Bishiiba ($2.50/bil)', 'Jadwal Cunto & Tababar Bil Kasta Cusboonaada', '12x QR Check-in Dib-u-Habayn'] },
+      ];
+
+      return `
+        <div class="animate-card space-y-14 sm:space-y-20">
+          <!-- International 3-Zone Top Navigation Bar -->
+          <div class="border-b border-offWhite/12 pb-4">
+            <div class="flex items-center justify-between gap-4">
+              <a href="#sec-slides" class="text-2xl font-extrabold tracking-tight text-offWhite whitespace-nowrap shrink-0">
+                Fit<span class="text-emeraldBrand">Plan</span>
+              </a>
+
+              <nav aria-label="Primary Navigation" class="hidden md:flex items-center gap-7 text-xs sm:text-sm font-semibold text-offWhite/75">
+                <a href="#sec-slides" class="hover:text-emeraldBrand transition whitespace-nowrap shrink-0">Tusaalaha</a>
+                <a href="#sec-preview" class="hover:text-emeraldBrand transition whitespace-nowrap shrink-0">Gudaha Buugga</a>
+                <a href="#sec-how" class="hover:text-emeraldBrand transition whitespace-nowrap shrink-0">Sida Uu Shaqeeyo</a>
+                <a href="#sec-pricing" class="hover:text-emeraldBrand transition whitespace-nowrap shrink-0">Qiimaha</a>
+                <a href="#sec-faq" class="hover:text-emeraldBrand transition whitespace-nowrap shrink-0">Su’aalaha</a>
+              </nav>
+
+              <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
+                ${hasSavedBook ? `
+                  <button type="button" id="btnResumeSavedBook"
+                    class="px-3 py-2 rounded-xl bg-amberBrand/15 border border-amberBrand/45 text-amberBrand hover:bg-amberBrand hover:text-navy font-extrabold text-xs transition whitespace-nowrap shrink-0">
+                    📖 Buuggaagii
+                  </button>
+                ` : ''}
+                ${!pwaBridgeState.isInstalled ? `
+                  <button type="button" id="btnHomeInstallTop"
+                    class="hidden sm:inline-flex px-3 py-2 rounded-xl bg-navyLight border border-offWhite/15 text-offWhite/85 hover:border-emeraldBrand/50 font-bold text-xs transition whitespace-nowrap shrink-0">
+                    📲 App
+                  </button>
+                ` : ''}
+                <button type="button" class="home-start-quiz-btn px-4 py-2 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs sm:text-sm transition whitespace-nowrap shrink-0">
+                  Bilow Hadda →
+                </button>
+                <button type="button" id="btnHomeMobileMenu" aria-expanded="${state.homeMobileMenuOpen ? 'true' : 'false'}" aria-label="Menu"
+                  class="md:hidden w-9 h-9 rounded-xl bg-navyLight border border-offWhite/15 text-offWhite flex items-center justify-center font-bold text-base">
+                  ☰
+                </button>
+              </div>
+            </div>
+
+            <div id="homeMobileDrawer" class="${state.homeMobileMenuOpen ? '' : 'hidden '}md:hidden mt-3 pt-3 border-t border-offWhite/10 flex flex-col gap-2 text-sm font-semibold text-offWhite/80">
+              <a href="#sec-slides" class="py-1.5 hover:text-emeraldBrand transition">Tusaalaha &amp; Slides</a>
+              <a href="#sec-preview" class="py-1.5 hover:text-emeraldBrand transition">Waxyaabaha Gudaha Buugga</a>
+              <a href="#sec-how" class="py-1.5 hover:text-emeraldBrand transition">Sida Uu Shaqeeyo</a>
+              <a href="#sec-pricing" class="py-1.5 hover:text-emeraldBrand transition">Qiimaha ($5 · $10 · $15)</a>
+              <a href="#sec-faq" class="py-1.5 hover:text-emeraldBrand transition">Su’aalaha Badanaa La Isweydiiyo</a>
+            </div>
+          </div>
+
+          <!-- Section 1: Hero Proposition + Flagship Interactive Multi-Slide Showcase -->
+          <section id="sec-slides" class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+            <div class="lg:col-span-5 space-y-5">
+              <div class="text-xs font-extrabold uppercase tracking-widest text-emeraldBrand">
+                Nafaqada &amp; Jimicsiga Cilmiyeysan
+              </div>
+              <h1 class="font-display font-extrabold text-offWhite leading-[1.06] tracking-tight"
+                style="font-size: clamp(2.15rem, 3.7vw, 3.35rem); text-wrap: balance;">
+                Jadwal Cunto Soomaali Ah &amp; Jimicsi Loogu Xisaabiyey Jirkaaga.
+              </h1>
+              <p class="text-sm sm:text-base text-offWhite/75 leading-relaxed">
+                FitPlan wuxuu xisaabiyaa BMR, TDEE, iyo baahida borotiinkaaga, isagoo kuu diyaarinaya buug PDF ah iyo app internet la’aan shaqeeya oo wata cuntooyinka guriga iyo 24+ jimicsi dhaqdhaqaaqaya.
+              </p>
+
+              <div class="flex flex-col sm:flex-row gap-3 pt-1">
+                <button type="button" class="home-start-onboard-btn min-h-[48px] px-6 py-3 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-sm sm:text-base transition shadow-lg shadow-emeraldBrand/20 whitespace-nowrap">
+                  Diyaari Qorshahayga →
+                </button>
+                <a href="#sec-pricing" class="min-h-[48px] px-5 py-3 rounded-xl bg-navyLight border border-offWhite/18 hover:border-amberBrand text-offWhite font-bold text-sm flex items-center justify-center transition whitespace-nowrap">
+                  Eeg Qiimaha ($5–$15)
+                </a>
+              </div>
+
+              <div class="pt-2 text-xs text-offWhite/60 font-semibold leading-relaxed">
+                EVC Plus, eDahab &amp; Premier <span class="mx-1.5 text-offWhite/25">·</span> Buug PDF + Offline App <span class="mx-1.5 text-offWhite/25">·</span> QR Check-in
+              </div>
+            </div>
+
+            <div id="homeCarouselRoot" class="lg:col-span-7">
+              ${renderHomeCarouselInner()}
+            </div>
+          </section>
+
+          <!-- Metric Proof Strip (Hairline Dividers, Zero Box Clutter) -->
+          <section class="border-y border-offWhite/12 py-6 sm:py-8">
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
+              <div>
+                <div class="font-display text-3xl sm:text-4xl font-extrabold text-emeraldBrand tabular-nums">24+</div>
+                <div class="text-xs sm:text-sm font-bold text-offWhite mt-1">Jimicsi Dhaqdhaqaaqaya</div>
+                <div class="text-xs text-offWhite/55 mt-0.5">Guriga, garoonka ama gym-ka</div>
+              </div>
+              <div>
+                <div class="font-display text-3xl sm:text-4xl font-extrabold text-offWhite tabular-nums">4 Waqti</div>
+                <div class="text-xs sm:text-sm font-bold text-offWhite mt-1">Cuntooyinka Soomaalida</div>
+                <div class="text-xs text-offWhite/55 mt-0.5">Garaam &amp; koob cad oo fudud</div>
+              </div>
+              <div>
+                <div class="font-display text-3xl sm:text-4xl font-extrabold text-amberBrand tabular-nums">30–180</div>
+                <div class="text-xs sm:text-sm font-bold text-offWhite mt-1">Maalmood Buug &amp; App</div>
+                <div class="text-xs text-offWhite/55 mt-0.5">1 Bil, 3 Bilood ama 6 Bilood</div>
+              </div>
+              <div>
+                <div class="font-display text-3xl sm:text-4xl font-extrabold text-offWhite tabular-nums">1–5 Min</div>
+                <div class="text-xs sm:text-sm font-bold text-offWhite mt-1">Xaqiijinta Lacagta</div>
+                <div class="text-xs text-offWhite/55 mt-0.5">EVC Plus, eDahab &amp; Premier</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Section 2: Asymmetric Bento Product Capabilities -->
+          <section id="sec-preview" class="space-y-6">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div>
+                <div class="text-xs font-extrabold uppercase tracking-widest text-emeraldBrand">01 · Gudaha Buugga &amp; App-ka</div>
+                <h2 class="font-display text-2xl sm:text-4xl font-extrabold text-offWhite mt-1 tracking-tight" style="text-wrap: balance;">
+                  Waxa Aad Helayso Marka Qorshahaagu Furmo
+                </h2>
+              </div>
+              <p class="text-xs sm:text-sm text-offWhite/65 max-w-md">
+                Qof kasta buuggiisu wuu ka duwan yahay qofka kale — ku salaysan da’da, miisaanka, goobta tababarka, iyo cuntadaada.
+              </p>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              <!-- Marquee Motion Bento Card -->
+              <div class="lg:col-span-7 rounded-2xl bg-navyLight border border-offWhite/12 overflow-hidden flex flex-col justify-between">
+                <div class="p-5 sm:p-6 space-y-2 border-b border-offWhite/10">
+                  <div class="text-xs font-extrabold text-amberBrand uppercase tracking-wider">Muuqaalka Jimicsiga + Saacadda</div>
+                  <h3 class="font-display text-xl sm:text-2xl font-extrabold text-offWhite">
+                    Jimicsi Labada Dhinac U Dhaqdhaqaaqaya Oo Leh Saacad Nasasho
+                  </h3>
+                  <p class="text-xs sm:text-sm text-offWhite/70 leading-relaxed">
+                    Tilmaamo Af-Soomaali ah, murqaha shaqeeya, iyo ilaalinta jilbaha/dhabarka — adigoo taabanaya 30s, 45s ama 60s markaad nasanayso.
+                  </p>
+                </div>
+
+                <div class="grid grid-cols-2 divide-x divide-slate-200 bg-white">
+                  <div class="relative h-48 sm:h-56 overflow-hidden">
+                    <img src="/assets/exercises/pushup.jpg" alt="Pushup start" class="w-full h-full object-contain object-center pb-10" />
+                    <img src="/assets/exercises/pushup_b.jpg" alt="Pushup motion" class="fp-ex-frame-b absolute inset-0 w-full h-full object-contain object-center pb-10" />
+                    <div class="absolute inset-x-0 bottom-0 px-3 py-2 bg-[#0A1522]/95 text-white flex items-center justify-between text-[11px] font-bold">
+                      <span>Push-ups</span>
+                      <span class="text-emeraldBrand tabular-nums">3 × 10</span>
+                    </div>
+                  </div>
+                  <div class="relative h-48 sm:h-56 overflow-hidden">
+                    <img src="/assets/exercises/plank.jpg" alt="Plank hold" class="w-full h-full object-contain object-center pb-10" />
+                    <img src="/assets/exercises/plank_b.jpg" alt="Plank tension" class="fp-ex-frame-b absolute inset-0 w-full h-full object-contain object-center pb-10" />
+                    <div class="absolute inset-x-0 bottom-0 px-3 py-2 bg-[#0A1522]/95 text-white flex items-center justify-between text-[11px] font-bold">
+                      <span>Plank Core</span>
+                      <span class="text-amberBrand tabular-nums">45s Hold</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Side Stacked Bento Cards -->
+              <div class="lg:col-span-5 grid grid-cols-1 gap-5">
+                <div class="rounded-2xl bg-navyLight border border-offWhite/12 overflow-hidden grid grid-cols-12 items-stretch">
+                  <div class="col-span-5 relative min-h-[155px] overflow-hidden">
+                    <img src="/src/assets/images/meal_oats_beans_1797265052025.jpg" alt="Cuntada FitPlan" class="w-full h-full object-cover" />
+                  </div>
+                  <div class="col-span-7 p-4 sm:p-5 flex flex-col justify-center space-y-1.5">
+                    <div class="text-[11px] font-extrabold text-emeraldBrand uppercase tracking-wider">Cuntada &amp; Suuqa</div>
+                    <h3 class="text-base font-extrabold text-offWhite leading-snug">4 Waqti Oo Cunto Ah + Liiska Suuqa</h3>
+                    <p class="text-xs text-offWhite/70 leading-relaxed">
+                      Oats, bariis, digaag, kalluun, hilib ari &amp; canjeero — oo wata garaamka iyo waxaad toddobaadkii soo iibsanayso.
+                    </p>
+                  </div>
+                </div>
+
+                <div class="rounded-2xl bg-navyLight border border-offWhite/12 overflow-hidden grid grid-cols-12 items-stretch">
+                  <div class="col-span-5 relative min-h-[155px] overflow-hidden">
+                    <img src="/src/assets/images/onboard_expert_coach_1797161459886.jpg" alt="Khabiirka FitPlan iyo QR Check-in" class="w-full h-full object-cover" />
+                  </div>
+                  <div class="col-span-7 p-4 sm:p-5 flex flex-col justify-center space-y-1.5">
+                    <div class="text-[11px] font-extrabold text-amberBrand uppercase tracking-wider">Offline App &amp; QR Pass</div>
+                    <h3 class="text-base font-extrabold text-offWhite leading-snug">Tracker Maalinle Ah &amp; Dib-u-Habayn</h3>
+                    <p class="text-xs text-offWhite/70 leading-relaxed">
+                      Ku kaydi telefoonkaaga sida App caadi ah oo shaqeeya internet la’aan, kana cusboonaysii miisaankaaga QR Check-in.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Section 3: How To Use (4-Step Timeline) -->
+          <section id="sec-how" class="space-y-6 pt-4 border-t border-offWhite/12">
+            <div>
+              <div class="text-xs font-extrabold uppercase tracking-widest text-amberBrand">02 · Hagaha Isticmaalka</div>
+              <h2 class="font-display text-2xl sm:text-4xl font-extrabold text-offWhite mt-1 tracking-tight" style="text-wrap: balance;">
+                Sida FitPlan Loo Isticmaalo 4 Tallaabo Oo Kaliya
+              </h2>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              <div class="pt-4 border-t-2 border-emeraldBrand space-y-2">
+                <div class="text-sm font-extrabold text-emeraldBrand tabular-nums">01</div>
+                <h3 class="text-base font-extrabold text-offWhite">Buuxi Su’aalaha (2 Daqiiqo)</h3>
+                <p class="text-xs text-offWhite/70 leading-relaxed">
+                  Geli da’daada, miisaankaaga, goobta tababarka, caafimaadka jilbaha/dhabarka, iyo cuntooyinka aad jeceshahay.
+                </p>
+              </div>
+              <div class="pt-4 border-t-2 border-offWhite/25 space-y-2">
+                <div class="text-sm font-extrabold text-amberBrand tabular-nums">02</div>
+                <h3 class="text-base font-extrabold text-offWhite">Arag Xisaabta Jirkaaga</h3>
+                <p class="text-xs text-offWhite/70 leading-relaxed">
+                  Nidaamku isla markiiba wuxuu kuu xisaabinayaa kalooriyadaada, borotiinka, biyaha maalinlaha ah, iyo xirmada kugu habboon.
+                </p>
+              </div>
+              <div class="pt-4 border-t-2 border-offWhite/25 space-y-2">
+                <div class="text-sm font-extrabold text-emeraldBrand tabular-nums">03</div>
+                <h3 class="text-base font-extrabold text-offWhite">Bixi EVC / eDahab / Premier</h3>
+                <p class="text-xs text-offWhite/70 leading-relaxed">
+                  Dir lacagta xirmada ($5/$10/$15), geli lambarka aad ka soo dirtay — maamulka ayaa 1–5 daqiiqo ku fasaxaya.
+                </p>
+              </div>
+              <div class="pt-4 border-t-2 border-amberBrand space-y-2">
+                <div class="text-sm font-extrabold text-amberBrand tabular-nums">04</div>
+                <h3 class="text-base font-extrabold text-offWhite">Fur Buugga &amp; Offline App</h3>
+                <p class="text-xs text-offWhite/70 leading-relaxed">
+                  Raac jadwalka maalinlaha ah, daawo jimicsiga dhaqdhaqaaqaya, kana soo degso buuggaaga PDF.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <!-- Section 4: Pricing Plans ($5 / $10 / $15) -->
+          <section id="sec-pricing" class="space-y-6 pt-4 border-t border-offWhite/12">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+              <div>
+                <div class="text-xs font-extrabold uppercase tracking-widest text-emeraldBrand">03 · Qiimaha Xirmooyinka</div>
+                <h2 class="font-display text-2xl sm:text-4xl font-extrabold text-offWhite mt-1 tracking-tight" style="text-wrap: balance;">
+                  Dooro Muddada Qorshahaaga
+                </h2>
+              </div>
+              <div class="text-xs text-offWhite/65 font-semibold">
+                Hal mar oo lacag bixin ah · EVC Plus, eDahab &amp; Premier
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+              ${tierList.map(tier => `
+                <div class="rounded-2xl p-6 flex flex-col justify-between transition ${
+                  tier.popular
+                    ? 'bg-gradient-to-b from-[#163147] to-[#0E1E2E] border-2 border-emeraldBrand shadow-xl shadow-emeraldBrand/15'
+                    : 'bg-navyLight border border-offWhite/15 hover:border-offWhite/35'
+                }">
+                  <div>
+                    <div class="flex items-center justify-between gap-2 mb-3">
+                      <span class="text-base font-extrabold text-offWhite">${tier.label}</span>
+                      ${tier.popular ? `<span class="text-[11px] font-extrabold uppercase tracking-wider text-emeraldBrand">Ugu Caansan</span>` : ''}
+                    </div>
+                    <div class="flex items-baseline gap-2 mb-1">
+                      <span class="font-display text-4xl font-extrabold text-amberBrand tabular-nums">$${tier.priceUsd}</span>
+                      <span class="text-xs text-offWhite/60 tabular-nums">/ ${tier.totalDays} maalmood</span>
+                    </div>
+                    <div class="text-xs text-emeraldBrand font-semibold mb-5">${tier.tagline}</div>
+
+                    <ul class="space-y-2.5 mb-6 text-xs text-offWhite/85 border-t border-offWhite/10 pt-4">
+                      ${tier.highlights.map(h => `
+                        <li class="flex items-start gap-2.5">
+                          <span class="text-emeraldBrand font-bold shrink-0">✓</span>
+                          <span>${h}</span>
+                        </li>
+                      `).join('')}
+                    </ul>
+                  </div>
+
+                  <button type="button" data-plan-id="${tier.id}"
+                    class="home-select-plan-btn w-full min-h-[48px] py-3 px-4 rounded-xl font-extrabold text-xs sm:text-sm transition ${
+                      tier.popular
+                        ? 'bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite'
+                        : 'bg-navy border border-emeraldBrand/45 text-emeraldBrand hover:bg-emeraldBrand hover:text-navy'
+                    }">
+                    Dooro ${tier.months} ${tier.months === 1 ? 'Bil' : 'Bilood'} ($${tier.priceUsd}) →
+                  </button>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+
+          <!-- Section 5: FAQ & Final Conversion -->
+          <section id="sec-faq" class="space-y-6 pt-4 border-t border-offWhite/12">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div>
+                <div class="text-xs font-extrabold uppercase tracking-widest text-amberBrand">04 · Su’aalaha Badanaa La Isweydiiyo</div>
+                <h2 class="font-display text-2xl sm:text-3xl font-extrabold text-offWhite mt-1 tracking-tight" style="text-wrap: balance;">
+                  Wax Walba Oo Aad U Baahan Tahay Inaad Ogaato
+                </h2>
+              </div>
+              <button type="button" class="open-support-modal self-start sm:self-auto px-4 py-2.5 rounded-xl bg-navyLight border border-emeraldBrand/45 text-emeraldBrand hover:bg-emeraldBrand hover:text-navy font-extrabold text-xs transition whitespace-nowrap">
+                La Xiriir Adeegga Macaamiisha →
+              </button>
+            </div>
+
+            <div class="space-y-3">
+              ${HOME_FAQS.map((item, idx) => {
+                const isOpen = openFaqIdx === idx;
+                return `
+                  <div class="rounded-2xl bg-navyLight border ${isOpen ? 'border-emeraldBrand/45' : 'border-offWhite/12'} overflow-hidden transition">
+                    <button type="button" data-faq-idx="${idx}"
+                      class="home-faq-toggle w-full px-5 py-4 text-left flex items-center justify-between gap-4 font-extrabold text-xs sm:text-sm text-offWhite">
+                      <span>${item.q}</span>
+                      <span class="text-emeraldBrand text-lg shrink-0">${isOpen ? '−' : '+'}</span>
+                    </button>
+                    ${isOpen ? `
+                      <div class="px-5 pb-4 text-xs sm:text-sm text-offWhite/75 leading-relaxed border-t border-offWhite/10 pt-3">
+                        ${item.a}
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            <div class="rounded-2xl bg-gradient-to-r from-[#132B3E] to-[#0D1A29] border border-emeraldBrand/35 p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
+              <div class="space-y-1.5 max-w-xl">
+                <div class="font-display text-2xl sm:text-3xl font-extrabold text-offWhite tracking-tight">
+                  Diyaar Ma U Tahay Qorshahaaga Shakhsi Ah?
+                </div>
+                <p class="text-xs sm:text-sm text-offWhite/75 leading-relaxed">
+                  Ka jawaab su’aalaha kooban hadda si aad isla markiiba u aragto kalooriyada, biyaha, iyo xirmada jirkaaga ku habboon.
+                </p>
+              </div>
+              <div class="flex flex-col sm:flex-row gap-3 w-full md:w-auto shrink-0">
+                <button type="button" class="home-start-onboard-btn min-h-[48px] px-6 py-3 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-sm transition whitespace-nowrap">
+                  Bilow Hadda →
+                </button>
+              </div>
+            </div>
+          </section>
         </div>
       `;
     }
@@ -8568,6 +9426,34 @@
       'Cabitaannada, Caadooyinka & Supplements',
       'Natiijada & Xirmada Lacagta',
     ];
+
+    function sanitizeClientRefCode(raw) {
+      const cleaned = String(raw || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '')
+        .slice(0, 40);
+      return cleaned.length >= 2 ? cleaned : '';
+    }
+
+    function getStoredReferralCode() {
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        const fromUrl = sanitizeClientRefCode(sp.get('ref') || sp.get('r') || '');
+        if (fromUrl) {
+          try { localStorage.setItem('fp_ref_code', fromUrl); } catch (_e) {}
+          state.refCode = fromUrl;
+          return fromUrl;
+        }
+        if (state.refCode) return state.refCode;
+        const fromStorage = sanitizeClientRefCode(localStorage.getItem('fp_ref_code') || '');
+        if (fromStorage) {
+          state.refCode = fromStorage;
+          return fromStorage;
+        }
+      } catch (_e2) {}
+      return state.refCode || '';
+    }
 
     function getVisitorSessionId() {
       const storageKey = 'fp_visit_id_v1';
@@ -8593,18 +9479,22 @@
     function trackVisitorFunnel(extra) {
       try {
         const totalSteps = steps.length || 11;
-        const isOnboarding = Boolean(state.showOnboarding);
-        const stepNum = isOnboarding
+        const isHome = Boolean(state.showHome);
+        const isOnboarding = !isHome && Boolean(state.showOnboarding);
+        const stepNum = (isHome || isOnboarding)
           ? 1
           : Math.max(1, Math.min(totalSteps, (Number(state.step) || 0) + 1));
-        const completed = !isOnboarding && stepNum >= totalSteps;
+        const completed = !isHome && !isOnboarding && stepNum >= totalSteps;
         const reachedPay = completed;
         const orderRef = (extra && extra.orderReferenceId) || state.pendingOrderRef || state.txCode || '';
         const submittedPay = Boolean((extra && extra.paymentSubmitted) || state.pendingOrderRef || state.isPaid);
         const planId = completed ? (state.selectedPlan || '') : '';
-        const stepLabel = isOnboarding
+        const stepLabel = isHome
+          ? 'Bogga Hore (Home Page)'
+          : isOnboarding
           ? `Hordhaca FitPlan (${(state.onboardingSlide || 0) + 1}/${ONBOARDING_SLIDES.length})`
           : (FUNNEL_STEP_LABELS[stepNum - 1] || `Tallaabada ${stepNum}`);
+        const refCode = getStoredReferralCode();
         const payload = {
           sessionId: getVisitorSessionId(),
           step: stepNum,
@@ -8617,6 +9507,7 @@
           goal: state.goal || '',
           planId,
           customerName: state.fullName || '',
+          refCode,
           deviceType: window.innerWidth <= 767 ? 'mobile' : (window.innerWidth <= 1024 ? 'tablet' : 'desktop'),
         };
         const sig = JSON.stringify([
@@ -8628,6 +9519,7 @@
           payload.goal,
           payload.planId,
           payload.customerName,
+          payload.refCode,
         ]);
         if (sig === lastFunnelSig) return;
         lastFunnelSig = sig;
@@ -8640,7 +9532,7 @@
       } catch (_err) {}
     }
 
-    function applyReaderTheme(isLightReader) {
+    function applyReaderTheme(isLightReader, isFlushHome) {
       const brandWordmark = document.getElementById('brandWordmark');
       const brandAccentSpan = document.getElementById('brandAccentSpan');
       const stepBadgeEl = document.getElementById('stepBadge');
@@ -8648,10 +9540,6 @@
       const isInstallHidden = headerInstallBtn ? headerInstallBtn.classList.contains('hidden') : true;
       const progressTrack = document.getElementById('progressTrack');
       const card = document.getElementById('appCard');
-      const footer = document.getElementById('mainFooter');
-      const footerDivider = document.getElementById('footerDivider');
-      const supportFooterBtn = document.getElementById('btnOpenSupportModal');
-      const termsFooterBtn = document.getElementById('btnOpenTermsModal');
 
       if (isLightReader) {
         document.body.style.backgroundColor = '#EEF2F6';
@@ -8662,10 +9550,6 @@
         if (headerInstallBtn) headerInstallBtn.className = `${isInstallHidden ? 'hidden ' : ''}px-3 py-1.5 rounded-xl bg-amber-100 border border-amber-400 text-amber-900 hover:bg-amber-200 font-extrabold text-[11px] transition whitespace-nowrap shrink-0 min-h-[36px]`;
         if (progressTrack) progressTrack.className = 'w-full h-2 bg-slate-200 rounded-full overflow-hidden';
         if (card) card.className = 'print-card bg-transparent border-0 shadow-none p-0';
-        if (footer) footer.className = 'no-print mt-8 flex flex-col sm:flex-row items-center justify-between gap-2.5 px-2 text-xs text-slate-600';
-        if (footerDivider) footerDivider.className = 'text-slate-300';
-        if (supportFooterBtn) supportFooterBtn.className = 'font-bold text-[#059669] hover:text-emerald-700 underline underline-offset-2 transition';
-        if (termsFooterBtn) termsFooterBtn.className = 'font-bold text-[#B45309] hover:text-amber-700 underline underline-offset-2 transition';
       } else {
         document.body.style.backgroundColor = '#0F1E2E';
         document.body.style.color = '#F8FAFC';
@@ -8674,26 +9558,52 @@
         if (stepBadgeEl) stepBadgeEl.className = 'text-xs sm:text-sm font-semibold text-amberBrand tabular-nums whitespace-nowrap shrink-0';
         if (headerInstallBtn) headerInstallBtn.className = `${isInstallHidden ? 'hidden ' : ''}px-3 py-1.5 rounded-xl bg-amberBrand/15 border border-amberBrand/45 text-amberBrand hover:bg-amberBrand hover:text-navy font-extrabold text-[11px] transition whitespace-nowrap shrink-0 min-h-[36px]`;
         if (progressTrack) progressTrack.className = 'w-full h-2 bg-navyLight rounded-full overflow-hidden border border-offWhite/10';
-        if (card) card.className = 'print-card bg-navyLight border border-offWhite/15 rounded-2xl sm:rounded-3xl p-4 sm:p-8 shadow-2xl';
-        if (footer) footer.className = 'no-print mt-6 flex flex-col sm:flex-row items-center justify-between gap-2.5 px-2 text-[11px] text-offWhite/55';
-        if (footerDivider) footerDivider.className = 'text-offWhite/25';
-        if (supportFooterBtn) supportFooterBtn.className = 'font-bold text-emeraldBrand hover:text-emerald-300 underline underline-offset-2 transition';
-        if (termsFooterBtn) termsFooterBtn.className = 'font-bold text-amberBrand hover:text-amber-300 underline underline-offset-2 transition';
+        if (card) {
+          card.className = isFlushHome
+            ? 'print-card bg-transparent border-0 shadow-none p-0'
+            : 'print-card bg-navyLight border border-offWhite/15 rounded-2xl sm:rounded-3xl p-4 sm:p-8 shadow-2xl';
+        }
       }
+      renderFooterHtml(Boolean(isFlushHome), Boolean(isLightReader));
     }
 
     function render() {
       const shellEl = document.getElementById('mainShell');
+      const mainHeaderEl = document.getElementById('mainHeader');
       const stepBadgeEl = document.getElementById('stepBadge');
       const progressBarEl = document.getElementById('progressBar');
+      const progressTrackEl = document.getElementById('progressTrack');
+      const headerHomeBtn = document.getElementById('btnHeaderHome');
       const card = document.getElementById('appCard');
 
-      if (state.showOnboarding) {
-        applyReaderTheme(false);
+      if (state.showHome) {
+        if (mainHeaderEl) mainHeaderEl.classList.add('hidden');
+        applyReaderTheme(false, true);
         if (shellEl) {
-          shellEl.classList.remove('max-w-xl', 'max-w-3xl', 'max-w-5xl');
+          shellEl.classList.remove('max-w-xl', 'max-w-2xl', 'max-w-3xl', 'max-w-4xl', 'max-w-5xl');
+          shellEl.classList.add('max-w-6xl');
+        }
+        if (progressTrackEl) progressTrackEl.classList.add('hidden');
+        if (headerHomeBtn) headerHomeBtn.classList.add('hidden');
+        if (stepBadgeEl) stepBadgeEl.textContent = 'FitPlan · Bogga Hore';
+        card.innerHTML = renderHomePage();
+        attachEvents();
+        startHomeCarouselAutoplay();
+        trackVisitorFunnel();
+        return;
+      }
+
+      stopHomeCarouselAutoplay();
+      if (mainHeaderEl) mainHeaderEl.classList.remove('hidden');
+      if (progressTrackEl) progressTrackEl.classList.remove('hidden');
+
+      if (state.showOnboarding) {
+        applyReaderTheme(false, false);
+        if (shellEl) {
+          shellEl.classList.remove('max-w-xl', 'max-w-2xl', 'max-w-3xl', 'max-w-5xl', 'max-w-6xl');
           shellEl.classList.add('max-w-4xl');
         }
+        if (headerHomeBtn) headerHomeBtn.classList.remove('hidden');
         const slideIdx = Math.max(0, Math.min(ONBOARDING_SLIDES.length - 1, state.onboardingSlide || 0));
         const onboardPct = Math.round(((slideIdx + 1) / ONBOARDING_SLIDES.length) * 100);
         if (stepBadgeEl) stepBadgeEl.textContent = `Hordhaca · ${slideIdx + 1} / ${ONBOARDING_SLIDES.length}`;
@@ -8704,10 +9614,14 @@
         return;
       }
 
+      if (headerHomeBtn) {
+        headerHomeBtn.classList.toggle('hidden', Boolean(state.isPaid));
+      }
+
       if (state.isCalculatingPlan) {
-        applyReaderTheme(false);
+        applyReaderTheme(false, false);
         if (shellEl) {
-          shellEl.classList.remove('max-w-4xl', 'max-w-3xl', 'max-w-5xl');
+          shellEl.classList.remove('max-w-4xl', 'max-w-3xl', 'max-w-5xl', 'max-w-6xl');
           shellEl.classList.add('max-w-xl');
         }
         if (stepBadgeEl) stepBadgeEl.textContent = 'Diyaarinta Qorshaha...';
@@ -8717,9 +9631,9 @@
       }
 
       if (state.isRestoringPass) {
-        applyReaderTheme(false);
+        applyReaderTheme(false, false);
         if (shellEl) {
-          shellEl.classList.remove('max-w-4xl', 'max-w-3xl', 'max-w-5xl');
+          shellEl.classList.remove('max-w-4xl', 'max-w-3xl', 'max-w-5xl', 'max-w-6xl');
           shellEl.classList.add('max-w-xl');
         }
         if (stepBadgeEl) stepBadgeEl.textContent = 'Furitaanka Buugga...';
@@ -8734,7 +9648,7 @@
       }
 
       const isPaidBookReader = Boolean(state.isPaid && state.step >= steps.length - 1);
-      applyReaderTheme(isPaidBookReader);
+      applyReaderTheme(isPaidBookReader, false);
 
       if (state.isPaid) {
         persistUnlockedBook();
@@ -8742,7 +9656,7 @@
       }
 
       if (shellEl) {
-        shellEl.classList.remove('max-w-xl', 'max-w-2xl', 'max-w-3xl', 'max-w-4xl', 'max-w-5xl');
+        shellEl.classList.remove('max-w-xl', 'max-w-2xl', 'max-w-3xl', 'max-w-4xl', 'max-w-5xl', 'max-w-6xl');
         if (isPaidBookReader) {
           shellEl.classList.add(state.bookViewMode === 'full' ? 'max-w-5xl' : 'max-w-2xl');
         } else if (state.isPaid) {
@@ -9116,6 +10030,29 @@
       btnTopAdminEl.addEventListener('click', openAdminPanelView);
     }
 
+    const btnHeaderHomeEl = document.getElementById('btnHeaderHome');
+    if (btnHeaderHomeEl) {
+      btnHeaderHomeEl.addEventListener('click', () => {
+        state.showHome = true;
+        state.showOnboarding = false;
+        state.isCalculatingPlan = false;
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    }
+    const brandWordmarkBtnEl = document.getElementById('brandWordmarkBtn');
+    if (brandWordmarkBtnEl) {
+      brandWordmarkBtnEl.addEventListener('click', () => {
+        if (!state.isPaid) {
+          state.showHome = true;
+          state.showOnboarding = false;
+          state.isCalculatingPlan = false;
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      });
+    }
+
     const btnHeaderInstallApp = document.getElementById('btnHeaderInstallApp');
     if (btnHeaderInstallApp) {
       btnHeaderInstallApp.addEventListener('click', triggerPwaInstallFlow);
@@ -9151,12 +10088,43 @@
 
     (function initBookAppRestore() {
       const params = new URLSearchParams(window.location.search);
+      getStoredReferralCode();
       const passParam = (params.get('pass') || '').trim();
       if (passParam) {
+        state.showHome = false;
+        state.showOnboarding = false;
         try { sessionStorage.removeItem('fitplan_manual_restart'); } catch (_e) {}
         restoreFromPassCodeParam(passParam);
         return;
       }
+
+      const startParam = params.get('start') === '1' || params.get('onboard') === '1';
+      const quizParam = params.get('quiz') === '1';
+      const homeParam = params.get('home') === '1';
+
+      if (startParam) {
+        state.showHome = false;
+        state.showOnboarding = true;
+        state.onboardingSlide = 0;
+        render();
+        return;
+      }
+
+      if (quizParam) {
+        state.showHome = false;
+        state.showOnboarding = false;
+        state.step = 0;
+        render();
+        return;
+      }
+
+      if (homeParam) {
+        state.showHome = true;
+        state.showOnboarding = false;
+        render();
+        return;
+      }
+
       let isManualRestart = false;
       try {
         isManualRestart = sessionStorage.getItem('fitplan_manual_restart') === '1';
@@ -9164,9 +10132,16 @@
       if (!isManualRestart) {
         const savedBook = loadSavedBookSnapshot();
         if (savedBook) {
+          state.showHome = false;
+          state.showOnboarding = false;
           applyRestoredBook(savedBook);
+          render();
+          return;
         }
       }
+
+      state.showHome = true;
+      state.showOnboarding = false;
       render();
     })();
   </script>
