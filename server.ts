@@ -193,6 +193,9 @@ async function startServer() {
         dinner: Boolean(row.dinner),
         snacks: Boolean(row.snacks),
         workout: Boolean(row.workout),
+        sleep: Boolean(row.sleep),
+        sleepHours: Math.max(0, Math.min(24, Math.round((Number(row.sleepHours) || 0) * 10) / 10)),
+        sleepSource: row.sleepSource === 'google_fit' ? 'google_fit' : 'manual',
         waterGlasses: Math.max(0, Math.min(30, Math.round(Number(row.waterGlasses) || 0))),
         exerciseDone: exDone,
       };

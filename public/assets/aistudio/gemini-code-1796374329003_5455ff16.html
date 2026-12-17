@@ -382,6 +382,13 @@
       alert('Taabo menu-ga browser-ka (Add to Home Screen) si FitPlan ugu fadhiisato shaashaddaada.');
     }
 
+    const googleSleepBridgeState = {
+      connected: false,
+      email: '',
+      statusMsg: '',
+      lastSyncedDays: 0
+    };
+
     window.addEventListener('message', (ev) => {
       if (ev.origin !== window.location.origin) return;
       if (ev.data && ev.data.type === 'FITPLAN_PWA_STATE') {
@@ -407,6 +414,24 @@
           toggleDayExercise(dNum, exIdx, totalEx);
           render();
         }
+      } else if (ev.data && ev.data.type === 'FITPLAN_GOOGLE_SLEEP_STATE') {
+        googleSleepBridgeState.connected = Boolean(ev.data.connected);
+        googleSleepBridgeState.email = String(ev.data.email || '');
+        if (!googleSleepBridgeState.connected) {
+          googleSleepBridgeState.statusMsg = '';
+        }
+        if (state.isPaid && state.bookViewMode === 'today') {
+          render();
+        }
+      } else if (ev.data && ev.data.type === 'FITPLAN_GOOGLE_SLEEP_SYNCED') {
+        googleSleepBridgeState.connected = true;
+        googleSleepBridgeState.email = String(ev.data.email || '');
+        const syncedDays = applyGoogleFitSleepMap(ev.data.sleepByDate || {});
+        googleSleepBridgeState.lastSyncedDays = syncedDays;
+        googleSleepBridgeState.statusMsg = syncedDays > 0
+          ? `✓ Google Fit waxaa laga helay hurdada ${syncedDays} maalmood — si otomaatig ah ayaa loogu buuxiyey!`
+          : 'Google Fit waa la xiray, laakiin xog hurdo ah laguma helin maalmahan — si gacan ah u calaamadee.';
+        render();
       }
     });
 
@@ -496,15 +521,23 @@
       }, 750);
     }
 
+    function getTargetSleepHours() {
+      return (state.sleepHours === '8h+' || state.goal === 'football') ? 8 : 7.5;
+    }
+
     function getDayTracker(dayNum) {
       const all = loadAllDayTrackers();
       const row = all[String(dayNum)] || {};
+      const parsedHours = Number(row.sleepHours);
       return {
         breakfast: Boolean(row.breakfast),
         lunch: Boolean(row.lunch),
         dinner: Boolean(row.dinner),
         snacks: Boolean(row.snacks),
         workout: Boolean(row.workout),
+        sleep: Boolean(row.sleep),
+        sleepHours: Number.isFinite(parsedHours) && parsedHours > 0 ? Math.round(parsedHours * 10) / 10 : 0,
+        sleepSource: row.sleepSource === 'google_fit' ? 'google_fit' : 'manual',
         waterGlasses: Math.max(0, Number(row.waterGlasses) || 0),
         exerciseDone: Array.isArray(row.exerciseDone) ? row.exerciseDone.map(Boolean) : []
       };
@@ -518,6 +551,12 @@
       cur[taskKey] = nextVal;
       if (taskKey === 'workout' && Number(totalExercises) > 0) {
         cur.exerciseDone = Array.from({ length: Number(totalExercises) }, () => nextVal);
+      }
+      if (taskKey === 'sleep') {
+        if (nextVal && (!cur.sleepHours || cur.sleepHours <= 0)) {
+          cur.sleepHours = getTargetSleepHours();
+        }
+        cur.sleepSource = 'manual';
       }
       all[key] = cur;
       saveAllDayTrackers(all);
@@ -549,6 +588,44 @@
       all[key] = cur;
       saveAllDayTrackers(all);
       scheduleTrackerServerSync();
+    }
+
+    function adjustDaySleep(dayNum, delta) {
+      const all = loadAllDayTrackers();
+      const key = String(dayNum);
+      const cur = getDayTracker(dayNum);
+      const base = cur.sleepHours > 0 ? cur.sleepHours : (delta > 0 ? getTargetSleepHours() - delta : 0);
+      const nextHours = Math.max(0, Math.min(14, Math.round((base + delta) * 10) / 10));
+      cur.sleepHours = nextHours;
+      cur.sleep = nextHours > 0;
+      cur.sleepSource = 'manual';
+      all[key] = cur;
+      saveAllDayTrackers(all);
+      scheduleTrackerServerSync();
+    }
+
+    function applyGoogleFitSleepMap(sleepByDate) {
+      if (!sleepByDate || typeof sleepByDate !== 'object') return 0;
+      const totalDays = getSelectedPlanInfo().totalDays || 90;
+      const all = loadAllDayTrackers();
+      let updatedCount = 0;
+      for (let d = 1; d <= totalDays; d++) {
+        const iso = getScheduleIsoDate(d);
+        const hrs = Number(sleepByDate[iso]);
+        if (Number.isFinite(hrs) && hrs > 0) {
+          const cur = getDayTracker(d);
+          cur.sleep = true;
+          cur.sleepHours = Math.min(24, Math.round(hrs * 10) / 10);
+          cur.sleepSource = 'google_fit';
+          all[String(d)] = cur;
+          updatedCount++;
+        }
+      }
+      if (updatedCount > 0) {
+        saveAllDayTrackers(all);
+        scheduleTrackerServerSync();
+      }
+      return updatedCount;
     }
 
     const _fpWorkoutTimer = {
@@ -899,6 +976,15 @@
         shortDateWithYear: formatShortBookDateWithYear(targetDate),
         formattedDate: formatSomaliDate(targetDate)
       };
+    }
+
+    function getScheduleIsoDate(dayNumber) {
+      const info = getScheduleDayInfo(dayNumber);
+      const d = (info && info.date instanceof Date && !isNaN(info.date.getTime())) ? info.date : new Date();
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
     }
 
     const REAL_FOOD_PHOTOS = {
@@ -4344,7 +4430,7 @@
       const allKeys = Object.keys(allTrackersMap || {});
       for (let i = 0; i < allKeys.length; i++) {
         const row = allTrackersMap[allKeys[i]] || {};
-        const hasAny = Boolean(row.breakfast || row.lunch || row.dinner || row.snacks || row.workout || (Number(row.waterGlasses) > 0) || (Array.isArray(row.exerciseDone) && row.exerciseDone.some(Boolean)));
+        const hasAny = Boolean(row.breakfast || row.lunch || row.dinner || row.snacks || row.workout || row.sleep || (Number(row.waterGlasses) > 0) || (Array.isArray(row.exerciseDone) && row.exerciseDone.some(Boolean)));
         if (hasAny) loggedDaysCount++;
       }
 
@@ -4352,10 +4438,15 @@
       const limit = Math.max(1, Number(totalPlanDays) || 90);
       for (let d = Math.min(limit, Number(dayNum) || 1); d >= 1; d--) {
         const row = (allTrackersMap && allTrackersMap[String(d)]) || {};
-        const hasAny = Boolean(row.breakfast || row.lunch || row.dinner || row.snacks || row.workout || (Number(row.waterGlasses) > 0) || (Array.isArray(row.exerciseDone) && row.exerciseDone.some(Boolean)));
+        const hasAny = Boolean(row.breakfast || row.lunch || row.dinner || row.snacks || row.workout || row.sleep || (Number(row.waterGlasses) > 0) || (Array.isArray(row.exerciseDone) && row.exerciseDone.some(Boolean)));
         if (!hasAny) break;
         streakDays++;
       }
+
+      const sleepTargetHours = getTargetSleepHours();
+      const sleepHoursDone = tracker.sleepHours > 0
+        ? tracker.sleepHours
+        : (tracker.sleep ? sleepTargetHours : 0);
 
       return {
         dayNum,
@@ -4368,6 +4459,8 @@
         waterLitersDone,
         burnedKcalDone,
         burnTarget,
+        sleepTargetHours,
+        sleepHoursDone,
         loggedDaysCount,
         streakDays,
         isFridayHoliday: Boolean(isFridayHoliday)
@@ -4431,13 +4524,17 @@
           if (!lt.lunch) remainingItems.push('Qado');
           if (!lt.dinner) remainingItems.push('Casho');
           if (!lt.workout && !liveCtx.isFridayHoliday) remainingItems.push('Jimicsi');
+          if (!lt.sleep) remainingItems.push('Hurdada');
           const waterRem = Math.max(0, m.waterGlasses - lt.waterGlasses);
           if (waterRem > 0) remainingItems.push(`${waterRem} koob biyo`);
 
+          const sleepTargetH = liveCtx.sleepTargetHours || getTargetSleepHours();
+          const sleepActualH = liveCtx.sleepHoursDone || 0;
+          const sleepText = sleepActualH > 0 ? `${sleepActualH} saac hurdo` : 'hurdo calaamadsan';
           const syncLabel = (state.passInfo && state.passInfo.passCode) ? '☁️ Cloud + App Kayd Toos Ah' : '📱 App Kayd Toos Ah';
           const liveConclusion = remainingItems.length === 0
-            ? `Hambalyo! Maalinta <strong>${liveCtx.dayNum}</strong> si buuxda ayaa loo diiwaangeliyey: waxaad qaadatay <strong>${liveCtx.consumedKcal} kcal</strong> (${liveCtx.consumedProtein}g Borotiin), <strong>${liveCtx.waterLitersDone}L biyo</strong>, waxaadna gubtay <strong>-${liveCtx.burnedKcalDone} kcal</strong>.`
-            : `Waxaa la diiwaangeliyey <strong>${liveCtx.consumedKcal} / ${m.targetCalories} kcal</strong>, <strong>${liveCtx.consumedProtein}g Borotiin</strong>, iyo <strong>${lt.waterGlasses} / ${m.waterGlasses} koob biyo</strong>. Wali waxaa haray: <strong>${escapeHtmlText(remainingItems.join(' • '))}</strong>.`;
+            ? `Hambalyo! Maalinta <strong>${liveCtx.dayNum}</strong> si buuxda ayaa loo diiwaangeliyey: waxaad qaadatay <strong>${liveCtx.consumedKcal} kcal</strong> (${liveCtx.consumedProtein}g Borotiin), <strong>${liveCtx.waterLitersDone}L biyo</strong>, <strong>${sleepText}</strong>, waxaadna gubtay <strong>-${liveCtx.burnedKcalDone} kcal</strong>.`
+            : `Waxaa la diiwaangeliyey <strong>${liveCtx.consumedKcal} / ${m.targetCalories} kcal</strong>, <strong>${liveCtx.consumedProtein}g Borotiin</strong>, <strong>${lt.waterGlasses} / ${m.waterGlasses} koob biyo</strong>${lt.sleep ? `, iyo <strong>${sleepText}</strong>` : ''}. Wali waxaa haray: <strong>${escapeHtmlText(remainingItems.join(' • '))}</strong>.`;
 
           return `
             <section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
@@ -4445,7 +4542,6 @@
                 <div>
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded bg-[#059669] text-white">
-                      <span class="w-1.5 h-1.5 rounded-full bg-emerald-200 animate-pulse"></span>
                       Live Record · Maalin ${liveCtx.dayNum}
                     </span>
                     <span class="text-[11px] font-extrabold text-slate-600">${syncLabel}</span>
@@ -4510,7 +4606,7 @@
                 </div>
               </div>
 
-              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 <div class="p-3.5 rounded-xl border ${lt.breakfast ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-50 border-slate-200'}">
                   <div class="flex items-center justify-between gap-1 text-[11px] font-bold ${lt.breakfast ? 'text-emerald-800' : 'text-slate-500'}">
                     <span>Quraac</span>
@@ -4542,6 +4638,14 @@
                   </div>
                   <div class="text-sm font-extrabold ${lt.workout ? 'text-[#059669]' : 'text-[#B45309]'} mt-1 tabular-nums">-${liveCtx.burnedKcalDone} kcal</div>
                   <div class="text-[11px] text-slate-600 mt-0.5 truncate">${escapeHtmlText(durName)} · ${escapeHtmlText(locName)}</div>
+                </div>
+                <div class="col-span-2 sm:col-span-1 p-3.5 rounded-xl border ${lt.sleep ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-50 border-slate-200'}">
+                  <div class="flex items-center justify-between gap-1 text-[11px] font-bold ${lt.sleep ? 'text-emerald-800' : 'text-slate-500'}">
+                    <span>Hurdada</span>
+                    <span>${lt.sleep ? (lt.sleepSource === 'google_fit' ? '✓ Google Fit' : '✓ Waan Seexday') : 'Sugaya'}</span>
+                  </div>
+                  <div class="text-sm font-extrabold ${lt.sleep ? 'text-[#059669]' : 'text-[#13202E]'} mt-1 tabular-nums">${sleepActualH > 0 ? `${sleepActualH} / ${sleepTargetH} saac` : `Bartilmaameed: ${sleepTargetH}h`}</div>
+                  <div class="text-[11px] text-slate-600 mt-0.5 truncate">${lt.sleepSource === 'google_fit' && lt.sleep ? 'Otomaatig ah' : 'Nasasho habeenkii'}</div>
                 </div>
               </div>
 
@@ -6643,8 +6747,12 @@
       const activeMealRow = fullBookSchedule.mealRows[activeBookDay - 1] || fullBookSchedule.mealRows[0];
       const activeWorkoutRow = fullBookSchedule.workoutRows[activeBookDay - 1] || fullBookSchedule.workoutRows[0];
       const dayTracker = getDayTracker(activeBookDay);
-      const dayTasksCompleted = [dayTracker.breakfast, dayTracker.lunch, dayTracker.dinner, dayTracker.workout].filter(Boolean).length;
-      const dayProgressPct = Math.round((dayTasksCompleted / 4) * 100);
+      const targetSleepHours = getTargetSleepHours();
+      const displayedSleepHours = dayTracker.sleepHours > 0
+        ? dayTracker.sleepHours
+        : (dayTracker.sleep ? targetSleepHours : 0);
+      const dayTasksCompleted = [dayTracker.breakfast, dayTracker.lunch, dayTracker.dinner, dayTracker.workout, dayTracker.sleep].filter(Boolean).length;
+      const dayProgressPct = Math.round((dayTasksCompleted / 5) * 100);
       const allTrackersMap = loadAllDayTrackers();
       const todayExerciseSteps = (activeWorkoutRow.exerciseSteps && activeWorkoutRow.exerciseSteps.length)
         ? activeWorkoutRow.exerciseSteps
@@ -6748,7 +6856,7 @@
                 ${dayPillNums.map(dNum => {
                   const isActiveDay = dNum === activeBookDay;
                   const dTrack = allTrackersMap[String(dNum)] || {};
-                  const dDone = [dTrack.breakfast, dTrack.lunch, dTrack.dinner, dTrack.workout].filter(Boolean).length === 4;
+                  const dDone = [dTrack.breakfast, dTrack.lunch, dTrack.dinner, dTrack.workout, dTrack.sleep].filter(Boolean).length === 5;
                   const isTodayTag = dNum === todayDayIdx;
                   return `
                     <button type="button" data-book-day="${dNum}"
@@ -6769,7 +6877,7 @@
                 <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                   <div class="flex items-center justify-between text-xs sm:text-[13px]">
                     <span class="font-bold text-slate-600">Horumarka Maalinta ${activeBookDay}</span>
-                    <span class="font-extrabold text-[#059669] tabular-nums">${dayTasksCompleted} / 4 Hawlood (${dayProgressPct}%)</span>
+                    <span class="font-extrabold text-[#059669] tabular-nums">${dayTasksCompleted} / 5 Hawlood (${dayProgressPct}%)</span>
                   </div>
                   <div class="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden">
                     <div class="h-full bg-gradient-to-r from-[#10B981] to-[#F59E0B] transition-all duration-200" style="width: ${dayProgressPct}%"></div>
@@ -6794,6 +6902,66 @@
                     </button>
                   </div>
                 </div>
+              </div>
+
+              <!-- Daily Active Sleep Card (Manual 1-Tap Check + Google Fit Auto-Sync) -->
+              <div class="p-4 rounded-xl border transition space-y-3 ${
+                dayTracker.sleep
+                  ? 'bg-emerald-50/80 border-emerald-300'
+                  : 'bg-slate-50 border-slate-200'
+              }">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div class="space-y-0.5">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="text-xs font-bold text-slate-600">Hurdada Maanta (Bartilmaameed: ${targetSleepHours} saac)</span>
+                      ${dayTracker.sleep ? `
+                        <span class="text-[11px] font-extrabold text-[#059669]">
+                          ${dayTracker.sleepSource === 'google_fit' ? '· ✓ Google Fit Otomaatig' : '· ✓ La Calaamadeeyey'}
+                        </span>
+                      ` : ''}
+                    </div>
+                    <div class="text-base sm:text-lg font-extrabold text-[#13202E] tabular-nums">
+                      ${displayedSleepHours > 0 ? `${displayedSleepHours} saac hurdo ah` : 'Wali lama calaamadin'}
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <div class="flex items-center gap-1.5">
+                      <button type="button" id="btnSleepMinus" aria-label="Dhim hurdada nus saac"
+                        class="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-slate-300 hover:border-amber-500 text-[#13202E] font-extrabold text-base transition">
+                        −
+                      </button>
+                      <button type="button" id="btnSleepPlus" aria-label="Kordhi hurdada nus saac"
+                        class="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-slate-300 hover:border-emerald-500 text-[#13202E] font-extrabold text-base transition">
+                        +
+                      </button>
+                    </div>
+
+                    <button type="button" data-task-key="sleep" data-book-day="${activeBookDay}"
+                      class="tracker-task-btn min-h-[44px] px-4 py-2 rounded-xl font-extrabold text-xs sm:text-sm transition whitespace-nowrap ${
+                        dayTracker.sleep
+                          ? 'bg-[#059669] text-white shadow-sm'
+                          : 'bg-[#13202E] text-white hover:bg-[#059669]'
+                      }">
+                      ${dayTracker.sleep ? `✓ Waan Seexday (${displayedSleepHours}h)` : 'Calaamadee Hurdada ✓'}
+                    </button>
+
+                    <button type="button" id="btnOpenGoogleSleepModal"
+                      class="min-h-[44px] px-3.5 py-2 rounded-xl border font-extrabold text-xs transition whitespace-nowrap flex items-center gap-1.5 ${
+                        googleSleepBridgeState.connected
+                          ? 'bg-emerald-100 border-emerald-400 text-emerald-900 hover:bg-emerald-200'
+                          : 'bg-white border-slate-300 text-[#13202E] hover:border-[#059669]'
+                      }">
+                      ${googleSleepBridgeState.connected ? '↻ Cusboonaysii Google Fit' : '🌙 Google Fit (Otomaatig)'}
+                    </button>
+                  </div>
+                </div>
+
+                ${googleSleepBridgeState.statusMsg ? `
+                  <div class="text-xs font-semibold ${googleSleepBridgeState.lastSyncedDays > 0 ? 'text-[#059669]' : 'text-amber-800'} pt-1 border-t border-slate-200/80">
+                    ${escapeHtmlText(googleSleepBridgeState.statusMsg)}
+                  </div>
+                ` : ''}
               </div>
             </div>
           </section>
@@ -8295,6 +8463,47 @@
           const m = calculateScienceMetrics();
           adjustDayWater(activeD, 1, m.waterGlasses);
           render();
+        });
+      }
+
+      const btnSleepMinus = document.getElementById('btnSleepMinus');
+      if (btnSleepMinus) {
+        btnSleepMinus.addEventListener('click', () => {
+          const activeD = state.selectedBookDay || 1;
+          adjustDaySleep(activeD, -0.5);
+          render();
+        });
+      }
+
+      const btnSleepPlus = document.getElementById('btnSleepPlus');
+      if (btnSleepPlus) {
+        btnSleepPlus.addEventListener('click', () => {
+          const activeD = state.selectedBookDay || 1;
+          adjustDaySleep(activeD, 0.5);
+          render();
+        });
+      }
+
+      const btnOpenGoogleSleepModal = document.getElementById('btnOpenGoogleSleepModal');
+      if (btnOpenGoogleSleepModal) {
+        btnOpenGoogleSleepModal.addEventListener('click', () => {
+          const totalDays = getSelectedPlanInfo().totalDays || 90;
+          const startIso = getScheduleIsoDate(1);
+          const endIso = getScheduleIsoDate(totalDays);
+          try {
+            if (window.parent && window.parent !== window) {
+              window.parent.postMessage(
+                {
+                  type: 'FITPLAN_OPEN_GOOGLE_SLEEP',
+                  startIsoDate: startIso,
+                  endIsoDate: endIso
+                },
+                window.location.origin
+              );
+              return;
+            }
+          } catch (_e) {}
+          showInlineError('Fadlan fur FitPlan si toos ah (main browser) si aad ugu xirto Google Fit.');
         });
       }
 

@@ -8,8 +8,14 @@ import { X } from 'lucide-react';
 import AdminPanel from './components/AdminPanel';
 import AiCheckinPortal from './components/AiCheckinPortal';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { GoogleSleepConnectModal } from './components/GoogleSleepConnectModal';
 import { Workout3DModal } from './components/Workout3DModal';
 import type { Workout3DModalPayload } from './components/workout3d/types';
+import {
+  getCurrentGoogleFitUser,
+  getInMemoryGoogleFitToken,
+  subscribeGoogleFitAuth,
+} from './lib/googleSleepFit';
 import { usePWAInstall } from './pwa/usePWAInstall';
 
 function safeDecodeSegment(raw: string): string {
@@ -145,11 +151,30 @@ export default function App() {
   const [adminToken, setAdminToken] = useState<string>('');
   const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
   const [workout3DPayload, setWorkout3DPayload] = useState<Workout3DModalPayload | null>(null);
+  const [googleSleepModalRange, setGoogleSleepModalRange] = useState<{
+    startIsoDate?: string;
+    endIsoDate?: string;
+  } | null>(null);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const pwaRef = useRef({ isInstallable, isInstalled, isIOS, install });
   pwaRef.current = { isInstallable, isInstalled, isIOS, install };
+
+  const postGoogleSleepStateToIframe = () => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    const token = getInMemoryGoogleFitToken();
+    const user = getCurrentGoogleFitUser();
+    win.postMessage(
+      {
+        type: 'FITPLAN_GOOGLE_SLEEP_STATE',
+        connected: Boolean(token),
+        email: user?.email || '',
+      },
+      window.location.origin
+    );
+  };
 
   const postPwaStateToIframe = () => {
     const win = iframeRef.current?.contentWindow;
@@ -170,11 +195,44 @@ export default function App() {
       },
       window.location.origin
     );
+    postGoogleSleepStateToIframe();
   };
 
   useEffect(() => {
     postPwaStateToIframe();
   }, [isInstallable, isInstalled, isIOS]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeGoogleFitAuth(
+      (signedInUser, _token) => {
+        const win = iframeRef.current?.contentWindow;
+        if (win) {
+          win.postMessage(
+            {
+              type: 'FITPLAN_GOOGLE_SLEEP_STATE',
+              connected: true,
+              email: signedInUser.email || '',
+            },
+            window.location.origin
+          );
+        }
+      },
+      () => {
+        const win = iframeRef.current?.contentWindow;
+        if (win) {
+          win.postMessage(
+            {
+              type: 'FITPLAN_GOOGLE_SLEEP_STATE',
+              connected: false,
+              email: '',
+            },
+            window.location.origin
+          );
+        }
+      }
+    );
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     const onHashOrPop = () => {
@@ -209,6 +267,11 @@ export default function App() {
         if (Array.isArray(p.exercises) && p.exercises.length > 0) {
           setWorkout3DPayload(p);
         }
+      } else if (ev.data && ev.data.type === 'FITPLAN_OPEN_GOOGLE_SLEEP') {
+        setGoogleSleepModalRange({
+          startIsoDate: typeof ev.data.startIsoDate === 'string' ? ev.data.startIsoDate : undefined,
+          endIsoDate: typeof ev.data.endIsoDate === 'string' ? ev.data.endIsoDate : undefined,
+        });
       }
     };
 
@@ -366,6 +429,43 @@ export default function App() {
                     totalEx,
                   },
                   window.location.origin,
+                );
+              }
+            }}
+          />
+        </ViewErrorBoundary>
+      )}
+
+      {googleSleepModalRange && (
+        <ViewErrorBoundary onReset={() => setGoogleSleepModalRange(null)}>
+          <GoogleSleepConnectModal
+            startIsoDate={googleSleepModalRange.startIsoDate}
+            endIsoDate={googleSleepModalRange.endIsoDate}
+            onClose={() => setGoogleSleepModalRange(null)}
+            onSynced={({ result, email }) => {
+              const win = iframeRef.current?.contentWindow;
+              if (win) {
+                win.postMessage(
+                  {
+                    type: 'FITPLAN_GOOGLE_SLEEP_SYNCED',
+                    sleepByDate: result.sleepByDate,
+                    sessionsCount: result.sessionsCount,
+                    email,
+                  },
+                  window.location.origin
+                );
+              }
+            }}
+            onSignedOut={() => {
+              const win = iframeRef.current?.contentWindow;
+              if (win) {
+                win.postMessage(
+                  {
+                    type: 'FITPLAN_GOOGLE_SLEEP_STATE',
+                    connected: false,
+                    email: '',
+                  },
+                  window.location.origin
                 );
               }
             }}

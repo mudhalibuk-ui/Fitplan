@@ -1,0 +1,220 @@
+import React, { useState } from 'react';
+import { CheckCircle2, Moon, RefreshCw, X } from 'lucide-react';
+import {
+  clearInMemoryGoogleFitToken,
+  fetchGoogleFitSleepData,
+  getCurrentGoogleFitUser,
+  getInMemoryGoogleFitToken,
+  signInWithGoogleForSleep,
+  signOutGoogleFitSleep,
+  type GoogleFitSleepSyncResult,
+} from '../lib/googleSleepFit';
+
+interface GoogleSleepConnectModalProps {
+  startIsoDate?: string;
+  endIsoDate?: string;
+  onClose: () => void;
+  onSynced: (payload: {
+    result: GoogleFitSleepSyncResult;
+    email: string;
+  }) => void;
+  onSignedOut: () => void;
+}
+
+export function GoogleSleepConnectModal({
+  startIsoDate,
+  endIsoDate,
+  onClose,
+  onSynced,
+  onSignedOut,
+}: GoogleSleepConnectModalProps) {
+  const [token, setToken] = useState<string | null>(() => getInMemoryGoogleFitToken());
+  const [email, setEmail] = useState<string>(() => getCurrentGoogleFitUser()?.email || '');
+  const [isBusy, setIsBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [emptyMsg, setEmptyMsg] = useState('');
+
+  const runSync = async (activeToken: string, userEmail: string) => {
+    setIsBusy(true);
+    setErrorMsg('');
+    setEmptyMsg('');
+    try {
+      const result = await fetchGoogleFitSleepData(activeToken, startIsoDate, endIsoDate);
+      if (result.sessionsCount === 0 || Object.keys(result.sleepByDate).length === 0) {
+        setEmptyMsg(
+          'Xog hurdo ah laguma helin koontadaada Google Fit maalmahan. Hubi in Google Fit uu diiwaangeliyey hurdadaada, ama si gacan ah u calaamadee hurdadaada maanta.'
+        );
+      }
+      onSynced({ result, email: userEmail });
+      if (Object.keys(result.sleepByDate).length > 0) {
+        onClose();
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'AUTH_EXPIRED') {
+        clearInMemoryGoogleFitToken();
+        setToken(null);
+        setErrorMsg('Oggolaanshaha Google Fit wuu dhacay. Fadlan mar kale gal si aad u cusboonaysiiso.');
+      } else {
+        setErrorMsg('Xogta hurdada ee Google Fit lama soo rari karin hadda. Fadlan mar kale isku day.');
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setIsBusy(true);
+    setErrorMsg('');
+    setEmptyMsg('');
+    try {
+      const { user, accessToken } = await signInWithGoogleForSleep();
+      const userEmail = user.email || '';
+      setToken(accessToken);
+      setEmail(userEmail);
+      await runSync(accessToken, userEmail);
+    } catch (err: unknown) {
+      const errCode = (err as { code?: string })?.code || '';
+      if (errCode === 'auth/popup-closed-by-user' || errCode === 'auth/cancelled-popup-request') {
+        setErrorMsg('Daaqadda Google waa la xiray ka hor intaan la dhammayn.');
+      } else if (errCode === 'auth/popup-blocked') {
+        setErrorMsg('Browser-kaagu wuu celiyey daaqadda Google. Fadlan oggolow pop-ups oo mar kale taabo.');
+      } else {
+        setErrorMsg('Ku xiridda Google Fit ma suurtagalin. Fadlan mar kale isku day.');
+      }
+      setIsBusy(false);
+    }
+  };
+
+  const handleDisconnect = async () => {
+    setIsBusy(true);
+    try {
+      await signOutGoogleFitSleep();
+      setToken(null);
+      setEmail('');
+      setEmptyMsg('');
+      setErrorMsg('');
+      onSignedOut();
+      onClose();
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+      <div className="w-full max-w-md rounded-3xl bg-[#152639] border border-slate-700 p-6 shadow-2xl text-[#F8FAFC] space-y-5">
+        <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-700/70">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-[#10B981] shrink-0">
+              <Moon className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#10B981]">
+                Google Fit · Hurdada Maalinlaha Ah
+              </div>
+              <h3 className="text-lg font-extrabold text-white leading-snug">
+                Ku Xir Xisaabinta Hurdada Otomaatig
+              </h3>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Xir"
+            className="min-h-[38px] min-w-[38px] rounded-xl bg-[#0F1E2E] border border-slate-700 flex items-center justify-center text-slate-300 hover:text-white transition"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+          Marka aad oggolaansho siiso <strong>Google Fit</strong>, FitPlan wuxuu si otomaatig ah u akhriyeyaa saacadaha aad seexatay habeenkii wuxuuna saxayaa diiwaankaaga hurdada maalinlaha ah.
+        </p>
+
+        {errorMsg && (
+          <div className="p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-200 text-xs font-semibold">
+            {errorMsg}
+          </div>
+        )}
+
+        {emptyMsg && (
+          <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold leading-relaxed">
+            {emptyMsg}
+          </div>
+        )}
+
+        {!token ? (
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={isBusy}
+              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-[#1F1F1F] border border-[#747775]/40 font-semibold text-sm flex items-center justify-center gap-3 shadow-sm transition disabled:opacity-60"
+            >
+              <svg
+                version="1.1"
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 48 48"
+                className="w-5 h-5 shrink-0"
+                aria-hidden="true"
+              >
+                <path
+                  fill="#EA4335"
+                  d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                />
+                <path
+                  fill="#4285F4"
+                  d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                />
+                <path fill="none" d="M0 0h48v48H0z" />
+              </svg>
+              <span>{isBusy ? 'Waxaa la xirayaa Google Fit...' : 'Sign in with Google'}</span>
+            </button>
+            <div className="text-[11px] text-slate-400 text-center">
+              Xogta hurdada oo keliya ayaa la akhriyaa iyadoo ogolaanshahaaga leh.
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35 flex items-center gap-2.5 text-xs">
+              <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+              <div className="min-w-0">
+                <div className="font-extrabold text-[#10B981]">Google Fit Waa Ku Xiran Yahay</div>
+                {email && <div className="text-slate-300 truncate">{email}</div>}
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={() => runSync(token, email)}
+                disabled={isBusy}
+                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-[#0F1E2E] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition disabled:opacity-60"
+              >
+                <RefreshCw className={`w-4 h-4 ${isBusy ? 'animate-spin' : ''}`} />
+                <span>{isBusy ? 'Waa la soo jiidayaa...' : 'Soo Jiid Hurdada Hadda'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDisconnect}
+                disabled={isBusy}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0F1E2E] border border-slate-600 hover:border-red-400 text-slate-300 hover:text-red-300 font-bold text-xs transition"
+              >
+                Ka Saar
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
