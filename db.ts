@@ -192,6 +192,26 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS rate_limits (
+      bucket_key VARCHAR(191) PRIMARY KEY,
+      count INT NOT NULL DEFAULT 0,
+      reset_at BIGINT NOT NULL,
+      locked_until BIGINT NOT NULL DEFAULT 0
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pass_sessions (
+      token_hash VARCHAR(128) PRIMARY KEY,
+      pass_code VARCHAR(80) NOT NULL,
+      expires_at BIGINT NOT NULL,
+      revoked TINYINT(1) NOT NULL DEFAULT 0,
+      created_at VARCHAR(64) NOT NULL,
+      INDEX idx_pass_sessions_code (pass_code)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS plan_passes (
       pass_code VARCHAR(80) PRIMARY KEY,
       order_reference_id VARCHAR(100) UNIQUE NOT NULL,
@@ -359,6 +379,23 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
       expires_at INTEGER NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS rate_limits (
+      bucket_key TEXT PRIMARY KEY,
+      count INTEGER NOT NULL DEFAULT 0,
+      reset_at INTEGER NOT NULL,
+      locked_until INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS pass_sessions (
+      token_hash TEXT PRIMARY KEY,
+      pass_code TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      revoked INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_pass_sessions_code ON pass_sessions(pass_code);
 
     CREATE TABLE IF NOT EXISTS plan_passes (
       pass_code TEXT PRIMARY KEY,

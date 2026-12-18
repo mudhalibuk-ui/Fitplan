@@ -130,17 +130,75 @@ function maskPhone(phone: string): string {
   return `${'*'.repeat(Math.min(8, digits.length - 4))}${digits.slice(-4)}`;
 }
 
-function getClientIp(req: Request): string {
-  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  return xff || req.ip || req.socket?.remoteAddress || 'unknown';
+function redactSensitiveTokens(text: string): string {
+  return String(text || '')
+    .replace(/([?#&](?:t|ot|token|passToken|orderToken)=)[^&\s"'<>]+/gi, '$1[REDACTED]')
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]');
 }
 
-export async function createFitPlanApp(options?: { dataDir?: string; disableExternalAi?: boolean }) {
+function parseTrustProxySetting(rawEnv: string | undefined): boolean | number | string {
+  const raw = String(rawEnv ?? '').trim();
+  if (!raw || raw.toLowerCase() === 'false' || raw === '0') return false;
+  if (raw.toLowerCase() === 'true') return 1; // never blindly trust infinite hops
+  if (/^\d+$/.test(raw)) return Math.max(0, Math.min(5, Number(raw)));
+  return raw;
+}
+
+function getClientIp(req: Request): string {
+  // Rely exclusively on Express req.ip (governed by explicit trust proxy setting),
+  // never manually trusting arbitrary client-supplied X-Forwarded-For headers.
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function parseCookieHeader(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (!k) continue;
+    try {
+      out[k] = decodeURIComponent(v);
+    } catch {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function isRequestHttps(req: Request): boolean {
+  return Boolean(req.secure || String(req.protocol || '').toLowerCase() === 'https');
+}
+
+function isSafeSameOriginMutation(req: Request): boolean {
+  const origin = String(req.headers.origin || '').trim();
+  if (!origin) return true; // non-browser clients / same-origin fetch without Origin header
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim().toLowerCase();
+    return Boolean(hostHeader && originHost === hostHeader);
+  } catch {
+    return false;
+  }
+}
+
+export async function createFitPlanApp(options?: {
+  dataDir?: string;
+  disableExternalAi?: boolean;
+  tokenSecret?: string;
+  trustProxy?: boolean | number | string;
+}) {
   if (options?.dataDir) {
     process.env.FITPLAN_DATA_DIR = options.dataDir;
   }
   const app = express();
-  app.set('trust proxy', 1);
+  const trustProxy =
+    options?.trustProxy !== undefined
+      ? options.trustProxy
+      : parseTrustProxySetting(process.env.FITPLAN_TRUST_PROXY);
+  app.set('trust proxy', trustProxy);
   const db = await createFitPlanDb(__dirname);
 
   // Baseline Security Headers (allow AI Studio preview iframe on UI routes; lock down /api routes)
@@ -170,64 +228,115 @@ export async function createFitPlanApp(options?: { dataDir?: string; disableExte
 
   app.use(express.json({ limit: '256kb' }));
 
-  // In-memory rate limiters & admin brute-force lockout
-  const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+  // Persistent DB-backed rate limiting & brute-force lockout (survives restarts & multi-instance deployments)
+  async function consumeRateLimit(
+    bucketKey: string,
+    maxRequests: number,
+    windowMs: number,
+  ): Promise<{ allowed: boolean; retrySec: number; count: number }> {
+    const now = Date.now();
+    const row = await db.get<{ count: number; reset_at: number; locked_until: number }>(
+      'SELECT count, reset_at, locked_until FROM rate_limits WHERE bucket_key = ?',
+      [bucketKey],
+    );
+    if (row && Number(row.locked_until) > now) {
+      return {
+        allowed: false,
+        retrySec: Math.max(1, Math.ceil((Number(row.locked_until) - now) / 1000)),
+        count: Number(row.count) || maxRequests,
+      };
+    }
+    if (!row || Number(row.reset_at) <= now) {
+      const nextReset = now + windowMs;
+      await db.run(
+        db.dialect === 'mysql'
+          ? 'INSERT INTO rate_limits (bucket_key, count, reset_at, locked_until) VALUES (?, 1, ?, 0) ON DUPLICATE KEY UPDATE count = 1, reset_at = VALUES(reset_at), locked_until = 0'
+          : 'INSERT INTO rate_limits (bucket_key, count, reset_at, locked_until) VALUES (?, 1, ?, 0) ON CONFLICT(bucket_key) DO UPDATE SET count = 1, reset_at = excluded.reset_at, locked_until = 0',
+        [bucketKey, nextReset],
+      );
+      return { allowed: true, retrySec: 0, count: 1 };
+    }
+    const nextCount = Number(row.count) + 1;
+    if (Number(row.count) >= maxRequests) {
+      const retrySec = Math.max(1, Math.ceil((Number(row.reset_at) - now) / 1000));
+      return { allowed: false, retrySec, count: Number(row.count) };
+    }
+    await db.run('UPDATE rate_limits SET count = ? WHERE bucket_key = ?', [nextCount, bucketKey]);
+    return { allowed: true, retrySec: 0, count: nextCount };
+  }
+
   function rateLimitMiddleware(bucketPrefix: string, maxRequests: number, windowMs: number) {
-    return (req: Request, res: Response, next: NextFunction) => {
-      const now = Date.now();
-      if (rateBuckets.size > 5000) {
-        for (const [k, v] of rateBuckets.entries()) {
-          if (v.resetAt <= now) rateBuckets.delete(k);
+    return async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const key = `rl:${bucketPrefix}:${getClientIp(req)}`;
+        const result = await consumeRateLimit(key, maxRequests, windowMs);
+        if (!result.allowed) {
+          res.setHeader('Retry-After', String(result.retrySec));
+          return res.status(429).json({
+            success: false,
+            message: `Codsiyo badan ayaad dirtay. Fadlan sug ${result.retrySec} ilbiriqsi ka dibna mar kale isku day.`,
+          });
         }
-      }
-      const key = `${bucketPrefix}:${getClientIp(req)}`;
-      const entry = rateBuckets.get(key);
-      if (!entry || entry.resetAt <= now) {
-        rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+        return next();
+      } catch (err) {
+        console.error('Rate limit error:', redactSensitiveTokens(String(err)));
         return next();
       }
-      if (entry.count >= maxRequests) {
-        const retrySec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
-        res.setHeader('Retry-After', String(retrySec));
-        return res.status(429).json({
-          success: false,
-          message: `Codsiyo badan ayaad dirtay. Fadlan sug ${retrySec} ilbiriqsi ka dibna mar kale isku day.`,
-        });
-      }
-      entry.count += 1;
-      return next();
     };
   }
 
-  const adminFailures = new Map<string, { fails: number; lockedUntil: number }>();
   const ADMIN_MAX_FAILS = 5;
-  const ADMIN_LOCK_MS = 15 * 60 * 1000;
+  const LOCK_WINDOW_MS = 15 * 60 * 1000;
+  const PASS_UNLOCK_MAX_FAILS = 5;
 
-  function checkAdminLockout(ip: string): { locked: boolean; retrySec: number } {
-    const rec = adminFailures.get(ip);
-    if (!rec) return { locked: false, retrySec: 0 };
+  async function checkPersistentLockout(lockKey: string): Promise<{ locked: boolean; retrySec: number }> {
+    const row = await db.get<{ count: number; locked_until: number }>(
+      'SELECT count, locked_until FROM rate_limits WHERE bucket_key = ?',
+      [lockKey],
+    );
+    if (!row) return { locked: false, retrySec: 0 };
     const now = Date.now();
-    if (rec.lockedUntil > now) {
-      return { locked: true, retrySec: Math.ceil((rec.lockedUntil - now) / 1000) };
+    if (Number(row.locked_until) > now) {
+      return { locked: true, retrySec: Math.max(1, Math.ceil((Number(row.locked_until) - now) / 1000)) };
     }
-    if (rec.lockedUntil && rec.lockedUntil <= now) {
-      adminFailures.delete(ip);
+    if (Number(row.locked_until) > 0 && Number(row.locked_until) <= now) {
+      await db.run('DELETE FROM rate_limits WHERE bucket_key = ?', [lockKey]);
     }
     return { locked: false, retrySec: 0 };
   }
 
-  function recordAdminFailure(ip: string): void {
+  async function recordPersistentFailure(lockKey: string, maxFails: number, lockMs: number): Promise<void> {
     const now = Date.now();
-    const rec = adminFailures.get(ip) || { fails: 0, lockedUntil: 0 };
-    rec.fails += 1;
-    if (rec.fails >= ADMIN_MAX_FAILS) {
-      rec.lockedUntil = now + ADMIN_LOCK_MS;
-    }
-    adminFailures.set(ip, rec);
+    const row = await db.get<{ count: number; reset_at: number; locked_until: number }>(
+      'SELECT count, reset_at, locked_until FROM rate_limits WHERE bucket_key = ?',
+      [lockKey],
+    );
+    const prevCount = row && Number(row.reset_at) > now ? Number(row.count) : 0;
+    const fails = prevCount + 1;
+    const lockedUntil = fails >= maxFails ? now + lockMs : 0;
+    const resetAt = now + lockMs;
+    await db.run(
+      db.dialect === 'mysql'
+        ? 'INSERT INTO rate_limits (bucket_key, count, reset_at, locked_until) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE count = VALUES(count), reset_at = VALUES(reset_at), locked_until = VALUES(locked_until)'
+        : 'INSERT INTO rate_limits (bucket_key, count, reset_at, locked_until) VALUES (?, ?, ?, ?) ON CONFLICT(bucket_key) DO UPDATE SET count = excluded.count, reset_at = excluded.reset_at, locked_until = excluded.locked_until',
+      [lockKey, fails, resetAt, lockedUntil],
+    );
   }
 
-  function clearAdminFailure(ip: string): void {
-    adminFailures.delete(ip);
+  async function clearPersistentFailure(lockKey: string): Promise<void> {
+    await db.run('DELETE FROM rate_limits WHERE bucket_key = ?', [lockKey]);
+  }
+
+  async function checkAdminLockout(ip: string): Promise<{ locked: boolean; retrySec: number }> {
+    return checkPersistentLockout(`lock:admin:${ip}`);
+  }
+
+  async function recordAdminFailure(ip: string): Promise<void> {
+    return recordPersistentFailure(`lock:admin:${ip}`, ADMIN_MAX_FAILS, LOCK_WINDOW_MS);
+  }
+
+  async function clearAdminFailure(ip: string): Promise<void> {
+    return clearPersistentFailure(`lock:admin:${ip}`);
   }
 
   const apiKey = options?.disableExternalAi ? '' : process.env.GEMINI_API_KEY;
@@ -274,21 +383,26 @@ export async function createFitPlanApp(options?: { dataDir?: string; disableExte
     return `FP-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
   }
 
-  let cachedWrappingKey: Buffer | null = null;
+  const PASS_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+  let ephemeralDevWrappingKey: Buffer | null = null;
   async function getTokenWrappingKey(): Promise<Buffer> {
-    if (cachedWrappingKey) return cachedWrappingKey;
-    const envSecret = (process.env.FITPLAN_TOKEN_SECRET || '').trim();
+    const envSecret = (options?.tokenSecret ?? process.env.FITPLAN_TOKEN_SECRET ?? '').trim();
+    if (envSecret.length >= 32) {
+      return crypto.createHash('sha256').update(envSecret).digest();
+    }
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(
+        'FITPLAN_TOKEN_SECRET environment variable (minimum 32 chars) must be configured in production.',
+      );
+    }
     if (envSecret.length >= 16) {
-      cachedWrappingKey = crypto.createHash('sha256').update(envSecret).digest();
-      return cachedWrappingKey;
+      return crypto.createHash('sha256').update(envSecret).digest();
     }
-    let hex = await getSetting('server_token_wrapping_key', '');
-    if (!hex || hex.length !== 64) {
-      hex = crypto.randomBytes(32).toString('hex');
-      await setSetting('server_token_wrapping_key', hex);
+    // Non-production fallback kept strictly in memory — NEVER stored alongside ciphertext in the DB
+    if (!ephemeralDevWrappingKey) {
+      ephemeralDevWrappingKey = crypto.randomBytes(32);
     }
-    cachedWrappingKey = Buffer.from(hex, 'hex');
-    return cachedWrappingKey;
+    return ephemeralDevWrappingKey;
   }
 
   async function encryptSecretToken(rawToken: string): Promise<string> {
@@ -316,10 +430,40 @@ export async function createFitPlanApp(options?: { dataDir?: string; disableExte
     }
   }
 
-  async function issueOrderAccessToken(referenceId: string): Promise<string> {
+  async function issueOrderAccessToken(referenceId: string, idempotencyKey?: string): Promise<string> {
     const raw = crypto.randomBytes(24).toString('base64url');
     await setSetting(`order_token_hash:${referenceId}`, sha256Hex(raw));
+    await setSetting(`order_token_enc:${referenceId}`, await encryptSecretToken(raw));
+    if (idempotencyKey && idempotencyKey.length >= 16) {
+      await setSetting(`order_idem_hash:${referenceId}`, sha256Hex(idempotencyKey));
+    }
     return raw;
+  }
+
+  async function recoverOrderTokenForAuthorizedRetry(
+    referenceId: string,
+    idempotencyKey: string,
+    candidateOrderToken: string,
+  ): Promise<string | undefined> {
+    const tokenCheck = await verifyOrderAccessToken(referenceId, candidateOrderToken);
+    let authorized = tokenCheck.valid;
+    if (!authorized && idempotencyKey && idempotencyKey.length >= 16) {
+      const storedIdem = await getSetting(`order_idem_hash:${referenceId}`, '');
+      if (storedIdem && timingSafeComparePlaintext(sha256Hex(idempotencyKey), storedIdem)) {
+        authorized = true;
+      }
+    }
+    if (!authorized) return undefined;
+    if (tokenCheck.valid && candidateOrderToken) return candidateOrderToken;
+    const storedEnc = await getSetting(`order_token_enc:${referenceId}`, '');
+    const storedHash = await getSetting(`order_token_hash:${referenceId}`, '');
+    if (storedEnc && storedHash) {
+      const unwrapped = await decryptSecretToken(storedEnc);
+      if (unwrapped && timingSafeComparePlaintext(sha256Hex(unwrapped), storedHash)) {
+        return unwrapped;
+      }
+    }
+    return undefined;
   }
 
   async function verifyOrderAccessToken(referenceId: string, candidateToken: string): Promise<{ hasHash: boolean; valid: boolean }> {
@@ -332,27 +476,76 @@ export async function createFitPlanApp(options?: { dataDir?: string; disableExte
     };
   }
 
-  async function ensurePassAccessToken(passCode: string): Promise<string> {
+  async function ensurePassAccessToken(passCode: string, forceRotate = false): Promise<string> {
     const cleanCode = passCode.toUpperCase();
-    const existingHash = await getSetting(`pass_token_hash:${cleanCode}`, '');
-    const existingEnc = await getSetting(`pass_token_enc:${cleanCode}`, '');
-    if (existingHash && existingEnc) {
-      const unwrapped = await decryptSecretToken(existingEnc);
-      if (unwrapped && timingSafeComparePlaintext(sha256Hex(unwrapped), existingHash)) {
-        return unwrapped;
+    if (!forceRotate) {
+      const existingHash = await getSetting(`pass_token_hash:${cleanCode}`, '');
+      const existingEnc = await getSetting(`pass_token_enc:${cleanCode}`, '');
+      if (existingHash && existingEnc) {
+        const unwrapped = await decryptSecretToken(existingEnc);
+        if (unwrapped && timingSafeComparePlaintext(sha256Hex(unwrapped), existingHash)) {
+          return unwrapped;
+        }
       }
     }
     const rawToken = crypto.randomBytes(24).toString('base64url');
     await setSetting(`pass_token_hash:${cleanCode}`, sha256Hex(rawToken));
     await setSetting(`pass_token_enc:${cleanCode}`, await encryptSecretToken(rawToken));
+    await setSetting(`pass_token_revoked:${cleanCode}`, '0');
+    if (forceRotate) {
+      await db.run('UPDATE pass_sessions SET revoked = 1 WHERE pass_code = ?', [cleanCode]);
+    }
     return rawToken;
   }
 
-  async function verifyPassAccessToken(passCode: string, candidateToken: string): Promise<{ hasHash: boolean; valid: boolean }> {
+  async function revokePassTokens(passCode: string): Promise<void> {
     const cleanCode = passCode.toUpperCase();
+    await setSetting(`pass_token_revoked:${cleanCode}`, '1');
+    await db.run('UPDATE pass_sessions SET revoked = 1 WHERE pass_code = ?', [cleanCode]);
+  }
+
+  async function issuePassSessionToken(passCode: string, res: Response, req: Request): Promise<string> {
+    const cleanCode = passCode.toUpperCase();
+    const nowMs = Date.now();
+    await db.run('DELETE FROM pass_sessions WHERE expires_at <= ?', [nowMs]);
+    const rawSession = `ps_${crypto.randomBytes(24).toString('base64url')}`;
+    await db.run(
+      'INSERT INTO pass_sessions (token_hash, pass_code, expires_at, revoked, created_at) VALUES (?, ?, ?, 0, ?)',
+      [sha256Hex(rawSession), cleanCode, nowMs + PASS_SESSION_TTL_MS, new Date(nowMs).toISOString()],
+    );
+    const cookieAttrs = isRequestHttps(req)
+      ? 'HttpOnly; Secure; SameSite=None; Partitioned; Path=/api; Max-Age=86400'
+      : 'HttpOnly; SameSite=Lax; Path=/api; Max-Age=86400';
+    res.append('Set-Cookie', `fitplan_pass_session=${encodeURIComponent(rawSession)}; ${cookieAttrs}`);
+    return rawSession;
+  }
+
+  async function verifyPassAccessToken(
+    passCode: string,
+    candidateToken: string,
+  ): Promise<{ hasHash: boolean; valid: boolean; revoked?: boolean; expired?: boolean; viaSession?: boolean }> {
+    const cleanCode = passCode.toUpperCase();
+    const isRevoked = (await getSetting(`pass_token_revoked:${cleanCode}`, '0')) === '1';
+    if (isRevoked) return { hasHash: true, valid: false, revoked: true };
+
     const storedHash = await getSetting(`pass_token_hash:${cleanCode}`, '');
+    if (!candidateToken || candidateToken.length < 16) {
+      return { hasHash: Boolean(storedHash), valid: false };
+    }
+
+    // Check short-lived exchanged session tokens first
+    if (candidateToken.startsWith('ps_')) {
+      const sess = await db.get<{ pass_code: string; expires_at: number; revoked: number }>(
+        'SELECT pass_code, expires_at, revoked FROM pass_sessions WHERE token_hash = ?',
+        [sha256Hex(candidateToken)],
+      );
+      if (!sess || sess.pass_code !== cleanCode) return { hasHash: Boolean(storedHash), valid: false };
+      if (Number(sess.revoked) === 1) return { hasHash: true, valid: false, revoked: true };
+      if (Number(sess.expires_at) <= Date.now()) return { hasHash: true, valid: false, expired: true };
+      return { hasHash: true, valid: true, viaSession: true };
+    }
+
     if (!storedHash) return { hasHash: false, valid: false };
-    if (!candidateToken || candidateToken.length < 16) return { hasHash: true, valid: false };
     return {
       hasHash: true,
       valid: timingSafeComparePlaintext(sha256Hex(candidateToken), storedHash),
@@ -362,19 +555,22 @@ export async function createFitPlanApp(options?: { dataDir?: string; disableExte
   function extractPassTokenFromRequest(req: Request): string {
     const fromHeader = String(req.headers['x-pass-token'] || '').trim();
     if (fromHeader) return fromHeader;
-    const fromQuery = typeof req.query?.t === 'string' ? req.query.t.trim() : '';
-    if (fromQuery) return fromQuery;
+    const cookies = parseCookieHeader(req.headers.cookie);
+    if (cookies.fitplan_pass_session) return cookies.fitplan_pass_session;
     const fromBody = typeof req.body?.passToken === 'string' ? req.body.passToken.trim() : '';
-    return fromBody;
+    if (fromBody) return fromBody;
+    // Query param kept only as last-resort backward compatibility; new links use URL fragment #t=
+    const fromQuery = typeof req.query?.t === 'string' ? req.query.t.trim() : '';
+    return fromQuery;
   }
 
   function extractOrderTokenFromRequest(req: Request): string {
     const fromHeader = String(req.headers['x-order-token'] || '').trim();
     if (fromHeader) return fromHeader;
-    const fromQuery = typeof req.query?.ot === 'string' ? req.query.ot.trim() : '';
-    if (fromQuery) return fromQuery;
     const fromBody = typeof req.body?.orderToken === 'string' ? req.body.orderToken.trim() : '';
-    return fromBody;
+    if (fromBody) return fromBody;
+    const fromQuery = typeof req.query?.ot === 'string' ? req.query.ot.trim() : '';
+    return fromQuery;
   }
 
   function sanitizeProfileSnapshot(raw: unknown): Record<string, unknown> | null {
@@ -518,7 +714,7 @@ export async function createFitPlanApp(options?: { dataDir?: string; disableExte
     const origin = getPublicOrigin(req);
     const passToken = includeAccessToken ? await ensurePassAccessToken(pass.pass_code) : '';
     const checkinUrl = includeAccessToken && passToken
-      ? `${origin}/checkin/${encodeURIComponent(pass.pass_code)}?t=${encodeURIComponent(passToken)}`
+      ? `${origin}/checkin/${encodeURIComponent(pass.pass_code)}#t=${encodeURIComponent(passToken)}`
       : `${origin}/checkin/${encodeURIComponent(pass.pass_code)}`;
     const qrDataUrl = includeAccessToken
       ? await QRCode.toDataURL(checkinUrl, {
@@ -770,11 +966,11 @@ export async function createFitPlanApp(options?: { dataDir?: string; disableExte
 
       const metrics = calculateAdultMetrics({
         dob: dobCheck.dob,
-        gender: profile?.gender || 'rag',
-        weightKg: profile?.weight || profile?.weightKg,
-        heightCm: profile?.height || profile?.heightCm,
-        activityLevel: profile?.job || profile?.activityLevel || 'light',
-        goal: goal?.type || profile?.goal || 'dhimis',
+        gender: profile?.gender,
+        weightKg: profile?.weight ?? profile?.weightKg,
+        heightCm: profile?.height ?? profile?.heightCm,
+        activityLevel: profile?.job ?? profile?.activityLevel,
+        goal: goal?.type ?? profile?.goal,
         femaleStatus,
         barriers: rawBarriers,
       });
@@ -902,6 +1098,9 @@ Return strict JSON matching:
         });
       }
 
+      const idempotencyKey = sanitizeText(req.headers['x-idempotency-key'] || req.body?.idempotencyKey || '', 120);
+      const candidateOrderToken = extractOrderTokenFromRequest(req);
+
       // Prevent rapid duplicate submissions for the exact same phone & plan within 2 minutes
       const recentCutoff = new Date(Date.now() - 120 * 1000).toISOString();
       const existingPending = await db.get<PaymentOrderRow>(
@@ -911,6 +1110,11 @@ Return strict JSON matching:
         [cleanPhone, planKey, recentCutoff]
       );
       if (existingPending) {
+        const recoveredToken = await recoverOrderTokenForAuthorizedRetry(
+          existingPending.reference_id,
+          idempotencyKey,
+          candidateOrderToken,
+        );
         return res.json({
           success: true,
           duplicate: true,
@@ -919,6 +1123,7 @@ Return strict JSON matching:
           mode: existingPending.payment_method === 'evc_api' ? (getEvcApiConfig().configured ? 'live' : 'sandbox') : 'manual',
           verificationMode: getEvcApiConfig().configured ? 'automatic_gateway' : 'manual_admin_verification',
           referenceId: existingPending.reference_id,
+          ...(recoveredToken ? { orderToken: recoveredToken } : { requiresOrderRecovery: true }),
           transactionId: existingPending.reference_id,
           receiverNumber: existingPending.receiver_number,
           amountUsd: existingPending.amount_usd,
@@ -1009,7 +1214,7 @@ Return strict JSON matching:
           ]
         );
 
-        const orderToken = await issueOrderAccessToken(referenceId);
+        const orderToken = await issueOrderAccessToken(referenceId, idempotencyKey);
         let passPayload = null;
         if (approved) {
           const insertedOrder = await db.get<PaymentOrderRow & { profile_snapshot?: string }>(
@@ -1068,7 +1273,7 @@ Return strict JSON matching:
         ]
       );
 
-      const orderToken = await issueOrderAccessToken(referenceId);
+      const orderToken = await issueOrderAccessToken(referenceId, idempotencyKey);
       return res.json({
         success: true,
         approved: false,
@@ -1137,6 +1342,8 @@ Return strict JSON matching:
         }
       }
 
+      const idempotencyKey = sanitizeText(req.headers['x-idempotency-key'] || req.body?.idempotencyKey || '', 120);
+      const candidateOrderToken = extractOrderTokenFromRequest(req);
       const recentCutoff = new Date(Date.now() - 120 * 1000).toISOString();
       const existingPending = await db.get<PaymentOrderRow>(
         `SELECT * FROM payment_orders
@@ -1145,6 +1352,11 @@ Return strict JSON matching:
         [cleanSenderPhone, planKey, recentCutoff]
       );
       if (existingPending) {
+        const recoveredToken = await recoverOrderTokenForAuthorizedRetry(
+          existingPending.reference_id,
+          idempotencyKey,
+          candidateOrderToken,
+        );
         return res.json({
           success: true,
           duplicate: true,
@@ -1153,6 +1365,7 @@ Return strict JSON matching:
           verificationMode: 'manual_admin_verification',
           status: existingPending.status,
           referenceId: existingPending.reference_id,
+          ...(recoveredToken ? { orderToken: recoveredToken } : { requiresOrderRecovery: true }),
           planId: existingPending.plan_id,
           amountUsd: existingPending.amount_usd,
           senderPhone: maskPhone(existingPending.sender_phone),
@@ -1195,7 +1408,7 @@ Return strict JSON matching:
         ]
       );
 
-      const orderToken = await issueOrderAccessToken(referenceId);
+      const orderToken = await issueOrderAccessToken(referenceId, idempotencyKey);
       res.json({
         success: true,
         approved: false,
@@ -1215,6 +1428,62 @@ Return strict JSON matching:
         success: false,
         message: err?.message || 'Diiwaangelinta lacag-bixinta gacanta way fashilantay.'
       });
+    }
+  });
+
+  // Authorized order token recovery (requires exact referenceId + full matching senderPhone)
+  app.post('/api/payments/recover', rateLimitMiddleware('pay-recover', 6, 15 * 60 * 1000), async (req, res) => {
+    try {
+      const cleanRef = sanitizeText(req.body?.referenceId, 80);
+      const cleanPhone = sanitizePhone(req.body?.senderPhone);
+      if (!cleanRef || cleanPhone.length < 7) {
+        return res.status(400).json({
+          success: false,
+          message: 'Fadlan geli Tixraaca Dalabka iyo lambarka telefoonka oo dhammaystiran.',
+        });
+      }
+      const lockKey = `lock:order-recover:${cleanRef.toUpperCase()}`;
+      const lock = await checkPersistentLockout(lockKey);
+      if (lock.locked) {
+        res.setHeader('Retry-After', String(lock.retrySec));
+        return res.status(429).json({
+          success: false,
+          message: 'Isku dayo badan oo khaldan. Fadlan sug 15 daqiiqo.',
+        });
+      }
+      const row = await db.get<PaymentOrderRow>(
+        'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+        [cleanRef],
+      );
+      if (!row || !timingSafeComparePlaintext(cleanPhone, sanitizePhone(row.sender_phone))) {
+        await recordPersistentFailure(lockKey, 5, LOCK_WINDOW_MS);
+        return res.status(403).json({
+          success: false,
+          message: 'Tixraaca dalabka ama lambarka telefoonka ma is-waafaqaan.',
+        });
+      }
+      await clearPersistentFailure(lockKey);
+      const storedEnc = await getSetting(`order_token_enc:${row.reference_id}`, '');
+      const storedHash = await getSetting(`order_token_hash:${row.reference_id}`, '');
+      let recoveredToken = '';
+      if (storedEnc && storedHash) {
+        const unwrapped = await decryptSecretToken(storedEnc);
+        if (unwrapped && timingSafeComparePlaintext(sha256Hex(unwrapped), storedHash)) {
+          recoveredToken = unwrapped;
+        }
+      }
+      if (!recoveredToken) {
+        recoveredToken = await issueOrderAccessToken(row.reference_id);
+      }
+      return res.json({
+        success: true,
+        referenceId: row.reference_id,
+        status: row.status,
+        orderToken: recoveredToken,
+      });
+    } catch (err) {
+      console.error('Order recovery error:', redactSensitiveTokens(String(err)));
+      res.status(500).json({ success: false, message: 'Soo celinta dalabka way fashilantay.' });
     }
   });
 
@@ -1348,21 +1617,23 @@ Return strict JSON matching:
         });
       }
 
-      // Require either valid orderToken or matching senderPhone (last 4+ digits)
+      // Require either valid orderToken or matching full senderPhone (>= 7 digits)
       const orderToken = extractOrderTokenFromRequest(req);
       const tokenCheck = await verifyOrderAccessToken(order.reference_id, orderToken);
       const cleanPhoneCandidate = sanitizePhone(senderPhone);
+      const storedPhoneClean = sanitizePhone(order.sender_phone || '');
       const phoneMatches = Boolean(
-        cleanPhoneCandidate.length >= 4 &&
-          order.sender_phone &&
-          order.sender_phone.endsWith(cleanPhoneCandidate.slice(-4))
+        cleanPhoneCandidate.length >= 7 &&
+          storedPhoneClean.length >= 7 &&
+          (storedPhoneClean === cleanPhoneCandidate ||
+            storedPhoneClean.slice(-9) === cleanPhoneCandidate.slice(-9))
       );
       if (tokenCheck.hasHash && !tokenCheck.valid && !phoneMatches) {
         return res.status(403).json({
           success: false,
           verified: false,
           approved: false,
-          message: 'Si aad u xaqiijiso dalabkan, fadlan geli lambarka telefoonka ee lacagta soo diray ama isticmaal isla browser-ka dalabka.',
+          message: 'Si aad u xaqiijiso dalabkan, fadlan geli lambarka telefoonka oo buuxa ee lacagta soo diray ama isticmaal isla browser-ka dalabka.',
         });
       }
 
@@ -1425,13 +1696,36 @@ Return strict JSON matching:
     }
   });
 
-  // Attach/sync user baseline profile onto an active pass (requires passToken or legacy referenceId match)
+  // Attach/sync user baseline profile onto an active pass (requires valid passToken or exchanged session token — legacy orderReferenceId alone is NOT a write credential)
   app.post('/api/passes/attach-profile', rateLimitMiddleware('pass-write', 30, 5 * 60 * 1000), async (req, res) => {
     try {
+      if (!isSafeSameOriginMutation(req)) {
+        return res.status(403).json({ success: false, message: 'Origin mismatch.' });
+      }
       const passCode = sanitizeText(req.body?.passCode, 40).toUpperCase();
-      const referenceId = sanitizeText(req.body?.referenceId, 80);
+      if (!passCode) {
+        return res.status(400).json({ success: false, message: 'Pass Code-ka waa maqan yahay.' });
+      }
+
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [passCode]);
+      if (!pass) {
+        return res.status(404).json({ success: false, message: 'Pass Code-ka lama helin.' });
+      }
+
+      const passToken = extractPassTokenFromRequest(req);
+      const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
+      if (!tokenCheck.valid) {
+        return res.status(401).json({
+          success: false,
+          requiresUnlock: !tokenCheck.hasHash,
+          message: tokenCheck.revoked
+            ? 'Furaha Pass-kan waa la joojiyey. Fadlan la xiriir maamulka.'
+            : 'Furaha sirta ah ee Pass-ka (passToken) waa khalad ama waa maqan yahay. Pass-yada hore fadlan ku fur /api/checkin/:code/unlock.',
+        });
+      }
+
       const cleanProfile = sanitizeProfileSnapshot(req.body?.profileSnapshot);
-      if (!passCode || !cleanProfile) {
+      if (!cleanProfile) {
         return res.status(400).json({ success: false, message: 'Xogta pass-ka ma dhammaystirna.' });
       }
       const dobCheck = validateProfileAdultEligibility(cleanProfile);
@@ -1443,21 +1737,6 @@ Return strict JSON matching:
         });
       }
 
-      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [passCode]);
-      if (!pass) {
-        return res.status(404).json({ success: false, message: 'Pass Code-ka lama helin.' });
-      }
-
-      const passToken = extractPassTokenFromRequest(req);
-      const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
-      const legacyRefAuthorized = !tokenCheck.hasHash && Boolean(referenceId && referenceId === pass.order_reference_id);
-      if (!tokenCheck.valid && !legacyRefAuthorized) {
-        return res.status(401).json({
-          success: false,
-          message: 'Furaha sirta ah ee Pass-ka (passToken) waa khalad ama waa maqan yahay.',
-        });
-      }
-
       const now = new Date().toISOString();
       const normalizedProfile = { ...cleanProfile, dob: dobCheck.dob, birthYear: dobCheck.birthYear };
       const info = await db.run(
@@ -1466,7 +1745,7 @@ Return strict JSON matching:
       );
       res.json({ success: Number(info.changes) > 0 });
     } catch (err) {
-      console.error('Attach profile error:', err);
+      console.error('Attach profile error:', redactSensitiveTokens(String(err)));
       res.status(500).json({ success: false, message: 'Cusboonaysiinta xogta pass-ka way fashilantay.' });
     }
   });
@@ -1474,6 +1753,9 @@ Return strict JSON matching:
   // Sync live daily food, water & workout tracker records for an authorized QR Pass holder
   app.post('/api/passes/sync-progress', rateLimitMiddleware('pass-sync', 60, 5 * 60 * 1000), async (req, res) => {
     try {
+      if (!isSafeSameOriginMutation(req)) {
+        return res.status(403).json({ success: false, message: 'Origin mismatch.' });
+      }
       const passCode = sanitizeText(req.body?.passCode, 40).toUpperCase();
       const sanitized = sanitizeTrackerProgress(req.body?.progress);
       if (!passCode || !sanitized) {
@@ -1486,12 +1768,13 @@ Return strict JSON matching:
 
       const passToken = extractPassTokenFromRequest(req);
       const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
-      const legacyRef = sanitizeText(req.body?.orderReferenceId, 80);
-      const legacyAuthorized = !tokenCheck.hasHash && Boolean(legacyRef && legacyRef === pass.order_reference_id);
-      if (!tokenCheck.valid && !legacyAuthorized) {
+      if (!tokenCheck.valid) {
         return res.status(401).json({
           success: false,
-          message: 'Looma oggola kaydinta diiwaanka Pass-kan adigoon haysan Pass Token sax ah.',
+          requiresUnlock: !tokenCheck.hasHash,
+          message: tokenCheck.revoked
+            ? 'Furaha Pass-kan waa la joojiyey.'
+            : 'Looma oggola kaydinta diiwaanka Pass-kan adigoon haysan Pass Token ama Session sax ah.',
         });
       }
 
@@ -1508,7 +1791,6 @@ Return strict JSON matching:
         existingMap = {};
       }
 
-      // Safe day-level merge: preserve prior completed true flags & water highs on multi-device reconnect unless explicitReset flag sent
       const merged: Record<string, Record<string, unknown>> = { ...existingMap };
       for (const [dayKey, incomingDay] of Object.entries(sanitized)) {
         const prev = existingMap[dayKey];
@@ -1540,7 +1822,7 @@ Return strict JSON matching:
       await setSetting(`progress:${pass.pass_code}`, JSON.stringify(merged));
       res.json({ success: true, savedDays: Object.keys(merged).length });
     } catch (err) {
-      console.error('Sync progress error:', err);
+      console.error('Sync progress error:', redactSensitiveTokens(String(err)));
       res.status(500).json({ success: false, message: 'Kaydinta diiwaanka maalinta way fashilantay.' });
     }
   });
@@ -1548,48 +1830,92 @@ Return strict JSON matching:
   // ========================
   // FITPLAN CHECK-IN & RECALIBRATION API
   // ========================
-  app.post('/api/checkin/:code/unlock', rateLimitMiddleware('checkin-unlock', 6, 15 * 60 * 1000), async (req, res) => {
+  // Exchange QR fragment bootstrap token for a short-lived HttpOnly session cookie + sessionToken
+  app.post('/api/checkin/:code/exchange', rateLimitMiddleware('checkin-exchange', 20, 5 * 60 * 1000), async (req, res) => {
+    try {
+      const rawCode = sanitizeText(req.params.code, 80).toUpperCase();
+      if (!rawCode) return res.status(400).json({ success: false, message: 'Pass code waa waajib.' });
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [rawCode]);
+      if (!pass) return res.status(404).json({ success: false, message: 'Pass Code-ka lama helin.' });
+      const bootstrapToken = extractPassTokenFromRequest(req);
+      const tokenCheck = await verifyPassAccessToken(pass.pass_code, bootstrapToken);
+      if (!tokenCheck.valid) {
+        return res.status(401).json({
+          success: false,
+          message: tokenCheck.revoked
+            ? 'Furaha QR-kan waa la joojiyey.'
+            : 'Bootstrap token-ka QR-ka sax ma aha ama wuu dhacay.',
+        });
+      }
+      const sessionToken = await issuePassSessionToken(pass.pass_code, res, req);
+      return res.json({ success: true, sessionToken });
+    } catch (err) {
+      console.error('Checkin token exchange error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Is-weydaarsiga furaha wuu fashilmay.' });
+    }
+  });
+
+  // Strengthened ownership unlock with BOTH IP rate limit and per-pass brute-force lockout.
+  // 4-digit phone suffix alone is NOT accepted as authentication.
+  app.post('/api/checkin/:code/unlock', rateLimitMiddleware('checkin-unlock-ip', 10, 15 * 60 * 1000), async (req, res) => {
     try {
       const rawCode = sanitizeText(req.params.code, 80).toUpperCase();
       if (!rawCode) {
         return res.status(400).json({ success: false, message: 'Koodhka Check-in waa waajib.' });
       }
+      const passLockKey = `lock:pass-unlock:${rawCode}`;
+      const lock = await checkPersistentLockout(passLockKey);
+      if (lock.locked) {
+        res.setHeader('Retry-After', String(lock.retrySec));
+        return res.status(429).json({
+          success: false,
+          locked: true,
+          message: `Isku dayo badan oo khaldan awgood Pass-kan waa la xiray muddo ${Math.ceil(lock.retrySec / 60)} daqiiqo.`,
+        });
+      }
+
       const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [rawCode]);
       if (!pass) {
         return res.status(404).json({ success: false, message: 'Pass Code-ka lama helin.' });
       }
 
       const candidateProof = sanitizeText(req.body?.proof || req.body?.orderReferenceId || '', 80);
-      const candidatePhone4 = sanitizePhone(req.body?.phoneLast4 || req.body?.proof).slice(-4);
+      const candidatePhoneDigits = sanitizePhone(req.body?.senderPhone || req.body?.proof);
 
       const linkedOrder = await db.get<{ sender_phone: string }>(
         'SELECT sender_phone FROM payment_orders WHERE reference_id = ? LIMIT 1',
         [pass.order_reference_id]
       );
+      const storedPhoneDigits = sanitizePhone(linkedOrder?.sender_phone || '');
 
       const refMatches = Boolean(
         candidateProof &&
+          candidateProof.length >= 8 &&
           pass.order_reference_id &&
           timingSafeComparePlaintext(candidateProof.toUpperCase(), pass.order_reference_id.toUpperCase())
       );
-      const phoneMatches = Boolean(
-        candidatePhone4 &&
-          candidatePhone4.length === 4 &&
-          linkedOrder?.sender_phone &&
-          linkedOrder.sender_phone.endsWith(candidatePhone4)
+      const fullPhoneMatches = Boolean(
+        candidatePhoneDigits.length >= 7 &&
+          storedPhoneDigits.length >= 7 &&
+          timingSafeComparePlaintext(candidatePhoneDigits, storedPhoneDigits)
       );
 
-      if (!refMatches && !phoneMatches) {
+      if (!refMatches && !fullPhoneMatches) {
+        await recordPersistentFailure(passLockKey, PASS_UNLOCK_MAX_FAILS, LOCK_WINDOW_MS);
         return res.status(403).json({
           success: false,
-          message: 'Tixraaca dalabka ama 4-ta lambar ee u dambaysa telefoonka lacag-bixinta waa khalad.',
+          message:
+            'Fadlan geli Tixraaca Dalabka oo dhammaystiran (MAN-... / EVC-...) ama lambarka telefoonka oo buuxa ee lacag-bixinta (4 lambar oo keliya kuma filna).',
         });
       }
 
-      const passToken = await ensurePassAccessToken(pass.pass_code);
-      res.json({ success: true, passToken });
+      await clearPersistentFailure(passLockKey);
+      // For legacy passes without a token hash, mint one safely on verified unlock without deleting existing records
+      await ensurePassAccessToken(pass.pass_code);
+      const sessionToken = await issuePassSessionToken(pass.pass_code, res, req);
+      res.json({ success: true, sessionToken });
     } catch (err) {
-      console.error('Checkin unlock error:', err);
+      console.error('Checkin unlock error:', redactSensitiveTokens(String(err)));
       res.status(500).json({ success: false, message: 'Xaqiijinta Pass-ka way fashilantay.' });
     }
   });
@@ -1617,7 +1943,9 @@ Return strict JSON matching:
           found: true,
           requiresToken: true,
           pass: publicPass,
-          message: 'Xogta gaarka ah waa la xiray. Fadlan geli Tixraaca Dalabka (MAN-... / EVC-...) ama 4-ta lambar ee u dambaysa telefoonka lacag-bixinta.',
+          message: tokenCheck.revoked
+            ? 'Furaha Pass-kan waa la joojiyey. Fadlan la xiriir maamulka.'
+            : 'Xogta gaarka ah waa la xiray. Fadlan geli Tixraaca Dalabka (MAN-... / EVC-...) ama lambarka telefoonka oo buuxa.',
         });
       }
 
@@ -1767,19 +2095,28 @@ Return strict JSON matching:
         : [];
       const femaleStatus = String(baselineProfile.femaleStatus || 'none');
 
-      // Deterministic calculation locks updated targets BEFORE any AI narration
-      const metrics = calculateAdultMetrics({
-        dob: dobCheck.dob,
-        birthYear: dobCheck.birthYear,
-        allowLegacyBirthYear: true,
-        gender: baselineProfile.gender || 'rag',
-        weightKg: currentWeightKg,
-        heightCm: baselineProfile.height || 170,
-        activityLevel: baselineProfile.activityLevel || baselineProfile.job || 'light',
-        goal: baselineProfile.goal || pass.goal || 'dhimis',
-        femaleStatus,
-        barriers,
-      });
+      // Deterministic calculation locks updated targets BEFORE any AI narration (strict — no silent defaults!)
+      let metrics;
+      try {
+        metrics = calculateAdultMetrics({
+          dob: dobCheck.dob,
+          birthYear: dobCheck.birthYear,
+          allowLegacyBirthYear: true,
+          gender: baselineProfile.gender,
+          weightKg: currentWeightKg,
+          heightCm: baselineProfile.height ?? baselineProfile.heightCm,
+          activityLevel: baselineProfile.activityLevel ?? baselineProfile.job,
+          goal: baselineProfile.goal ?? pass.goal,
+          femaleStatus,
+          barriers,
+        });
+      } catch (valErr: any) {
+        return res.status(400).json({
+          success: false,
+          profileIncomplete: true,
+          message: valErr?.message || 'Xogta profile-kaagu ma dhammaystirna (dherer, jinsi, dhaqdhaqaaq, yool). Fadlan marka hore cusboonaysii profile-ka.',
+        });
+      }
 
       const elapsedDays = Math.max(0, pass.total_days - remainingDays);
       const initialWeightKg = Number(baselineProfile.weight) || currentWeightKg;
@@ -1795,9 +2132,12 @@ Return strict JSON matching:
         not_gaining: 'Miisaanka iyo murqaha ma kordhin',
       };
 
-      const bBreakfast = computeRecipeBreakdown('canjeero_ukun', 'quraac', metrics.targetCalories * 0.3);
+      const bBreakfast = computeRecipeBreakdown('fuul_rooti', 'quraac', metrics.targetCalories * 0.3);
       const bLunch = computeRecipeBreakdown('bariis_digaag', 'qado', metrics.targetCalories * 0.4);
       const bDinner = computeRecipeBreakdown('kalluun_digir', 'casho', metrics.targetCalories * 0.3);
+      const morningLabel = bBreakfast.found ? `${bBreakfast.mealName} (${bBreakfast.kcal} kcal)` : 'Qiyaasta quraacda lama xaqiijin';
+      const lunchLabel = bLunch.found ? `${bLunch.mealName} (${bLunch.kcal} kcal)` : 'Qiyaasta qadada lama xaqiijin';
+      const dinnerLabel = bDinner.found ? `${bDinner.mealName} (${bDinner.kcal} kcal)` : 'Qiyaasta cashada lama xaqiijin';
       const safeMove = getSafeReplacementExercise(barriers, femaleStatus);
 
       let aiRaw: any = null;
@@ -1896,27 +2236,27 @@ Rules:
           phaseLabel: 'Wajiga 1: Xasillinta & Joogteynta',
           dayRange: `Maalmaha 1–${Math.min(remainingDays, phaseLen)}`,
           focusGoal: 'Qiyaasta cuntada iyo hurdo joogto ah',
-          sampleMorning: `${bBreakfast.mealName} (${bBreakfast.kcal} kcal)`,
-          sampleLunch: `${bLunch.mealName} (${bLunch.kcal} kcal)`,
-          sampleDinner: `${bDinner.mealName} (${bDinner.kcal} kcal)`,
+          sampleMorning: morningLabel,
+          sampleLunch: lunchLabel,
+          sampleDinner: dinnerLabel,
           workoutRoutine: safeMove,
         },
         {
           phaseLabel: 'Wajiga 2: Horumarinta Dhexdhexaadka ah',
           dayRange: `Maalmaha ${Math.min(remainingDays, phaseLen + 1)}–${Math.min(remainingDays, phaseLen * 2)}`,
           focusGoal: 'Ilaalinta borotiinka iyo biyo-cabidda',
-          sampleMorning: `${bBreakfast.mealName} (${bBreakfast.kcal} kcal)`,
-          sampleLunch: `${bLunch.mealName} (${bLunch.kcal} kcal)`,
-          sampleDinner: `${bDinner.mealName} (${bDinner.kcal} kcal)`,
+          sampleMorning: morningLabel,
+          sampleLunch: lunchLabel,
+          sampleDinner: dinnerLabel,
           workoutRoutine: safeMove,
         },
         {
           phaseLabel: 'Wajiga 3: Dhammaystirka Xirmada',
           dayRange: `Maalmaha ${Math.min(remainingDays, phaseLen * 2 + 1)}–${remainingDays}`,
           focusGoal: 'Dhisidda caado joogto ah',
-          sampleMorning: `${bBreakfast.mealName} (${bBreakfast.kcal} kcal)`,
-          sampleLunch: `${bLunch.mealName} (${bLunch.kcal} kcal)`,
-          sampleDinner: `${bDinner.mealName} (${bDinner.kcal} kcal)`,
+          sampleMorning: morningLabel,
+          sampleLunch: lunchLabel,
+          sampleDinner: dinnerLabel,
           workoutRoutine: safeMove,
         },
       ];
@@ -2061,7 +2401,7 @@ Rules:
   app.post('/api/admin/login', rateLimitMiddleware('admin-login', 20, 15 * 60 * 1000), async (req, res) => {
     try {
       const clientIp = getClientIp(req);
-      const lock = checkAdminLockout(clientIp);
+      const lock = await checkAdminLockout(clientIp);
       if (lock.locked) {
         res.setHeader('Retry-After', String(lock.retrySec));
         return res.status(429).json({
@@ -2080,8 +2420,8 @@ Rules:
       }
       const passcode = String(req.body?.passcode || '').trim();
       if (!passcode || !(await verifyAdminCredentials(passcode))) {
-        recordAdminFailure(clientIp);
-        const afterLock = checkAdminLockout(clientIp);
+        await recordAdminFailure(clientIp);
+        const afterLock = await checkAdminLockout(clientIp);
         if (afterLock.locked) {
           res.setHeader('Retry-After', String(afterLock.retrySec));
           return res.status(429).json({
@@ -2095,7 +2435,7 @@ Rules:
           message: 'Furaha sirta ah waa khalad.'
         });
       }
-      clearAdminFailure(clientIp);
+      await clearAdminFailure(clientIp);
       const token = await issueAdminSessionToken();
       res.json({ success: true, token });
     } catch (err) {
@@ -2732,9 +3072,44 @@ Rules:
     }
   });
 
+  // Admin pass token rotation & revocation endpoints
+  app.post('/api/admin/passes/:code/rotate-token', requireAdmin, async (req, res) => {
+    try {
+      const cleanCode = sanitizeText(req.params.code, 80).toUpperCase();
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [cleanCode]);
+      if (!pass) return res.status(404).json({ success: false, message: 'Pass Code-ka lama helin.' });
+      const newToken = await ensurePassAccessToken(cleanCode, true);
+      res.json({ success: true, passCode: cleanCode, passToken: newToken });
+    } catch (err) {
+      console.error('Rotate pass token error:', redactSensitiveTokens(String(err)));
+      res.status(500).json({ success: false, message: 'Wareejinta furaha pass-ka way fashilantay.' });
+    }
+  });
+
+  app.post('/api/admin/passes/:code/revoke-token', requireAdmin, async (req, res) => {
+    try {
+      const cleanCode = sanitizeText(req.params.code, 80).toUpperCase();
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [cleanCode]);
+      if (!pass) return res.status(404).json({ success: false, message: 'Pass Code-ka lama helin.' });
+      await revokePassTokens(cleanCode);
+      res.json({ success: true, passCode: cleanCode, revoked: true });
+    } catch (err) {
+      console.error('Revoke pass token error:', redactSensitiveTokens(String(err)));
+      res.status(500).json({ success: false, message: 'Joojinta furaha pass-ka way fashilantay.' });
+    }
+  });
+
   app.get('/api/admin/backup', requireAdmin, async (_req, res) => {
     try {
-      const appSettings = await db.all('SELECT `key`, `value`, updated_at FROM app_settings');
+      const rawSettings = await db.all<{ key: string; value: string; updated_at: string }>(
+        'SELECT `key`, `value`, updated_at FROM app_settings',
+      );
+      const appSettings = rawSettings.filter(
+        (row) =>
+          row.key !== 'server_token_wrapping_key' &&
+          !row.key.startsWith('pass_token_enc:') &&
+          !row.key.startsWith('order_token_enc:'),
+      );
       const paymentOrders = await db.all('SELECT * FROM payment_orders ORDER BY created_at ASC');
       const planPasses = await db.all('SELECT * FROM plan_passes ORDER BY created_at ASC');
       const planRecalibrations = await db.all('SELECT * FROM plan_recalibrations ORDER BY created_at ASC');

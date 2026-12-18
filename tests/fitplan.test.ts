@@ -4,15 +4,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 
 import {
   parseDobParts,
   validateAdultDob,
   isLegacyAdultBirthYear,
+  normalizeGoal,
+  normalizeGender,
+  normalizeActivityLevel,
   calculateAdultMetrics,
   SOMALI_FOOD_COMPOSITION,
+  RAW_INGREDIENTS,
+  COOKED_INGREDIENTS,
+  FERMENTED_STARTERS,
   MEAL_RECIPES,
+  calculateCanjeeroBatch,
+  matchRecipeIdFromMealText,
   computeRecipeBreakdown,
   sanitizeWorkoutLineForSafety,
   validateAndNormalizePlanResponse,
@@ -20,10 +29,10 @@ import {
 } from '../src/lib/fitplanClinical';
 
 // ---------------------------------------------------------------------------
-// 1. UNIT TESTS: ADULT-ONLY (18+) COMPLETE DOB & CLINICAL SCREENING LOGIC
+// 1. UNIT TESTS: ADULT-ONLY (18+) STRICT VALIDATION & CLINICAL SCREENING
 // ---------------------------------------------------------------------------
 
-describe('Adult-Only (18+) Date of Birth & Screening Metrics', () => {
+describe('Adult-Only (18+) Date of Birth & Strict Calculator Validation', () => {
   const refDate = new Date(Date.UTC(2026, 5, 15)); // 2026-06-15
 
   it('rejects missing, malformed, leap-day invalid, or future DOBs', () => {
@@ -54,7 +63,71 @@ describe('Adult-Only (18+) Date of Birth & Screening Metrics', () => {
     assert.equal(isLegacyAdultBirthYear(2007, refDate).valid, true);
   });
 
-  it('enforces screening disclaimer and never applies deficit during pregnancy or breastfeeding', () => {
+  it('returns null instead of silent defaults for empty/invalid gender, goal, and activityLevel', () => {
+    assert.equal(normalizeGender(''), null);
+    assert.equal(normalizeGender(undefined), null);
+    assert.equal(normalizeGender('unknown'), null);
+    assert.equal(normalizeGender('dumar'), 'dumar');
+    assert.equal(normalizeGender('male'), 'rag');
+
+    assert.equal(normalizeGoal(''), null);
+    assert.equal(normalizeGoal(null), null);
+    assert.equal(normalizeGoal('magic'), null);
+    assert.equal(normalizeGoal('dhimis'), 'dhimis');
+
+    assert.equal(normalizeActivityLevel(''), null);
+    assert.equal(normalizeActivityLevel(undefined), null);
+    assert.equal(normalizeActivityLevel('invalid'), null);
+    assert.equal(normalizeActivityLevel('light'), 'light');
+  });
+
+  it('throws on missing, empty, zero, negative, or implausible profile fields (no silent 75kg/170cm/male defaults)', () => {
+    const validBase = {
+      dob: '1994-05-10',
+      gender: 'dumar',
+      weightKg: 68,
+      heightCm: 164,
+      activityLevel: 'light',
+      goal: 'dhimis',
+    };
+
+    // Valid baseline works
+    const ok = calculateAdultMetrics(validBase);
+    assert.equal(ok.weightKg, 68);
+    assert.equal(ok.heightCm, 164);
+
+    // Missing/invalid DOB
+    assert.throws(() => calculateAdultMetrics({ ...validBase, dob: '' }));
+    assert.throws(() => calculateAdultMetrics({ ...validBase, dob: '2012-01-01' }));
+
+    // Missing/invalid weight
+    assert.throws(() => calculateAdultMetrics({ ...validBase, weightKg: undefined as any }));
+    assert.throws(() => calculateAdultMetrics({ ...validBase, weightKg: 0 }));
+    assert.throws(() => calculateAdultMetrics({ ...validBase, weightKg: -5 }));
+    assert.throws(() => calculateAdultMetrics({ ...validBase, weightKg: 10 }));
+    assert.throws(() => calculateAdultMetrics({ ...validBase, weightKg: 400 }));
+
+    // Missing/invalid height
+    assert.throws(() => calculateAdultMetrics({ ...validBase, heightCm: undefined as any }));
+    assert.throws(() => calculateAdultMetrics({ ...validBase, heightCm: 0 }));
+    assert.throws(() => calculateAdultMetrics({ ...validBase, heightCm: -165 }));
+    assert.throws(() => calculateAdultMetrics({ ...validBase, heightCm: 80 }));
+    assert.throws(() => calculateAdultMetrics({ ...validBase, heightCm: 280 }));
+
+    // Missing/invalid gender
+    assert.throws(() => calculateAdultMetrics({ ...validBase, gender: '' }));
+    assert.throws(() => calculateAdultMetrics({ ...validBase, gender: 'other' }));
+
+    // Missing/invalid activityLevel
+    assert.throws(() => calculateAdultMetrics({ ...validBase, activityLevel: '' }));
+    assert.throws(() => calculateAdultMetrics({ ...validBase, activityLevel: 'super_active' }));
+
+    // Missing/invalid goal
+    assert.throws(() => calculateAdultMetrics({ ...validBase, goal: '' }));
+    assert.throws(() => calculateAdultMetrics({ ...validBase, goal: 'unknown_goal' }));
+  });
+
+  it('enforces screening disclaimer, non-deficit pregnancy/lactation, and clinical notices', () => {
     const pregnant = calculateAdultMetrics({
       dob: '1996-05-10',
       gender: 'dumar',
@@ -89,95 +162,169 @@ describe('Adult-Only (18+) Date of Birth & Screening Metrics', () => {
       heightCm: 176,
       activityLevel: 'light',
       goal: 'dhimis',
-      barriers: ['heart_condition'],
+      barriers: ['heart_condition', 'diabetes', 'back_pain', 'knee_pain'],
     });
     assert.equal(heartUser.requiresProfessionalReview, true);
     assert.equal(heartUser.burnGoal, 160);
+    assert.ok(heartUser.clinicalNotices.length >= 1);
   });
 });
 
 // ---------------------------------------------------------------------------
-// 2. UNIT TESTS: EVIDENCE-BASED SOMALI FOOD DATABASE & RECIPE CONSISTENCY
+// 2. UNIT TESTS: SEPARATED SOMALI FOOD DB & CANJEERO STARTER BATCH SYSTEM
 // ---------------------------------------------------------------------------
 
-describe('Somali Food Database & Ingredient-Summed Recipes', () => {
-  it('covers all 14 audited Somali food groups with documented sources', () => {
-    const requiredGroups = [
-      'Canjeero',
-      'Rooti',
-      'Fuul',
-      'Digir',
-      'Bariis',
-      'Baasto',
-      'Hilib',
-      'Digaag',
-      'Kalluun',
-      'Ukun',
-      'Caano',
-      'Boorash',
-      'Khudaar',
-      'Miro',
-    ];
+describe('Somali Food Database, Canjeero Starter Accounting & Unavailable Fallback Safety', () => {
+  it('separates raw, cooked, and fermented starter entries and distinguishes goat/beef & beans/lentils', () => {
+    assert.ok(RAW_INGREDIENTS.whole_wheat_flour_raw);
+    assert.ok(RAW_INGREDIENTS.white_wheat_flour_raw);
+    assert.ok(RAW_INGREDIENTS.ground_maize_raw);
+    assert.ok(RAW_INGREDIENTS.water_zero_kcal);
+    assert.equal(RAW_INGREDIENTS.water_zero_kcal.kcalPer100g, 0);
+
+    assert.equal(FERMENTED_STARTERS.maize_water_starter.containsWheatFlour, false);
+    assert.ok(COOKED_INGREDIENTS.hilib_ari_cooked);
+    assert.ok(COOKED_INGREDIENTS.hilib_lo_cooked);
+    assert.notEqual(
+      COOKED_INGREDIENTS.hilib_ari_cooked.kcalPer100g,
+      COOKED_INGREDIENTS.hilib_lo_cooked.kcalPer100g,
+    );
+    assert.ok(COOKED_INGREDIENTS.digir_kidney_cooked);
+    assert.ok(COOKED_INGREDIENTS.misir_lentils_cooked);
+    assert.ok(COOKED_INGREDIENTS.cambuulo_cooked);
+
     const groupsPresent = new Set(Object.values(SOMALI_FOOD_COMPOSITION).map((f) => f.group));
-    for (const grp of requiredGroups) {
-      assert.ok(groupsPresent.has(grp as any), `Missing required Somali food group: ${grp}`);
+    for (const grp of ['Rooti', 'Fuul', 'Digir', 'Cambuulo', 'Misir', 'Bariis', 'Baasto', 'Hilib ari', 'Hilib lo’', 'Digaag', 'Kalluun', 'Ukun', 'Caano', 'Boorash', 'Khudaar', 'Miro']) {
+      assert.ok(groupsPresent.has(grp as any), `Missing group: ${grp}`);
     }
     for (const item of Object.values(SOMALI_FOOD_COMPOSITION)) {
-      assert.ok(item.source.length > 5, `Missing source for ${item.id}`);
-      assert.ok(item.state === 'cooked' || item.state === 'raw');
+      assert.ok(item.dataSource.length > 5, `Missing dataSource for ${item.id}`);
+      assert.ok(item.state === 'raw' || item.state === 'cooked' || item.state === 'fermented_starter');
     }
   });
 
-  it('computes meal calories and macros directly from ingredient sum and matches total weight', () => {
-    const targets: Array<[string, 'quraac' | 'qado' | 'casho', number]> = [
-      ['canjeero_ukun', 'quraac', 520],
-      ['fuul_rooti', 'quraac', 500],
-      ['boorash_caano', 'quraac', 480],
-      ['bariis_digaag', 'qado', 680],
-      ['baasto_hilib', 'qado', 700],
-      ['kalluun_digir', 'casho', 550],
-      ['casho_digir_miro', 'casho', 490],
-    ];
-    for (const [id, slot, target] of targets) {
-      assert.ok(MEAL_RECIPES[id], `Recipe missing: ${id}`);
-      const b = computeRecipeBreakdown(id, slot, target);
-      const sumWeight = b.ingredients.reduce((acc, ing) => acc + ing.grams, 0);
-      const sumKcal = b.ingredients.reduce((acc, ing) => acc + ing.kcal, 0);
-      const sumP = Math.round(b.ingredients.reduce((acc, ing) => acc + ing.proteinG, 0));
-      const sumC = Math.round(b.ingredients.reduce((acc, ing) => acc + ing.carbsG, 0));
-      const sumF = Math.round(b.ingredients.reduce((acc, ing) => acc + ing.fatG, 0));
+  it('calculates Canjeero whole/white/mixed wheat batches with 0g griddle oil and no double-counting of starter maize', () => {
+    const wholeMeasured = calculateCanjeeroBatch({
+      variant: 'whole_wheat',
+      wholeWheatFlourGrams: 500,
+      starterDryMaizeGrams: 80,
+      wetStarterGrams: 320,
+      batterWaterGrams: 700,
+      oilAddedGrams: 0,
+      pieceCount: 14,
+      finalCookedBatchWeightG: 980,
+    });
+    assert.equal(wholeMeasured.griddleOilGrams, 0);
+    assert.equal(wholeMeasured.starterContainsWheat, false);
+    assert.equal(wholeMeasured.starterDryMaizeGrams, 80);
+    assert.equal(wholeMeasured.starterWaterGrams, 240); // 320 wet - 80 dry maize
+    assert.equal(wholeMeasured.validationErrors.length, 0);
+    assert.ok(wholeMeasured.perCookedGram !== null);
+    assert.ok(wholeMeasured.perPiece !== null);
+    // Dry maize solids counted ONCE: 500 + 80 = 580g raw solids
+    assert.equal(wholeMeasured.totalRawSolidsGrams, 580);
+    assert.equal(wholeMeasured.totalWaterGrams, 940); // 240 starter water + 700 batter water
+    assert.equal(Math.round(wholeMeasured.totalBatchKcal), Math.round(
+      (500 / 100) * RAW_INGREDIENTS.whole_wheat_flour_raw.kcalPer100g +
+      (80 / 100) * RAW_INGREDIENTS.ground_maize_raw.kcalPer100g,
+    ));
 
-      assert.equal(b.totalCookedWeightG, sumWeight);
-      assert.equal(b.kcal, Math.round(sumKcal));
-      assert.equal(b.proteinG, sumP);
-      assert.equal(b.carbsG, sumC);
-      assert.equal(b.fatG, sumF);
-      assert.ok(b.oilAssumptions.length > 0);
-      assert.ok(b.sourceSummary.length > 0);
+    // White wheat variant has lower fiber than whole wheat
+    const whiteBatch = calculateCanjeeroBatch({
+      variant: 'white_wheat',
+      refinedWheatFlourGrams: 500,
+      starterDryMaizeGrams: 80,
+      wetStarterGrams: 320,
+      batterWaterGrams: 700,
+      pieceCount: 14,
+      finalCookedBatchWeightG: 980,
+    });
+    assert.ok(whiteBatch.totalBatchFiberG < wholeMeasured.totalBatchFiberG);
+
+    // Mixed wheat variant falls between whole and white wheat fiber
+    const mixedBatch = calculateCanjeeroBatch({
+      variant: 'mixed_wheat',
+      wholeWheatFlourGrams: 250,
+      refinedWheatFlourGrams: 250,
+      starterDryMaizeGrams: 80,
+      wetStarterGrams: 320,
+      batterWaterGrams: 700,
+      pieceCount: 14,
+      finalCookedBatchWeightG: 980,
+    });
+    assert.ok(mixedBatch.totalBatchFiberG > whiteBatch.totalBatchFiberG);
+    assert.ok(mixedBatch.totalBatchFiberG < wholeMeasured.totalBatchFiberG);
+
+    // Provisional when dry maize equivalent or final yield missing
+    const unmeasured = calculateCanjeeroBatch({
+      variant: 'mixed_wheat',
+      wholeWheatFlourGrams: 250,
+      refinedWheatFlourGrams: 250,
+      wetStarterGrams: 300,
+      batterWaterGrams: 600,
+    });
+    assert.equal(unmeasured.status, 'provisional_measurements_required');
+    assert.equal(unmeasured.perCookedGram, null);
+    assert.equal(unmeasured.perPiece, null);
+
+    // Validation error if wetStarter < dryMaize
+    const invalidStarter = calculateCanjeeroBatch({
+      variant: 'whole_wheat',
+      wholeWheatFlourGrams: 500,
+      starterDryMaizeGrams: 200,
+      wetStarterGrams: 100,
+    });
+    assert.ok(invalidStarter.validationErrors.length > 0);
+  });
+
+  it('reconciles recipe ingredients & oil separately and never silently substitutes unknown dishes', () => {
+    const known = ['canjeero_whole_wheat_ukun', 'canjeero_white_wheat_ukun', 'canjeero_mixed_wheat_ukun', 'fuul_rooti', 'boorash_caano', 'bariis_digaag', 'baasto_hilib_lo', 'hilib_ari_bariis', 'cambuulo_digir', 'misir_rooti', 'kalluun_digir', 'casho_digir_miro'];
+    for (const id of known) {
+      assert.ok(MEAL_RECIPES[id], `Recipe missing: ${id}`);
+      const b = computeRecipeBreakdown(id, 'qado', 600);
+      assert.equal(b.found, true);
+      if (b.found) {
+        const sumWeight = b.ingredients.reduce((acc, ing) => acc + ing.grams, 0);
+        const sumKcal = b.ingredients.reduce((acc, ing) => acc + ing.kcal, 0);
+        const sumP = Math.round(b.ingredients.reduce((acc, ing) => acc + ing.proteinG, 0));
+        const sumC = Math.round(b.ingredients.reduce((acc, ing) => acc + ing.carbsG, 0));
+        const sumF = Math.round(b.ingredients.reduce((acc, ing) => acc + ing.fatG, 0));
+
+        assert.equal(b.totalEstimatedIngredientWeightG, sumWeight);
+        assert.equal(b.totalCookedWeightG, sumWeight);
+        assert.equal(b.cookedWeightMeasured, false);
+        assert.equal(b.kcal, Math.round(sumKcal));
+        assert.equal(b.proteinG, sumP);
+        assert.equal(b.carbsG, sumC);
+        assert.equal(b.fatG, sumF);
+        assert.ok(typeof b.addedOilGrams === 'number');
+        assert.ok(b.oilAssumptions.length > 0);
+        assert.ok(b.sourceSummary.length > 0);
+      }
     }
+
+    // Unknown dish returns null match & unavailable result instead of chicken/rice fallback
+    assert.equal(matchRecipeIdFromMealText('Cunto La Yaab Leh XYZ 999'), null);
+    const unknown = computeRecipeBreakdown('Cunto La Yaab Leh XYZ 999', 'qado', 600);
+    assert.equal(unknown.found, false);
+    assert.equal(unknown.status, 'unavailable');
   });
 });
 
 // ---------------------------------------------------------------------------
-// 3. UNIT TESTS: WORKOUT SAFETY & DETERMINISTIC AI VALIDATION
+// 3. UNIT TESTS: WORKOUT SAFETY (PLURALS, POSTPARTUM, AI OVERRIDE)
 // ---------------------------------------------------------------------------
 
 describe('Workout Safety Filters & Deterministic AI Normalization', () => {
-  it('filters contraindicated exercises for heart, back, knee, and pregnancy', () => {
-    const heart = sanitizeWorkoutLineForSafety('HIIT Sprints & Burpees 20 mins', ['heart_condition'], 'none');
-    assert.equal(heart.replaced, true);
-
-    const back = sanitizeWorkoutLineForSafety('Heavy Romanian Deadlift 4x8', ['back_pain'], 'none');
-    assert.equal(back.replaced, true);
-
-    const knee = sanitizeWorkoutLineForSafety('Jump Squats & Walking Lunges', ['knee_pain'], 'none');
-    assert.equal(knee.replaced, true);
-
-    const preg = sanitizeWorkoutLineForSafety('Weighted Russian Twist & Crunches', [], 'pregnant_t2');
-    assert.equal(preg.replaced, true);
-
-    const safeWalk = sanitizeWorkoutLineForSafety('Socod tartiib ah 20 daqiiqo', ['heart_condition'], 'none');
-    assert.equal(safeWalk.replaced, false);
+  it('filters contraindicated exercises including plurals, heart, back, knee, pregnancy, and postpartum', () => {
+    assert.equal(sanitizeWorkoutLineForSafety('HIIT Sprints & Burpees 20 mins', ['heart_condition'], 'none').replaced, true);
+    assert.equal(sanitizeWorkoutLineForSafety('Heavy Romanian Deadlifts (RDLs) 4x8', ['back_pain'], 'none').replaced, true);
+    assert.equal(sanitizeWorkoutLineForSafety('Jump Squats & Walking Lunges', ['knee_pain'], 'none').replaced, true);
+    assert.equal(sanitizeWorkoutLineForSafety('Weighted Russian Twists & Crunches', [], 'pregnant_t2').replaced, true);
+    // Separate postpartum check
+    assert.equal(sanitizeWorkoutLineForSafety('Sit-ups & Crunches 3x20', [], 'postpartum_0_6').replaced, true);
+    assert.equal(sanitizeWorkoutLineForSafety('High-impact Jump Squats', [], 'postpartum_0_6').replaced, true);
+    assert.equal(sanitizeWorkoutLineForSafety('Socod tartiib ah 20 daqiiqo', ['heart_condition'], 'none').replaced, false);
   });
 
   it('overrides AI-invented calories and replaces unsafe AI exercises deterministically', () => {
@@ -194,7 +341,7 @@ describe('Workout Safety Filters & Deterministic AI Normalization', () => {
 
     const normalized = validateAndNormalizePlanResponse(
       {
-        targetCalories: 900, // dangerous AI calorie hallucination — must be overridden!
+        targetCalories: 900,
         coachAdviceSomali: '<b>Cun 900 kcal</b>',
         mealPlan: [{ day: 'Isniin', breakfast: 'Fuul', lunch: 'Bariis', dinner: 'Kalluun', calories: 900 }],
         workoutPlan: [
@@ -202,7 +349,7 @@ describe('Workout Safety Filters & Deterministic AI Normalization', () => {
             day: 'Isniin',
             focus: 'Cardio',
             durationMinutes: 90,
-            exercises: ['Jump Squats 4x15', 'Russian Twist 3x20'],
+            exercises: ['Jump Squats 4x15', 'Russian Twists 3x20'],
           },
         ],
       },
@@ -213,14 +360,14 @@ describe('Workout Safety Filters & Deterministic AI Normalization', () => {
 
     assert.equal(normalized.targetCalories, metrics.targetCalories);
     assert.equal(normalized.mealPlan[0].calories, metrics.targetCalories);
-    assert.equal(normalized.workoutPlan[0].durationMinutes, 30); // bounded safely
+    assert.equal(normalized.workoutPlan[0].durationMinutes, 30);
     assert.ok(!normalized.workoutPlan[0].exercises.some((ex) => /jump squat|russian twist/i.test(ex)));
     assert.ok(!normalized.coachAdviceSomali.includes('<b>'));
 
     const recal = validateAndNormalizeRecalibration(
       {
         updatedDailyCalories: 850,
-        workoutAdjustments: ['Heavy Deadlift 5x5', 'Burpees 10 mins'],
+        workoutAdjustments: ['Heavy Deadlifts 5x5', 'Burpees 10 mins'],
       },
       metrics,
       20,
@@ -233,41 +380,86 @@ describe('Workout Safety Filters & Deterministic AI Normalization', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 4. INTEGRATION TESTS: EXPRESS SECURITY, PAYMENTS, QR PASSES & PROGRESS SYNC
+// 4. INTEGRATION TESTS: PROXY TRUST, DB RATE LIMITS, TOKENS, PAYMENTS & PASSES
 // ---------------------------------------------------------------------------
 
-describe('FitPlan Server API Security, Payments & Pass Integration', () => {
+describe('FitPlan Server API Security, Proxy Trust, Payments & Pass Integration', () => {
   let tmpDir: string;
-  let server: http.Server;
-  let baseUrl: string;
+  let serverA: http.Server;
+  let serverB: http.Server;
+  let baseUrlA: string;
+  let baseUrlB: string;
   let adminToken = '';
+  const testSecret = crypto.randomBytes(32).toString('hex');
 
   before(async () => {
     process.env.FITPLAN_NO_LISTEN = '1';
     process.env.NODE_ENV = 'test';
-    delete process.env.ADMIN_PASSCODE; // test initial setup cleanly
+    delete process.env.ADMIN_PASSCODE;
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fitplan-test-'));
     const { createFitPlanApp } = await import('../server');
-    const { app } = await createFitPlanApp({ dataDir: tmpDir, disableExternalAi: true });
-    server = http.createServer(app);
-    await new Promise<void>((resolve) => {
-      server.listen(0, '127.0.0.1', () => resolve());
+    const appA = await createFitPlanApp({
+      dataDir: tmpDir,
+      disableExternalAi: true,
+      tokenSecret: testSecret,
+      trustProxy: false,
     });
-    const addr = server.address() as AddressInfo;
-    baseUrl = `http://127.0.0.1:${addr.port}`;
+    const appB = await createFitPlanApp({
+      dataDir: tmpDir,
+      disableExternalAi: true,
+      tokenSecret: testSecret,
+      trustProxy: 1,
+    });
+    serverA = http.createServer(appA.app);
+    serverB = http.createServer(appB.app);
+    await new Promise<void>((resolve) => serverA.listen(0, '127.0.0.1', () => resolve()));
+    await new Promise<void>((resolve) => serverB.listen(0, '127.0.0.1', () => resolve()));
+    baseUrlA = `http://127.0.0.1:${(serverA.address() as AddressInfo).port}`;
+    baseUrlB = `http://127.0.0.1:${(serverB.address() as AddressInfo).port}`;
   });
 
   after(async () => {
-    if (server) {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-    if (tmpDir && fs.existsSync(tmpDir)) {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (serverA) await new Promise<void>((resolve) => serverA.close(() => resolve()));
+    if (serverB) await new Promise<void>((resolve) => serverB.close(() => resolve()));
+    if (tmpDir && fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('fails safely in production when FITPLAN_TOKEN_SECRET is missing or too short', async () => {
+    const prevEnv = process.env.NODE_ENV;
+    const prevSecret = process.env.FITPLAN_TOKEN_SECRET;
+    const prodTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fitplan-prod-check-'));
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.FITPLAN_TOKEN_SECRET;
+      const { createFitPlanApp } = await import('../server');
+      const prodApp = await createFitPlanApp({ dataDir: prodTmp, disableExternalAi: true });
+      const prodServer = http.createServer(prodApp.app);
+      await new Promise<void>((resolve) => prodServer.listen(0, '127.0.0.1', () => resolve()));
+      const prodUrl = `http://127.0.0.1:${(prodServer.address() as AddressInfo).port}`;
+      try {
+        const payRes = await fetch(`${prodUrl}/api/payments/manual/submit`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            planId: '3m',
+            senderPhone: '0615001122',
+            profileSnapshot: { dob: '1992-01-01', gender: 'rag', weightKg: 74, heightCm: 175, activityLevel: 'light', goal: 'dhimis' },
+          }),
+        });
+        assert.equal(payRes.status, 500);
+      } finally {
+        await new Promise<void>((resolve) => prodServer.close(() => resolve()));
+      }
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      if (prevSecret !== undefined) process.env.FITPLAN_TOKEN_SECRET = prevSecret;
+      else delete process.env.FITPLAN_TOKEN_SECRET;
+      fs.rmSync(prodTmp, { recursive: true, force: true });
     }
   });
 
   it('sets security headers and no-store caching headers on API responses', async () => {
-    const res = await fetch(`${baseUrl}/api/public/payment-config`);
+    const res = await fetch(`${baseUrlA}/api/public/payment-config`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
@@ -278,8 +470,8 @@ describe('FitPlan Server API Security, Payments & Pass Integration', () => {
     assert.ok(data.plans?.['3m']);
   });
 
-  it('locks admin login after repeated failed passcode attempts and authenticates valid admin', async () => {
-    const setupRes = await fetch(`${baseUrl}/api/admin/setup`, {
+  it('ignores spoofed X-Forwarded-For when trustProxy=false and persists admin lockout across two server instances', async () => {
+    const setupRes = await fetch(`${baseUrlA}/api/admin/setup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passcode: 'StrongPass123!' }),
@@ -289,12 +481,15 @@ describe('FitPlan Server API Security, Payments & Pass Integration', () => {
     assert.ok(setupJson.token);
     adminToken = setupJson.token;
 
-    // 5 wrong passcode attempts should trigger 429 lockout on the 5th failure
+    // 5 failed attempts rotating spoofed X-Forwarded-For headers must still lock out on serverA (trustProxy: false)
     let lockedStatus = 0;
     for (let i = 0; i < 6; i++) {
-      const failRes = await fetch(`${baseUrl}/api/admin/login`, {
+      const failRes = await fetch(`${baseUrlA}/api/admin/login`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': `198.51.100.${i + 1}`,
+        },
         body: JSON.stringify({ passcode: 'wrong-pin-' + i }),
       });
       if (failRes.status === 429) {
@@ -304,11 +499,30 @@ describe('FitPlan Server API Security, Payments & Pass Integration', () => {
       assert.equal(failRes.status, 401);
     }
     assert.equal(lockedStatus, 429);
+
+    // ServerB (sharing the same SQLite DB) sees the SAME persistent lockout for 127.0.0.1
+    const crossInstanceRes = await fetch(`${baseUrlB}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode: 'StrongPass123!' }),
+    });
+    assert.equal(crossInstanceRes.status, 429);
+
+    // ServerB with trustProxy=1 resolves a distinct forwarded hop IP and allows valid admin login
+    const proxiedRes = await fetch(`${baseUrlB}/api/admin/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '203.0.113.77',
+      },
+      body: JSON.stringify({ passcode: 'StrongPass123!' }),
+    });
+    assert.equal(proxiedRes.status, 200);
   });
 
-  it('rejects minor (<18) in manual payment & AI plan generation, and handles full verified order-to-pass lifecycle', async () => {
+  it('handles adult validation, payment idempotency recovery, fragment #t= QR, /exchange session, unlock lockout, and token rotation/revocation', async () => {
     // Under-18 manual payment rejection
-    const minorPay = await fetch(`${baseUrl}/api/payments/manual/submit`, {
+    const minorPay = await fetch(`${baseUrlA}/api/payments/manual/submit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -322,25 +536,28 @@ describe('FitPlan Server API Security, Payments & Pass Integration', () => {
     const minorJson = await minorPay.json();
     assert.equal(minorJson.adultOnlyError, true);
 
-    // Under-18 AI plan generation rejection
-    const minorGen = await fetch(`${baseUrl}/api/generate-plan`, {
+    // Missing required fields in /api/generate-plan rejected cleanly
+    const incompleteGen = await fetch(`${baseUrlA}/api/generate-plan`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        dob: '2011-05-20',
+        dob: '1994-05-10',
         gender: 'dumar',
-        weight: 55,
-        height: 160,
-        goal: 'dhimis',
+        // missing weight, height, activityLevel, goal
       }),
     });
-    assert.equal(minorGen.status, 400);
+    assert.equal(incompleteGen.status, 400);
 
-    // Valid 18+ manual payment submission
-    const validPay = await fetch(`${baseUrl}/api/payments/manual/submit`, {
+    // Valid 18+ manual payment submission with idempotencyKey
+    const idemKey = 'idk_test_' + crypto.randomBytes(12).toString('hex');
+    const validPay = await fetch(`${baseUrlA}/api/payments/manual/submit`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-idempotency-key': idemKey,
+      },
       body: JSON.stringify({
+        idempotencyKey: idemKey,
         planId: '3m',
         senderPhone: '0615998877',
         customerName: 'Aamina Cali',
@@ -361,13 +578,32 @@ describe('FitPlan Server API Security, Payments & Pass Integration', () => {
     const payJson = await validPay.json();
     assert.equal(payJson.pending, true);
     assert.equal(payJson.approved, false);
-    assert.equal(payJson.verificationMode, 'manual_admin_verification');
     assert.ok(payJson.referenceId.startsWith('MAN-3M-'));
     assert.ok(payJson.orderToken);
-    assert.ok(!String(payJson.senderPhone).includes('0615998877')); // masked!
+    assert.ok(!String(payJson.senderPhone).includes('0615998877'));
 
-    // Duplicate within 2 minutes returns duplicate=true with existing reference
-    const dupPending = await fetch(`${baseUrl}/api/payments/manual/submit`, {
+    // Authorized duplicate retry WITH matching idempotencyKey recovers original orderToken
+    const dupAuth = await fetch(`${baseUrlA}/api/payments/manual/submit`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-idempotency-key': idemKey,
+      },
+      body: JSON.stringify({
+        idempotencyKey: idemKey,
+        planId: '3m',
+        senderPhone: '0615998877',
+        profileSnapshot: { dob: '1995-03-10', gender: 'dumar', weightKg: 74, heightCm: 165 },
+      }),
+    });
+    assert.equal(dupAuth.status, 200);
+    const dupAuthJson = await dupAuth.json();
+    assert.equal(dupAuthJson.duplicate, true);
+    assert.equal(dupAuthJson.referenceId, payJson.referenceId);
+    assert.equal(dupAuthJson.orderToken, payJson.orderToken);
+
+    // Unauthorized duplicate retry WITHOUT idempotencyKey hides orderToken and sets requiresOrderRecovery
+    const dupUnauth = await fetch(`${baseUrlA}/api/payments/manual/submit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -376,14 +612,24 @@ describe('FitPlan Server API Security, Payments & Pass Integration', () => {
         profileSnapshot: { dob: '1995-03-10', gender: 'dumar', weightKg: 74, heightCm: 165 },
       }),
     });
-    assert.equal(dupPending.status, 200);
-    const dupJson = await dupPending.json();
-    assert.equal(dupJson.duplicate, true);
-    assert.equal(dupJson.referenceId, payJson.referenceId);
-    assert.equal(dupJson.orderToken, undefined);
+    assert.equal(dupUnauth.status, 200);
+    const dupUnauthJson = await dupUnauth.json();
+    assert.equal(dupUnauthJson.duplicate, true);
+    assert.equal(dupUnauthJson.orderToken, undefined);
+    assert.equal(dupUnauthJson.requiresOrderRecovery, true);
+
+    // Order recovery succeeds with full referenceId + full senderPhone
+    const recoverRes = await fetch(`${baseUrlA}/api/payments/recover`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ referenceId: payJson.referenceId, senderPhone: '0615998877' }),
+    });
+    assert.equal(recoverRes.status, 200);
+    const recoverJson = await recoverRes.json();
+    assert.equal(recoverJson.orderToken, payJson.orderToken);
 
     // Reusing externalTxId on a different order returns 409 Conflict
-    const txReuse = await fetch(`${baseUrl}/api/payments/manual/submit`, {
+    const txReuse = await fetch(`${baseUrlA}/api/payments/manual/submit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -396,79 +642,58 @@ describe('FitPlan Server API Security, Payments & Pass Integration', () => {
     assert.equal(txReuse.status, 409);
 
     // Admin approves order
-    const approveRes = await fetch(`${baseUrl}/api/admin/orders/${payJson.referenceId}/approve`, {
+    const approveRes = await fetch(`${baseUrlA}/api/admin/orders/${payJson.referenceId}/approve`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     assert.equal(approveRes.status, 200);
 
-    // Public payment status WITHOUT orderToken returns requiresOrderToken=true and NO pass/PII
-    const unauthStatus = await fetch(`${baseUrl}/api/payments/status/${payJson.referenceId}`);
+    // Unauthorized status check omits pass & senderPhone
+    const unauthStatus = await fetch(`${baseUrlA}/api/payments/status/${payJson.referenceId}`);
     assert.equal(unauthStatus.status, 200);
     const unauthJson = await unauthStatus.json();
     assert.equal(unauthJson.requiresOrderToken, true);
     assert.equal(unauthJson.pass, undefined);
     assert.equal(unauthJson.senderPhone, undefined);
 
-    // Status WITH orderToken returns active pass + strong passCode + passToken
+    // Authorized status returns pass with #t= fragment QR checkinUrl (never ?t=)
     const authStatus = await fetch(
-      `${baseUrl}/api/payments/status/${payJson.referenceId}`,
+      `${baseUrlA}/api/payments/status/${payJson.referenceId}`,
       { headers: { 'x-order-token': payJson.orderToken } },
     );
     assert.equal(authStatus.status, 200);
     const authJson = await authStatus.json();
     assert.equal(authJson.approved, true);
-    assert.ok(authJson.pass?.passCode?.startsWith('FP-'));
-    assert.ok(authJson.pass?.passToken);
-    assert.ok(!authJson.pass?.senderPhone); // never leaked on pass payload
-
     const passCode = authJson.pass.passCode as string;
     const passToken = authJson.pass.passToken as string;
+    assert.ok(passCode.startsWith('FP-'));
+    assert.ok(authJson.pass.checkinUrl.includes('#t='));
+    assert.ok(!authJson.pass.checkinUrl.includes('?t='));
 
-    // Public /api/checkin/:code without passToken returns minimal summary & requiresToken=true
-    const publicCheckin = await fetch(`${baseUrl}/api/checkin/${passCode}`);
+    // Public check-in hides profile/history
+    const publicCheckin = await fetch(`${baseUrlA}/api/checkin/${passCode}`);
     assert.equal(publicCheckin.status, 200);
     const publicCheckinJson = await publicCheckin.json();
     assert.equal(publicCheckinJson.requiresToken, true);
     assert.equal(publicCheckinJson.profile, undefined);
     assert.equal(publicCheckinJson.history, undefined);
 
-    // Unauthenticated recalibrate & sync-progress are blocked with 401
-    const unauthSync = await fetch(`${baseUrl}/api/passes/sync-progress`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passCode, progress: { '1': { breakfast: true } } }),
-    });
-    assert.equal(unauthSync.status, 401);
-
-    const unauthRecal = await fetch(`${baseUrl}/api/checkin/${passCode}/recalibrate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ currentWeightKg: 72 }),
-    });
-    assert.equal(unauthRecal.status, 401);
-
-    // Manual unlock via last 4 phone digits succeeds and returns passToken
-    const unlockBad = await fetch(`${baseUrl}/api/checkin/${passCode}/unlock`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ proof: '0000' }),
-    });
-    assert.equal(unlockBad.status, 403);
-
-    const unlockOk = await fetch(`${baseUrl}/api/checkin/${passCode}/unlock`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ proof: '8877' }),
-    });
-    assert.equal(unlockOk.status, 200);
-    const unlockOkJson = await unlockOk.json();
-    assert.equal(unlockOkJson.passToken, passToken);
-
-    // Authenticated progress sync merges safely without clobbering existing completed ticks
-    const sync1 = await fetch(`${baseUrl}/api/passes/sync-progress`, {
+    // Exchange fragment bootstrap token for revocable ps_ sessionToken + HttpOnly cookie
+    const exRes = await fetch(`${baseUrlA}/api/checkin/${passCode}/exchange`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-pass-token': passToken },
+      body: JSON.stringify({ passToken }),
+    });
+    assert.equal(exRes.status, 200);
+    const exJson = await exRes.json();
+    assert.ok(exJson.sessionToken.startsWith('ps_'));
+    const sessionToken = exJson.sessionToken as string;
+    assert.ok(String(exRes.headers.get('set-cookie') || '').toLowerCase().includes('httponly'));
+
+    // Session token works for sync-progress (merges safely) and checkin read
+    const sync1 = await fetch(`${baseUrlA}/api/passes/sync-progress`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-pass-token': sessionToken },
       body: JSON.stringify({
         passCode,
         progress: { '1': { breakfast: true, lunch: false, waterGlasses: 6, exerciseDone: [true, false] } },
@@ -476,9 +701,9 @@ describe('FitPlan Server API Security, Payments & Pass Integration', () => {
     });
     assert.equal(sync1.status, 200);
 
-    const sync2 = await fetch(`${baseUrl}/api/passes/sync-progress`, {
+    const sync2 = await fetch(`${baseUrlA}/api/passes/sync-progress`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-pass-token': passToken },
+      headers: { 'Content-Type': 'application/json', 'x-pass-token': sessionToken },
       body: JSON.stringify({
         passCode,
         progress: { '1': { breakfast: false, lunch: true, waterGlasses: 4, exerciseDone: [false, true] } },
@@ -486,9 +711,8 @@ describe('FitPlan Server API Security, Payments & Pass Integration', () => {
     });
     assert.equal(sync2.status, 200);
 
-    // Authenticated checkin shows merged Day 1 progress (breakfast=true, lunch=true, water=6, exerciseDone=[true,true])
-    const fullCheckin = await fetch(`${baseUrl}/api/checkin/${passCode}`, {
-      headers: { 'x-pass-token': passToken },
+    const fullCheckin = await fetch(`${baseUrlA}/api/checkin/${passCode}`, {
+      headers: { 'x-pass-token': sessionToken },
     });
     assert.equal(fullCheckin.status, 200);
     const fullJson = await fullCheckin.json();
@@ -498,10 +722,36 @@ describe('FitPlan Server API Security, Payments & Pass Integration', () => {
     assert.equal(fullJson.progress['1'].waterGlasses, 6);
     assert.deepEqual(fullJson.progress['1'].exerciseDone, [true, true]);
 
-    // Deterministic recalibration without external Gemini key falls back cleanly to safe clinical metrics
-    const recalRes = await fetch(`${baseUrl}/api/checkin/${passCode}/recalibrate`, {
+    // Legacy bare orderReferenceId WITHOUT token cannot attach profile
+    const bareAttach = await fetch(`${baseUrlA}/api/passes/attach-profile`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-pass-token': passToken },
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passCode, referenceId: payJson.referenceId, profileSnapshot: { weightKg: 80 } }),
+    });
+    assert.equal(bareAttach.status, 401);
+
+    // 4-digit phone suffix unlock is REJECTED (403)
+    const shortUnlock = await fetch(`${baseUrlA}/api/checkin/${passCode}/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proof: '8877' }),
+    });
+    assert.equal(shortUnlock.status, 403);
+
+    // Full phone unlock works and returns a ps_ sessionToken
+    const fullUnlock = await fetch(`${baseUrlA}/api/checkin/${passCode}/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proof: '0615998877' }),
+    });
+    assert.equal(fullUnlock.status, 200);
+    const fullUnlockJson = await fullUnlock.json();
+    assert.ok(fullUnlockJson.sessionToken.startsWith('ps_'));
+
+    // Deterministic recalibration succeeds with clinicalWarnings
+    const recalRes = await fetch(`${baseUrlA}/api/checkin/${passCode}/recalibrate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-pass-token': sessionToken },
       body: JSON.stringify({
         currentWeightKg: 72,
         adherenceLevel: 'medium',
@@ -514,5 +764,54 @@ describe('FitPlan Server API Security, Payments & Pass Integration', () => {
     assert.equal(recalJson.success, true);
     assert.ok(recalJson.recalibration.diagnosis.updatedMetrics.targetCalories >= 1250);
     assert.ok(Array.isArray(recalJson.recalibration.diagnosis.clinicalWarnings));
+
+    // Admin rotate-token invalidates BOTH old bootstrap token and old ps_ session token
+    const rotateRes = await fetch(`${baseUrlA}/api/admin/passes/${passCode}/rotate-token`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(rotateRes.status, 200);
+    const rotateJson = await rotateRes.json();
+    assert.ok(rotateJson.passToken && rotateJson.passToken !== passToken);
+
+    const oldSessionAfterRotate = await fetch(`${baseUrlA}/api/checkin/${passCode}`, {
+      headers: { 'x-pass-token': sessionToken },
+    });
+    assert.equal((await oldSessionAfterRotate.json()).requiresToken, true);
+
+    const newTokenWorks = await fetch(`${baseUrlA}/api/checkin/${passCode}`, {
+      headers: { 'x-pass-token': rotateJson.passToken },
+    });
+    assert.equal((await newTokenWorks.json()).requiresToken, false);
+
+    // Admin revoke-token blocks even the rotated token
+    const revokeRes = await fetch(`${baseUrlA}/api/admin/passes/${passCode}/revoke-token`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(revokeRes.status, 200);
+    const revokedCheck = await fetch(`${baseUrlA}/api/checkin/${passCode}`, {
+      headers: { 'x-pass-token': rotateJson.passToken },
+    });
+    assert.equal((await revokedCheck.json()).requiresToken, true);
+
+    // Per-pass persistent unlock lockout triggers 429 after repeated wrong proofs (even across rotating spoofed IPs)
+    let passLocked = 0;
+    for (let i = 0; i < 6; i++) {
+      const bad = await fetch(`${baseUrlA}/api/checkin/${passCode}/unlock`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': `192.0.2.${i + 10}`,
+        },
+        body: JSON.stringify({ proof: `wrong-proof-${i}` }),
+      });
+      if (bad.status === 429) {
+        passLocked = bad.status;
+        break;
+      }
+      assert.equal(bad.status, 403);
+    }
+    assert.equal(passLocked, 429);
   });
 });

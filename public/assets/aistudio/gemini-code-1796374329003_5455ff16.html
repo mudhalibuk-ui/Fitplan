@@ -339,6 +339,7 @@
       manualNote: '',
       pendingOrderRef: '',
       orderToken: '',
+      paymentIdempotencyKey: '',
       verificationMode: '',
       pendingOrderStatus: '',
       pendingOrderMethod: '',
@@ -963,17 +964,42 @@
       const savedToken = savedBook && savedBook.passInfo && savedBook.passInfo.passCode === clean
         ? String(savedBook.passInfo.passToken || '')
         : '';
-      const passToken = String(tokenOverride || savedToken || '').trim();
+      let passToken = String(tokenOverride || savedToken || '').trim();
       state.isRestoringPass = true;
       state.restorePassError = '';
       render();
       try {
+        // Exchange bootstrap token (#t=...) for a short-lived HttpOnly session cookie + revocable sessionToken
+        if (passToken && !passToken.startsWith('ps_')) {
+          try {
+            const exRes = await fetch(`/api/checkin/${encodeURIComponent(clean)}/exchange`, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-pass-token': passToken
+              },
+              body: JSON.stringify({ passToken })
+            });
+            const exData = await exRes.json().catch(() => ({}));
+            if (exRes.ok && exData && exData.success && exData.sessionToken) {
+              passToken = String(exData.sessionToken).trim();
+            }
+          } catch (_exErr) {}
+          try {
+            if (window.location.hash.includes('t=') || window.location.search.includes('t=')) {
+              window.history.replaceState(null, '', `/?pass=${encodeURIComponent(clean)}`);
+            }
+          } catch (_hErr) {}
+        }
+
         const headers = {};
         if (passToken) headers['x-pass-token'] = passToken;
-        const url = passToken
-          ? `/api/checkin/${encodeURIComponent(clean)}?t=${encodeURIComponent(passToken)}`
-          : `/api/checkin/${encodeURIComponent(clean)}`;
-        const res = await fetch(url, { cache: 'no-store', headers });
+        const res = await fetch(`/api/checkin/${encodeURIComponent(clean)}`, {
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers
+        });
         const data = await res.json().catch(() => ({}));
         state.isRestoringPass = false;
         if (res.ok && data && data.found && data.pass) {
@@ -983,7 +1009,7 @@
               render();
               return true;
             }
-            state.restorePassError = 'Furitaanka xogta gaarka ah waxay u baahan tahay QR Link-gaaga dhammaystiran (?t=...) ama fur bogga Check-in.';
+            state.restorePassError = 'Furitaanka xogta gaarka ah waxay u baahan tahay QR Link-gaaga dhammaystiran (#t=...) ama fur bogga Check-in.';
             render();
             return false;
           }
@@ -1041,10 +1067,10 @@
         if (passToken) headers['x-pass-token'] = passToken;
         await fetch('/api/passes/attach-profile', {
           method: 'POST',
+          credentials: 'same-origin',
           headers,
           body: JSON.stringify({
             passCode: passObj.passCode,
-            passToken,
             referenceId,
             profileSnapshot: buildProfileSnapshot()
           })
@@ -1066,7 +1092,7 @@
         return;
       }
       window.location.href = passToken
-        ? `/checkin/${encodeURIComponent(cleanCode)}?t=${encodeURIComponent(passToken)}`
+        ? `/checkin/${encodeURIComponent(cleanCode)}#t=${encodeURIComponent(passToken)}`
         : `/checkin/${encodeURIComponent(cleanCode)}`;
     }
 
@@ -2657,31 +2683,76 @@
     }
 
     // Documented USDA / FAO-INFOODS Somali Food Composition Reference (per 100g edible portion)
+    // Raw ingredients, cooked foods, and fermented starters are kept strictly separated.
     const SOMALI_FOOD_DB = {
-      canjeero: { name: 'Canjeero qamadi/hadhuudh', state: 'cooked', kcal: 176, p: 5.1, c: 35.8, f: 1.4, fiber: 2.3, unit: 'xabbo', unitG: 65, source: 'FAO-INFOODS East Africa / fermented flatbread est.' },
+      // Raw ingredients
+      whole_wheat_flour_raw: { name: 'Bur qamadi dhan (cayriin)', state: 'raw', kcal: 340, p: 13.2, c: 72.0, f: 2.5, fiber: 10.7, unit: 'qaaddo weyn', unitG: 10, source: 'USDA FDC (Whole-wheat flour)' },
+      white_wheat_flour_raw: { name: 'Bur qamadi cad (cayriin)', state: 'raw', kcal: 364, p: 10.3, c: 76.3, f: 1.0, fiber: 2.7, unit: 'qaaddo weyn', unitG: 10, source: 'USDA FDC (All-purpose white flour)' },
+      ground_maize_raw:      { name: 'Galleey la shiiday (cayriin)', state: 'raw', kcal: 361, p: 6.9, c: 76.8, f: 3.9, fiber: 7.3, unit: 'qaaddo weyn', unitG: 10, source: 'USDA FDC (Whole-grain cornmeal)' },
+      water_zero_kcal:       { name: 'Biyo nadiif ah', state: 'raw', kcal: 0, p: 0.0, c: 0.0, f: 0.0, fiber: 0.0, unit: 'koob', unitG: 240, source: 'Pure water (0 kcal)' },
+      saliid:                { name: 'Saliid karinta', state: 'raw', kcal: 884, p: 0.0, c: 0.0, f: 100.0, fiber: 0.0, unit: 'qaaddo yar', unitG: 4.5, source: 'USDA FDC (Vegetable/Olive oil)' },
+      khudaar:               { name: 'Khudaar & Saladh', state: 'raw', kcal: 24, p: 1.4, c: 4.5, f: 0.2, fiber: 2.1, unit: 'saxan yar', unitG: 120, source: 'USDA FDC (Mixed fresh vegetables)' },
+      miro:                  { name: 'Miro (Moos/Babaay/Cambe)', state: 'raw', kcal: 68, p: 0.8, c: 17.2, f: 0.3, fiber: 2.2, unit: 'xabbo/koob', unitG: 100, source: 'USDA FDC (Fresh tropical fruit avg)' },
+
+      // Fermented starter (galleey + biyo oo keliya — bur qamadi kuma jiro)
+      maize_water_starter:   { name: 'Khamiirka galleyda & biyaha (starter)', state: 'fermented_starter', kcal: 90, p: 1.7, c: 19.2, f: 1.0, fiber: 1.8, unit: 'qaaddo weyn', unitG: 30, source: 'Provisional est. (25% dry maize solids + 75% water; 0% wheat flour)' },
+
+      // Cooked / prepared foods (separated distinct species & legumes)
       rooti:    { name: 'Rooti qamadi', state: 'cooked', kcal: 252, p: 9.0, c: 46.5, f: 3.1, fiber: 4.2, unit: 'jeex', unitG: 40, source: 'USDA FDC (Wheat bread)' },
       fuul:     { name: 'Fuul maraq leh', state: 'cooked', kcal: 110, p: 7.6, c: 19.7, f: 0.4, fiber: 5.4, unit: 'koob', unitG: 170, source: 'USDA FDC (Broadbeans cooked)' },
-      digir:    { name: 'Digir / Misir karsan', state: 'cooked', kcal: 127, p: 8.7, c: 22.8, f: 0.5, fiber: 6.4, unit: 'koob', unitG: 175, source: 'USDA FDC (Cooked kidney beans)' },
+      digir:    { name: 'Digir karsan', state: 'cooked', kcal: 127, p: 8.7, c: 22.8, f: 0.5, fiber: 6.4, unit: 'koob', unitG: 175, source: 'USDA FDC (Cooked kidney beans)' },
+      cambuulo: { name: 'Cambuulo (digir + galleey karsan)', state: 'cooked', kcal: 129, p: 5.5, c: 25.1, f: 0.8, fiber: 4.8, unit: 'koob', unitG: 180, source: 'Household recipe est. (USDA cooked cowpeas + maize)' },
+      misir:    { name: 'Misir karsan', state: 'cooked', kcal: 116, p: 9.0, c: 20.1, f: 0.4, fiber: 7.9, unit: 'koob', unitG: 180, source: 'USDA FDC (Cooked lentils)' },
       bariis:   { name: 'Bariis cad/basmati karsan', state: 'cooked', kcal: 130, p: 2.7, c: 28.2, f: 0.3, fiber: 0.4, unit: 'koob', unitG: 150, source: 'USDA FDC (White rice cooked)' },
       baasto:   { name: 'Baasto / Makarooni karsan', state: 'cooked', kcal: 158, p: 5.8, c: 30.9, f: 0.9, fiber: 1.8, unit: 'koob', unitG: 140, source: 'USDA FDC (Pasta cooked)' },
-      hilib:    { name: 'Hilib ari/lo’ (baruur yar)', state: 'cooked', kcal: 215, p: 27.5, c: 0.0, f: 11.2, fiber: 0.0, unit: 'saxan yar', unitG: 120, source: 'USDA FDC (Lean beef/goat cooked)' },
+      hilib_ari:{ name: 'Hilib ari karsan (baruur yar)', state: 'cooked', kcal: 143, p: 27.1, c: 0.0, f: 3.0, fiber: 0.0, unit: 'cad/saxan yar', unitG: 120, source: 'USDA FDC (Goat meat cooked lean)' },
+      hilib_lo: { name: 'Hilib lo’ karsan (baruur yar)', state: 'cooked', kcal: 215, p: 27.5, c: 0.0, f: 11.2, fiber: 0.0, unit: 'cad/saxan yar', unitG: 120, source: 'USDA FDC (Lean beef cooked)' },
       digaag:   { name: 'Digaag (maqaar la’aan)', state: 'cooked', kcal: 165, p: 31.0, c: 0.0, f: 3.6, fiber: 0.0, unit: 'cad', unitG: 140, source: 'USDA FDC (Chicken breast cooked)' },
       kalluun:  { name: 'Kalluun duban', state: 'cooked', kcal: 144, p: 28.0, c: 0.0, f: 3.2, fiber: 0.0, unit: 'cad', unitG: 150, source: 'USDA FDC / FAO Marine Fish' },
       ukun:     { name: 'Ukun la kariyey', state: 'cooked', kcal: 147, p: 12.6, c: 1.1, f: 9.9, fiber: 0.0, unit: 'xabbo', unitG: 50, source: 'USDA FDC (Whole egg cooked)' },
       caano:    { name: 'Caano dhan', state: 'cooked', kcal: 61, p: 3.2, c: 4.8, f: 3.3, fiber: 0.0, unit: 'koob', unitG: 240, source: 'USDA FDC (Whole milk)' },
       boorash:  { name: 'Boorash / Oats karsan', state: 'cooked', kcal: 71, p: 2.5, c: 12.0, f: 1.5, fiber: 1.7, unit: 'koob', unitG: 200, source: 'USDA FDC (Oatmeal cooked in water)' },
-      khudaar:  { name: 'Khudaar & Saladh', state: 'raw', kcal: 24, p: 1.4, c: 4.5, f: 0.2, fiber: 2.1, unit: 'saxan yar', unitG: 120, source: 'USDA FDC (Mixed fresh vegetables)' },
-      miro:     { name: 'Miro (Moos/Babaay/Cambe)', state: 'raw', kcal: 68, p: 0.8, c: 17.2, f: 0.3, fiber: 2.2, unit: 'xabbo/koob', unitG: 100, source: 'USDA FDC (Fresh tropical fruit avg)' },
       suugo:    { name: 'Suugo yaanyo & basal', state: 'cooked', kcal: 48, p: 1.5, c: 7.4, f: 1.4, fiber: 1.6, unit: 'qaaddo weyn', unitG: 30, source: 'Home recipe estimate' },
-      saliid:   { name: 'Saliid karinta', state: 'raw', kcal: 884, p: 0.0, c: 0.0, f: 100.0, fiber: 0.0, unit: 'qaaddo yar', unitG: 4.5, source: 'USDA FDC (Vegetable/Olive oil)' }
+
+      // Provisional prepared Canjeero variants derived from 0g-oil bir griddle + maize-water starter (no wheat in starter)
+      canjeero_whole_wheat: { name: 'Canjeero bur qamadi dhan (0g saliid bir)', state: 'cooked', kcal: 147, p: 5.2, c: 31.1, f: 1.1, fiber: 4.5, unit: 'xabbo', unitG: 65, source: 'Calculated batch est. (whole-wheat flour + maize/water starter; 0g griddle oil)' },
+      canjeero_white_wheat: { name: 'Canjeero bur qamadi cad (0g saliid bir)', state: 'cooked', kcal: 155, p: 4.2, c: 32.6, f: 0.6, fiber: 1.5, unit: 'xabbo', unitG: 65, source: 'Calculated batch est. (white-wheat flour + maize/water starter; 0g griddle oil)' },
+      canjeero_mixed_wheat: { name: 'Canjeero qamadi isku-dhaf ah (0g saliid bir)', state: 'cooked', kcal: 151, p: 4.7, c: 31.9, f: 0.9, fiber: 3.0, unit: 'xabbo', unitG: 65, source: 'Calculated batch est. (50/50 whole & white wheat + maize/water starter; 0g griddle oil)' }
     };
 
     const SOMALI_PLATE_RECIPES = {
-      canjeero_eggs: {
-        cookingMethod: 'Dubid bir + ukun/hilib suugo yar leh',
-        oilAssumption: '~1.5 qaaddo yar (6g) saliid karinta ukunta & suugada',
+      canjeero_whole_wheat: {
+        status: 'provisional_measurements_required',
+        cookingMethod: 'Dubid bir (0g saliid) + khamiirka galleyda & biyaha (qamadi kuma jiro khamiirka)',
+        oilAssumption: '0g saliid birta canjeerada; +6g saliid yar oo kaliya ukunta/suugada',
         items: [
-          { id: 'canjeero', g: 130 },
+          { id: 'whole_wheat_flour_raw', g: 45 },
+          { id: 'ground_maize_raw', g: 12 },
+          { id: 'ukun', g: 100 },
+          { id: 'suugo', g: 70 },
+          { id: 'khudaar', g: 80 },
+          { id: 'saliid', g: 6 }
+        ]
+      },
+      canjeero_white_wheat: {
+        status: 'provisional_measurements_required',
+        cookingMethod: 'Dubid bir (0g saliid) + khamiirka galleyda & biyaha (qamadi kuma jiro khamiirka)',
+        oilAssumption: '0g saliid birta canjeerada; +6g saliid yar oo kaliya ukunta/suugada',
+        items: [
+          { id: 'white_wheat_flour_raw', g: 45 },
+          { id: 'ground_maize_raw', g: 12 },
+          { id: 'ukun', g: 100 },
+          { id: 'suugo', g: 70 },
+          { id: 'khudaar', g: 80 },
+          { id: 'saliid', g: 6 }
+        ]
+      },
+      canjeero_eggs: {
+        status: 'provisional_measurements_required',
+        cookingMethod: 'Dubid bir (0g saliid) + khamiirka galleyda & biyaha (50/50 bur qamadi) + ukun/suugo',
+        oilAssumption: '0g saliid birta canjeerada; ~1.5 qaaddo yar (6g) saliid karinta ukunta & suugada',
+        items: [
+          { id: 'canjeero_mixed_wheat', g: 130 },
           { id: 'ukun', g: 100 },
           { id: 'suugo', g: 70 },
           { id: 'khudaar', g: 80 },
@@ -2689,6 +2760,7 @@
         ]
       },
       bread_eggs_dinner: {
+        status: 'estimated_reference',
         cookingMethod: 'Ukun karsan + rooti/canjeero + khudaar cusub',
         oilAssumption: '~1 qaaddo yar (4g) saliid fudud',
         items: [
@@ -2699,7 +2771,8 @@
         ]
       },
       bread_eggs: {
-        cookingMethod: 'Rooti duban + ukun/hilib + khudaar',
+        status: 'estimated_reference',
+        cookingMethod: 'Rooti duban + ukun + khudaar',
         oilAssumption: '~1.5 qaaddo yar (6g) saliid karinta',
         items: [
           { id: 'rooti', g: 80 },
@@ -2709,7 +2782,8 @@
         ]
       },
       beans_plate: {
-        cookingMethod: 'Digir/Fuul karsan + canjeero/rooti + khudaar',
+        status: 'estimated_reference',
+        cookingMethod: 'Fuul karsan + rooti qamadi + khudaar',
         oilAssumption: '~1.5 qaaddo yar (7g) saliid saytuun/cunto',
         items: [
           { id: 'fuul', g: 175 },
@@ -2719,6 +2793,7 @@
         ]
       },
       oats_bowl: {
+        status: 'estimated_reference',
         cookingMethod: 'Boorash biyo lagu kariyey + caano + miro & ukun',
         oilAssumption: '0g saliid (dufan dabiici ah oo caanaha/ukunta)',
         items: [
@@ -2729,7 +2804,8 @@
         ]
       },
       oats_bowl_dinner: {
-        cookingMethod: 'Boorash khafiif ah ama maraq digir + caano & miro',
+        status: 'estimated_reference',
+        cookingMethod: 'Boorash khafiif ah + caano & miro',
         oilAssumption: '0g saliid',
         items: [
           { id: 'boorash', g: 200 },
@@ -2738,6 +2814,7 @@
         ]
       },
       shake_plate: {
+        status: 'estimated_reference',
         cookingMethod: 'Caano diirran/qabow + ukun la kariyey + miro',
         oilAssumption: '0g saliid',
         items: [
@@ -2747,6 +2824,7 @@
         ]
       },
       rice_chicken: {
+        status: 'estimated_reference',
         cookingMethod: 'Bariis karsan + digaag duban + ansalaato & suugo',
         oilAssumption: '~1.5 qaaddo yar (7g) saliid karinta bariiska/suugada',
         items: [
@@ -2758,28 +2836,42 @@
         ]
       },
       pasta_meat: {
-        cookingMethod: 'Baasto karsan + hilib shiilan oo baruur yar + suugo',
+        status: 'estimated_reference',
+        cookingMethod: 'Baasto karsan + hilib lo’ oo baruur yar + suugo',
         oilAssumption: '~1.5 qaaddo yar (7g) saliid suugada',
         items: [
           { id: 'baasto', g: 170 },
-          { id: 'hilib', g: 130 },
+          { id: 'hilib_lo', g: 130 },
           { id: 'suugo', g: 75 },
           { id: 'khudaar', g: 120 },
           { id: 'saliid', g: 7 }
         ]
       },
       qamadi_camel: {
-        cookingMethod: 'Digir/Cambuulo karsan + hilib/kalluun + ansalaato',
+        status: 'estimated_reference',
+        cookingMethod: 'Cambuulo/digir karsan + hilib ari + ansalaato',
         oilAssumption: '~1.5 qaaddo yar (7g) saliid',
         items: [
-          { id: 'digir', g: 165 },
-          { id: 'hilib', g: 120 },
+          { id: 'cambuulo', g: 165 },
+          { id: 'hilib_ari', g: 120 },
           { id: 'khudaar', g: 130 },
           { id: 'saliid', g: 7 }
         ]
       },
+      misir_plate: {
+        status: 'estimated_reference',
+        cookingMethod: 'Misir karsan + rooti qamadi + saladh',
+        oilAssumption: '~1 qaaddo yar (5g) saliid karinta',
+        items: [
+          { id: 'misir', g: 190 },
+          { id: 'rooti', g: 60 },
+          { id: 'khudaar', g: 120 },
+          { id: 'saliid', g: 5 }
+        ]
+      },
       potato_chicken: {
-        cookingMethod: 'Khudaar karsan/duban + kalluun/digaag duban + saladh',
+        status: 'estimated_reference',
+        cookingMethod: 'Kalluun duban + digir karsan + khudaar/saladh',
         oilAssumption: '~1.5 qaaddo yar (6g) saliid dubidda',
         items: [
           { id: 'kalluun', g: 160 },
@@ -2789,7 +2881,8 @@
         ]
       },
       light_chicken: {
-        cookingMethod: 'Kalluun ama digaag duban + saladh & miro',
+        status: 'estimated_reference',
+        cookingMethod: 'Digaag duban + saladh & miro',
         oilAssumption: '~1 qaaddo yar (5g) saliid saytuun',
         items: [
           { id: 'digaag', g: 145 },
@@ -2806,14 +2899,40 @@
         ? { breakfast: 0.25, lunch: 0.35, dinner: 0.25 }
         : { breakfast: 0.28, lunch: 0.42, dinner: 0.30 };
       const slotShare = slotShareMap[mealSlot] || 0.33;
-      const dailyFoodKcal = (metrics && metrics.foodCaloriesTarget) ? metrics.foodCaloriesTarget : ((metrics && metrics.targetCalories) || 2000);
-      const slotTargetKcal = Math.max(250, Math.round(dailyFoodKcal * slotShare));
+      const dailyFoodKcal = (metrics && metrics.foodCaloriesTarget) ? metrics.foodCaloriesTarget : ((metrics && metrics.targetCalories) || 0);
+      const slotTargetKcal = dailyFoodKcal > 0 ? Math.max(250, Math.round(dailyFoodKcal * slotShare)) : 500;
 
-      const plate = (mealItem && mealItem.plateType) || 'rice_chicken';
+      const plate = String((mealItem && mealItem.plateType) || '').trim();
       let recipeKey = plate;
       if (plate === 'bread_eggs' && mealSlot === 'dinner') recipeKey = 'bread_eggs_dinner';
       if (plate === 'oats_bowl' && mealSlot === 'dinner') recipeKey = 'oats_bowl_dinner';
-      const recipe = SOMALI_PLATE_RECIPES[recipeKey] || SOMALI_PLATE_RECIPES.rice_chicken;
+      const recipe = Object.prototype.hasOwnProperty.call(SOMALI_PLATE_RECIPES, recipeKey)
+        ? SOMALI_PLATE_RECIPES[recipeKey]
+        : null;
+
+      // Never silently substitute an unrelated Somali meal when a recipe is unknown
+      if (!recipe) {
+        return {
+          found: false,
+          status: 'unavailable',
+          cookedWeightMeasured: false,
+          mainGrams: 0,
+          totalCookedWeightG: 0,
+          totalEstimatedIngredientWeightG: 0,
+          addedOilGrams: 0,
+          pGrams: 0,
+          cGrams: 0,
+          fGrams: 0,
+          fiberGrams: 0,
+          kcalApprox: 0,
+          portionGuide: 'Qiyaasta cuntadan lama hayo',
+          cookingMethod: 'Lama cayimin',
+          oilAssumption: 'Xogta saliidda & culeyska lama hayo',
+          sourceSummary: 'Xogta nafaqada ee cuntadan weli laguma darin keydka.',
+          ingredientRows: [],
+          breakdownLines: ['Xogta qiyaasta & nafaqada ee cuntadan lama hayo (laguma beddelin cunto kale).']
+        };
+      }
 
       let baseKcal = 0;
       recipe.items.forEach((it) => {
@@ -2828,6 +2947,7 @@
       let totalF = 0;
       let totalFiber = 0;
       let totalWeightG = 0;
+      let addedOilGrams = 0;
       const sourcesSet = new Set();
       const ingredientRows = [];
       const breakdownLines = [];
@@ -2836,8 +2956,9 @@
         const comp = SOMALI_FOOD_DB[it.id];
         if (!comp) return;
         const grams = it.id === 'saliid'
-          ? Math.max(3, Math.round(it.g * Math.min(1.25, scale)))
-          : Math.max(20, Math.round((it.g * scale) / 5) * 5);
+          ? Math.max(0, Math.round(it.g * Math.min(1.25, scale)))
+          : Math.max(10, Math.round((it.g * scale) / 5) * 5);
+        if (it.id === 'saliid') addedOilGrams += grams;
         const factor = grams / 100;
         const kcal = Math.round(comp.kcal * factor);
         const p = Math.round(comp.p * factor * 10) / 10;
@@ -2853,8 +2974,9 @@
         totalWeightG += grams;
         sourcesSet.add(comp.source);
 
+        const stateLabel = comp.state === 'cooked' ? 'karsan' : (comp.state === 'fermented_starter' ? 'khamiir' : 'cayriin');
         const units = comp.unitG ? Math.max(0.5, Math.round((grams / comp.unitG) * 2) / 2) : 1;
-        const measureTxt = `~${units} ${comp.unit} (${grams}g ${comp.state === 'cooked' ? 'karsan' : 'cayriin'})`;
+        const measureTxt = `~${units} ${comp.unit} (${grams}g ${stateLabel})`;
         ingredientRows.push({
           id: it.id,
           name: comp.name,
@@ -2883,11 +3005,17 @@
       const fGrams = Math.round(totalF);
       const fiberGrams = Math.round(totalFiber);
       const mainGrams = totalWeightG;
-      const portionGuide = `1 saxan buuxa (~${totalWeightG}g)`;
+      const statusTag = recipe.status === 'provisional_measurements_required' ? ' (qiyaas ku-meel-gaar ah)' : '';
+      const portionGuide = `1 saxan (~${totalWeightG}g wadarta maaddooyinka${statusTag})`;
 
       return {
+        found: true,
+        status: recipe.status || 'estimated_reference',
+        cookedWeightMeasured: false,
         mainGrams,
         totalCookedWeightG: totalWeightG,
+        totalEstimatedIngredientWeightG: totalWeightG,
+        addedOilGrams,
         pGrams,
         cGrams,
         fGrams,
@@ -4433,18 +4561,46 @@
 
     function calculateScienceMetrics() {
       const dobCheck = computeClientAgeYears();
-      const rawAge = Number.isFinite(dobCheck.ageYears) ? dobCheck.ageYears : 28;
-      const isMinorBlocked = rawAge < 18;
-      const age = Math.max(18, Math.min(95, rawAge));
-      const weightKg = parseFloat(state.weight) || 75;
-      const targetWeightKg = parseFloat(state.targetWeight) || weightKg;
+      const validationErrors = [];
+      const rawAge = Number.isFinite(dobCheck.ageYears) ? dobCheck.ageYears : null;
+      if (rawAge === null) validationErrors.push('Fadlan geli taariikhda dhalashada oo dhammaystiran (18+).');
+      const isMinorBlocked = rawAge !== null && rawAge < 18;
+      if (isMinorBlocked) validationErrors.push('FitPlan waxaa loogu talagalay dadka waaweyn ee 18 jir iyo ka weyn oo keliya.');
+
+      const rawWeight = parseFloat(state.weight);
+      const weightValid = Number.isFinite(rawWeight) && rawWeight >= 35 && rawWeight <= 250;
+      if (!weightValid) validationErrors.push('Fadlan geli miisaan sax ah (35–250 kg).');
+
+      const rawHeight = parseFloat(state.height);
+      const heightValid = Number.isFinite(rawHeight) && rawHeight >= 120 && rawHeight <= 230;
+      if (!heightValid) validationErrors.push('Fadlan geli dherer sax ah (120–230 cm).');
+
+      const validGender = state.gender === 'rag' || state.gender === 'dumar';
+      if (!validGender) validationErrors.push('Fadlan dooro jinsiga.');
+
+      const neatMap = { sedentary: 1.20, light: 1.32, moderate: 1.45, heavy: 1.58 };
+      const validActivity = Boolean(state.dailyActivity && Object.prototype.hasOwnProperty.call(neatMap, state.dailyActivity));
+      if (!validActivity) validationErrors.push('Fadlan dooro heerka dhaqdhaqaaqa maalinlaha ah.');
+
+      const validGoalSet = new Set(['loss', 'lean', 'football', 'fitness', 'gain']);
+      const validGoal = Boolean(state.goal && validGoalSet.has(state.goal));
+      if (!validGoal) validationErrors.push('Fadlan dooro yoolkaaga.');
+
+      const isIncompleteProfile = validationErrors.length > 0;
+
+      const age = rawAge !== null ? Math.max(18, Math.min(95, rawAge)) : 0;
+      const weightKg = weightValid ? rawWeight : 0;
+      const parsedTargetW = parseFloat(state.targetWeight);
+      const targetWeightKg = (Number.isFinite(parsedTargetW) && parsedTargetW >= 35 && parsedTargetW <= 250) ? parsedTargetW : weightKg;
       const weightDiffKg = Math.round((targetWeightKg - weightKg) * 10) / 10;
-      const heightCm = parseFloat(state.height) || 175;
-      const heightM = heightCm / 100;
-      const bmi = Math.round((weightKg / (heightM * heightM)) * 10) / 10;
-      const bmiLabel = bmi < 18.5
-        ? 'Miisaan Yar (Qiyaas Guud)'
-        : (bmi < 25 ? 'Caafimaad Qab (Qiyaas Guud)' : (bmi < 30 ? 'Culays Dheeraad Ah (Qiyaas Guud)' : 'Buurni Sare (Qiyaas Guud)'));
+      const heightCm = heightValid ? rawHeight : 0;
+      const heightM = heightCm > 0 ? heightCm / 100 : 1;
+      const bmi = (weightValid && heightValid) ? Math.round((weightKg / (heightM * heightM)) * 10) / 10 : 0;
+      const bmiLabel = !weightValid || !heightValid
+        ? 'Xogtu Waa Qabyo'
+        : (bmi < 18.5
+          ? 'Miisaan Yar (Qiyaas Guud)'
+          : (bmi < 25 ? 'Caafimaad Qab (Qiyaas Guud)' : (bmi < 30 ? 'Culays Dheeraad Ah (Qiyaas Guud)' : 'Buurni Sare (Qiyaas Guud)')));
 
       const isFemale = state.gender === 'dumar';
       const isPregnant = isFemale && state.femaleStatus === 'pregnant';
@@ -4460,18 +4616,19 @@
       const birthRecoveryLabel = getBirthRecoveryLabel(birthRecoveryCode);
       const hasCoreSeparation = state.coreSeparationConcern === 'yes' || birthRecoveryCode === 'csection';
 
-      const bmr = isFemale
-        ? (10 * weightKg) + (6.25 * heightCm) - (5 * age) - 161
-        : (10 * weightKg) + (6.25 * heightCm) - (5 * age) + 5;
+      const bmr = isIncompleteProfile
+        ? 0
+        : (isFemale
+          ? (10 * weightKg) + (6.25 * heightCm) - (5 * age) - 161
+          : (10 * weightKg) + (6.25 * heightCm) - (5 * age) + 5);
 
-      const daysNum = Number(state.daysPerWeek || 5);
+      const daysNum = Number(state.daysPerWeek || 0);
       const durMinsMap = { '20-30m': 25, '45m': 45, '1h': 60, '1.5-2h': 95 };
       const durMins = durMinsMap[state.duration] || 45;
-      const neatMap = { sedentary: 1.20, light: 1.32, moderate: 1.45, heavy: 1.58 };
-      const neatBase = neatMap[state.dailyActivity] || 1.45;
-      const exerciseBonus = Math.min(0.28, (daysNum * durMins) / 1450);
-      const activityFactor = Math.min(1.85, Math.max(1.25, neatBase + exerciseBonus));
-      const tdee = bmr * activityFactor;
+      const neatBase = validActivity ? neatMap[state.dailyActivity] : 0;
+      const exerciseBonus = daysNum > 0 ? Math.min(0.28, (daysNum * durMins) / 1450) : 0;
+      const activityFactor = validActivity ? Math.min(1.85, Math.max(1.20, neatBase + exerciseBonus)) : 0;
+      const tdee = isIncompleteProfile ? 0 : bmr * activityFactor;
 
       let targetCalories = Math.round(tdee);
       if (isPregnant) {
@@ -4499,8 +4656,8 @@
         else if (state.goal === 'gain') targetCalories = Math.round(tdee + 320);
       }
 
-      const minSafeKcal = isPregnant ? 1650 : (isBreastfeeding ? (postpartumStageCode === '0-6m' ? 1850 : 1750) : (isFirmingSkin ? 1450 : (isFemale ? 1350 : 1600)));
-      targetCalories = Math.max(minSafeKcal, targetCalories);
+      const minSafeKcal = isIncompleteProfile ? 0 : (isPregnant ? 1650 : (isBreastfeeding ? (postpartumStageCode === '0-6m' ? 1850 : 1750) : (isFirmingSkin ? 1450 : (isFemale ? 1350 : 1600))));
+      targetCalories = isIncompleteProfile ? 0 : Math.max(minSafeKcal, targetCalories);
 
       const refIdealKg = 22.5 * heightM * heightM;
       const proteinBasisKg = (!isPregnant && !isBreastfeeding && bmi >= 28 && (state.goal === 'loss' || state.goal === 'lean'))
@@ -4624,6 +4781,8 @@
       return {
         age,
         isMinorBlocked,
+        isIncompleteProfile,
+        validationErrors,
         screeningDisclaimer: 'Qiyaaso qorshayn ah (BMI & TDEE screening estimates) — ma aha ogaansho caafimaad ama daaweyn.',
         weightKg,
         targetWeightKg: isPregnant ? weightKg : targetWeightKg,
@@ -8471,11 +8630,22 @@
           btnSubmitManualPay.disabled = true;
           btnSubmitManualPay.textContent = 'Waa la dirayaa codsigaaga...';
 
+          if (!state.paymentIdempotencyKey) {
+            const randBytes = new Uint8Array(12);
+            (window.crypto || window.msCrypto).getRandomValues(randBytes);
+            state.paymentIdempotencyKey = 'idk_' + Array.from(randBytes).map(b => b.toString(16).padStart(2, '0')).join('');
+          }
+
           try {
             const res = await fetch('/api/payments/manual/submit', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              credentials: 'same-origin',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-idempotency-key': state.paymentIdempotencyKey
+              },
               body: JSON.stringify({
+                idempotencyKey: state.paymentIdempotencyKey,
                 planId: activePlan.id,
                 senderPhone: senderVal,
                 customerName: state.fullName || 'Macmiilka FitPlan',
@@ -8491,6 +8661,9 @@
               btnSubmitManualPay.textContent = `Dir Lambarka & Sug Xaqiijinta ($${activePlan.priceUsd}) →`;
               showInlineError(data.message || 'Dirista xogta lacag-bixinta way fashilantay.');
               return;
+            }
+            if (data.requiresOrderRecovery && !data.orderToken && !state.orderToken) {
+              showInlineError('Dalabkan horay ayaa loo diiwaangeliyey. Si aad u soo ceshato koodhkaaga ammaanka, fadlan la xiriir taageerada ama dib u soo celi adigoo isticmaalaya Tixraaca Dalabka iyo lambarka telefoonka.');
             }
             state.pendingOrderRef = data.referenceId;
             state.orderToken = data.orderToken || state.orderToken || '';
@@ -8522,6 +8695,7 @@
         btnResetPendingOrder.addEventListener('click', () => {
           state.pendingOrderRef = '';
           state.orderToken = '';
+          state.paymentIdempotencyKey = '';
           state.pendingOrderStatus = '';
           state.pendingOrderMethod = '';
           state.pendingRejectionReason = '';
@@ -8550,6 +8724,12 @@
           }
           hideInlineError();
 
+          if (!state.paymentIdempotencyKey) {
+            const randBytes = new Uint8Array(12);
+            (window.crypto || window.msCrypto).getRandomValues(randBytes);
+            state.paymentIdempotencyKey = 'idk_' + Array.from(randBytes).map(b => b.toString(16).padStart(2, '0')).join('');
+          }
+
           try {
             if (feedbackEl) {
               feedbackEl.classList.remove('hidden');
@@ -8557,8 +8737,13 @@
             }
             const res = await fetch('/api/payments/hormuud/evc-pay', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              credentials: 'same-origin',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-idempotency-key': state.paymentIdempotencyKey
+              },
               body: JSON.stringify({
+                idempotencyKey: state.paymentIdempotencyKey,
                 provider: 'HORMUUD_EVC_PLUS',
                 planId: activePlan.id,
                 phone: phoneVal,
@@ -8578,6 +8763,9 @@
             if (!res.ok) {
               showInlineError(data.message || 'Dirista codsiga EVC API way fashilantay.');
               return;
+            }
+            if (data.requiresOrderRecovery && !data.orderToken && !state.orderToken) {
+              showInlineError('Dalabkan horay ayaa loo diiwaangeliyey. Fadlan soo celi adigoo isticmaalaya Tixraaca Dalabka iyo lambarkaaga telefoonka.');
             }
             if (res.ok && data.approved) {
               state.txCode = data.transactionId || data.referenceId || '';
@@ -10690,10 +10878,11 @@
       try {
         const headers = {};
         if (state.orderToken) headers['x-order-token'] = state.orderToken;
-        const url = state.orderToken
-          ? `/api/payments/status/${encodeURIComponent(state.pendingOrderRef)}?ot=${encodeURIComponent(state.orderToken)}`
-          : `/api/payments/status/${encodeURIComponent(state.pendingOrderRef)}`;
-        const res = await fetch(url, { cache: 'no-store', headers });
+        const res = await fetch(`/api/payments/status/${encodeURIComponent(state.pendingOrderRef)}`, {
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers
+        });
         if (!res.ok) return;
         const data = await res.json();
         if (data.approved && data.pass) {
@@ -10810,7 +10999,11 @@
       const params = new URLSearchParams(window.location.search);
       getStoredReferralCode();
       const passParam = (params.get('pass') || '').trim();
-      const passTokenParam = (params.get('t') || '').trim();
+      const rawHash = String(window.location.hash || '').replace(/^#/, '');
+      const hashTokenMatch = rawHash.match(/(?:^|[&#?])t=([^&#]+)/i);
+      const passTokenParam = hashTokenMatch
+        ? decodeURIComponent(hashTokenMatch[1]).trim()
+        : (params.get('t') || '').trim();
       if (passParam) {
         state.showHome = false;
         state.showOnboarding = false;

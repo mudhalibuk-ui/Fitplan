@@ -172,14 +172,42 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
       setRequiresUnlock(false);
       return;
     }
-    const effectiveToken = (tokenOverride !== undefined ? tokenOverride : passToken).trim();
+    let effectiveToken = (tokenOverride !== undefined ? tokenOverride : passToken).trim();
     setLoading(true);
     setLookupError('');
     setUnlockError('');
     try {
-      const url = `/api/checkin/${encodeURIComponent(cleaned)}${effectiveToken ? `?t=${encodeURIComponent(effectiveToken)}` : ''}`;
+      // Exchange a QR bootstrap token (#t=...) for a revocable 24h HttpOnly session cookie + sessionToken
+      if (effectiveToken && !effectiveToken.startsWith('ps_')) {
+        try {
+          const exRes = await fetch(`/api/checkin/${encodeURIComponent(cleaned)}/exchange`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-pass-token': effectiveToken,
+            },
+            body: JSON.stringify({ passToken: effectiveToken }),
+          });
+          const exData = await exRes.json().catch(() => ({}));
+          if (exRes.ok && exData.success && exData.sessionToken) {
+            effectiveToken = String(exData.sessionToken).trim();
+            setPassToken(effectiveToken);
+          }
+        } catch {
+          // Proceed with direct token header fallback if exchange request encountered a network blip
+        } finally {
+          // Always strip fragment/query tokens from browser address bar & history
+          if (typeof window !== 'undefined' && (window.location.hash.includes('t=') || window.location.search.includes('t='))) {
+            window.history.replaceState(null, '', `/checkin/${encodeURIComponent(cleaned)}`);
+          }
+        }
+      }
+
+      const url = `/api/checkin/${encodeURIComponent(cleaned)}`;
       const res = await fetch(url, {
         cache: 'no-store',
+        credentials: 'same-origin',
         headers: effectiveToken ? { 'x-pass-token': effectiveToken } : undefined,
       });
       const data = await res.json().catch(() => ({}));
@@ -234,7 +262,7 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
   async function handleUnlockSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!activeCode || !unlockProof.trim()) {
-      setUnlockError('Fadlan geli Tixraaca Dalabka (MAN-... / EVC-...) ama 4-ta lambar ee u dambaysa telefoonka.');
+      setUnlockError('Fadlan geli Tixraaca Dalabka oo dhammaystiran (MAN-... / EVC-...) ama lambarka telefoonka oo buuxa.');
       return;
     }
     setUnlocking(true);
@@ -242,17 +270,19 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
     try {
       const res = await fetch(`/api/checkin/${encodeURIComponent(activeCode)}/unlock`, {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ proof: unlockProof.trim() }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success || !data.passToken) {
+      const nextSession = String(data.sessionToken || data.passToken || '').trim();
+      if (!res.ok || !data.success || !nextSession) {
         setUnlockError(data.message || 'Xaqiijintu ma shaqayn.');
         return;
       }
-      setPassToken(data.passToken);
-      window.history.replaceState(null, '', `/checkin/${encodeURIComponent(activeCode)}?t=${encodeURIComponent(data.passToken)}`);
-      await loadPassData(activeCode, data.passToken);
+      setPassToken(nextSession);
+      window.history.replaceState(null, '', `/checkin/${encodeURIComponent(activeCode)}`);
+      await loadPassData(activeCode, nextSession);
     } catch {
       setUnlockError('Xiriirka server-ka ayaan shaqayn.');
     } finally {
@@ -275,12 +305,12 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
     try {
       const res = await fetch(`/api/checkin/${encodeURIComponent(passInfo.passCode)}/recalibrate`, {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
           ...(passToken ? { 'x-pass-token': passToken } : {}),
         },
         body: JSON.stringify({
-          passToken,
           currentWeightKg: parsedWeight,
           adherenceLevel,
           mainStruggle,
@@ -510,8 +540,8 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
                   </h3>
                   <p className="text-xs text-slate-300 mt-1 leading-relaxed">
                     Xogta caafimaadka, miisaanka iyo dib-u-habaynta waa la ilaaliyey. Fadlan geli{' '}
-                    <strong>Tixraaca Dalabka</strong> (tusaale: <span className="font-mono">MAN-...</span> ama{' '}
-                    <span className="font-mono">EVC-...</span>) ama <strong>4-ta lambar ee u dambaysa telefoonka</strong> aad lacagta ka dirtay.
+                    <strong>Tixraaca Dalabka oo dhammaystiran</strong> (tusaale: <span className="font-mono">MAN-...</span> ama{' '}
+                    <span className="font-mono">EVC-...</span>) ama <strong>lambarka telefoonka oo buuxa</strong> aad lacagta ka dirtay.
                   </p>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2.5">
@@ -519,7 +549,7 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
                     type="text"
                     value={unlockProof}
                     onChange={(e) => setUnlockProof(e.target.value)}
-                    placeholder="Geli Tixraaca Dalabka ama 4-ta lambar ee telefoonka..."
+                    placeholder="Geli Tixraaca Dalabka ama lambarka telefoonka oo buuxa..."
                     className="flex-1 bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-3 text-sm font-mono text-[#F8FAFC] outline-none"
                   />
                   <button

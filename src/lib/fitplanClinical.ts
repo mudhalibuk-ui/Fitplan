@@ -1,8 +1,15 @@
-// Deterministic clinical screening, Somali food composition, workout safety,
-// and AI validation module shared between server.ts, UI logic, and tests.
+// Deterministic clinical screening, separated Somali food composition & recipe
+// database (including fermented maize-water starter Canjeero batch accounting),
+// workout safety filters, and AI output validation shared across server.ts, UI, and tests.
 
 export type AdultGender = 'rag' | 'dumar';
-export type GoalType = 'dhimis' | 'murqo' | 'xoog' | 'kordhin' | 'caafimaad' | 'ilaalin';
+export type GoalType =
+  | 'dhimis'
+  | 'murqo'
+  | 'xoog'
+  | 'kordhin'
+  | 'caafimaad'
+  | 'ilaalin';
 export type ActivityKey = 'sedentary' | 'light' | 'moderate' | 'active';
 export type FemaleStatusKey =
   | 'none'
@@ -15,6 +22,15 @@ export type FemaleStatusKey =
   | 'breastfeeding_6_plus'
   | 'postpartum'
   | 'csection';
+
+export type FoodState = 'raw' | 'cooked' | 'fermented_starter';
+
+export type RecipeStatus =
+  | 'verified_household_recipe'
+  | 'database_based_estimate'
+  | 'provisional_measurements_required';
+
+export type CanjeeroVariant = 'whole_wheat' | 'white_wheat' | 'mixed_wheat';
 
 export interface AdultDobValidation {
   valid: boolean;
@@ -31,12 +47,12 @@ export interface ClinicalMetricsInput {
   dobYear?: number | string;
   birthYear?: number | string;
   allowLegacyBirthYear?: boolean;
-  gender?: string;
-  weightKg?: number | string;
-  heightCm?: number | string;
-  activityLevel?: string;
-  goal?: string;
-  femaleStatus?: string;
+  gender?: string | null;
+  weightKg?: number | string | null;
+  heightCm?: number | string | null;
+  activityLevel?: string | null;
+  goal?: string | null;
+  femaleStatus?: string | null;
   barriers?: string[];
 }
 
@@ -47,6 +63,8 @@ export interface AdultClinicalMetrics {
   gender: AdultGender;
   weightKg: number;
   heightCm: number;
+  activityLevel: ActivityKey;
+  goal: GoalType;
   bmi: number;
   bmiCategorySomali: string;
   bmr: number;
@@ -66,17 +84,24 @@ export interface AdultClinicalMetrics {
   screeningDisclaimer: string;
 }
 
-export interface SomaliFoodComposition {
+export interface FoodCompositionRecord {
   id: string;
-  name: string;
+  somaliName: string;
+  englishName: string;
   group:
     | 'Canjeero'
+    | 'Flour'
+    | 'Starter'
+    | 'Water'
     | 'Rooti'
     | 'Fuul'
     | 'Digir'
+    | 'Cambuulo'
+    | 'Misir'
     | 'Bariis'
     | 'Baasto'
-    | 'Hilib'
+    | 'Hilib ari'
+    | 'Hilib lo’'
     | 'Digaag'
     | 'Kalluun'
     | 'Ukun'
@@ -86,14 +111,28 @@ export interface SomaliFoodComposition {
     | 'Miro'
     | 'Saliid'
     | 'Suugo';
-  state: 'cooked' | 'raw';
+  state: FoodState;
   kcalPer100g: number;
   proteinPer100g: number;
   carbsPer100g: number;
   fatPer100g: number;
-  fiberPer100g: number;
-  source: string;
-  householdNote: string;
+  fiberPer100g: number | null;
+  dataSource: string;
+  sourceRefId: string;
+  preparationMethod: string;
+  uncertaintyNote: string;
+}
+
+export interface FermentedStarterRecord {
+  id: 'maize_water_starter';
+  somaliName: string;
+  englishName: string;
+  dryIngredientId: 'ground_maize_raw';
+  liquidIngredientId: 'water_zero_kcal';
+  containsWheatFlour: false;
+  fermentationMethod: string;
+  dryMatterNote: string;
+  uncertaintyNote: string;
 }
 
 export interface RecipeIngredientSpec {
@@ -102,37 +141,53 @@ export interface RecipeIngredientSpec {
   cookingMethod: string;
   householdUnitLabel: string;
   gramsPerUnit?: number;
+  isAddedOil?: boolean;
 }
 
 export interface MealRecipeDefinition {
   id: string;
-  name: string;
+  somaliName: string;
+  englishName: string;
+  mealSlot: 'quraac' | 'qado' | 'casho' | 'any';
+  status: RecipeStatus;
   cookingMethod: string;
-  ingredients: RecipeIngredientSpec[];
   oilAssumption: string;
+  cookedYieldMeasured: boolean;
+  estimatedCookedYieldFactor?: number;
+  ingredients: RecipeIngredientSpec[];
+  notes: string;
 }
 
 export interface ComputedIngredientRow {
   foodId: string;
-  name: string;
+  somaliName: string;
+  englishName: string;
   grams: number;
-  state: 'cooked' | 'raw';
+  state: FoodState;
   cookingMethod: string;
   householdMeasure: string;
   kcal: number;
   proteinG: number;
   carbsG: number;
   fatG: number;
-  fiberG: number;
+  fiberG: number | null;
+  isAddedOil: boolean;
   source: string;
+  sourceRefId: string;
 }
 
 export interface ComputedMealBreakdown {
+  found: boolean;
   mealId: string;
   mealName: string;
+  status: RecipeStatus | 'unavailable';
   cookingMethod: string;
+  totalEstimatedIngredientWeightG: number;
   totalCookedWeightG: number;
+  cookedWeightLabel: string;
+  cookedWeightMeasured: boolean;
   servingDescription: string;
+  addedOilGrams: number;
   oilAssumptions: string;
   kcal: number;
   proteinG: number;
@@ -144,9 +199,83 @@ export interface ComputedMealBreakdown {
   estimationDisclaimer: string;
 }
 
+export interface UnavailableMealBreakdown {
+  found: false;
+  mealId: string;
+  status: 'unavailable';
+  message: string;
+}
+
+export interface CanjeeroBatchInput {
+  variant: CanjeeroVariant;
+  wholeWheatFlourGrams?: number | null;
+  refinedWheatFlourGrams?: number | null;
+  starterDryMaizeGrams?: number | null;
+  wetStarterGrams?: number | null;
+  batterWaterGrams?: number | null;
+  oilAddedGrams?: number | null;
+  pieceCount?: number | null;
+  finalCookedBatchWeightG?: number | null;
+  individualPieceWeightG?: number | null;
+  notes?: string;
+}
+
+export interface CanjeeroBatchResult {
+  recipeId: string;
+  variant: CanjeeroVariant;
+  status: RecipeStatus;
+  griddleOilGrams: number;
+  starterIncluded: boolean;
+  starterContainsWheat: false;
+  starterDryMaizeGrams: number | null;
+  starterWaterGrams: number | null;
+  batterWaterGrams: number;
+  totalFlourGrams: number;
+  totalRawSolidsGrams: number;
+  totalWaterGrams: number;
+  totalBatchKcal: number;
+  totalBatchProteinG: number;
+  totalBatchCarbsG: number;
+  totalBatchFatG: number;
+  totalBatchFiberG: number;
+  finalCookedBatchWeightG: number | null;
+  pieceCount: number | null;
+  perCookedGram: {
+    kcal: number;
+    proteinG: number;
+    carbsG: number;
+    fatG: number;
+    fiberG: number;
+  } | null;
+  perPiece: {
+    basis: 'equal_pieces' | 'measured_individual_weight';
+    pieceWeightG: number | null;
+    kcal: number;
+    proteinG: number;
+    carbsG: number;
+    fatG: number;
+    fiberG: number;
+  } | null;
+  ingredients: Array<{
+    foodId: string;
+    somaliName: string;
+    grams: number;
+    state: FoodState;
+    kcal: number;
+    proteinG: number;
+    carbsG: number;
+    fatG: number;
+    fiberG: number;
+    note: string;
+  }>;
+  assumptions: string[];
+  validationErrors: string[];
+}
+
 export interface ExerciseSafetyMetadata {
   key: string;
   name: string;
+  instructions: string;
   muscles: string[];
   equipment: string;
   setsReps: string;
@@ -158,21 +287,26 @@ export interface ExerciseSafetyMetadata {
   homeAlt: string;
   gymAlt: string;
   safetyLimit: string;
+  requiresClinicalClearanceFor: Array<'heart_condition' | 'back_pain' | 'knee_pain' | 'pregnancy' | 'postpartum'>;
   highIntensity?: boolean;
   highImpactKnee?: boolean;
   spinalLoadOrFlexion?: boolean;
   supineLatePregnancy?: boolean;
+  postpartumCoreStrain?: boolean;
 }
 
 // ---------------------------------------------------------------------------
-// 1. STRICT ADULT-ONLY (18+) COMPLETE DATE OF BIRTH VALIDATION
+// 1. STRICT ADULT-ONLY (18+) DOB & REQUIRED PROFILE FIELD VALIDATION
 // ---------------------------------------------------------------------------
 
 export function parseDobParts(
-  day: number | string | undefined,
-  month: number | string | undefined,
-  year: number | string | undefined,
+  day: number | string | undefined | null,
+  month: number | string | undefined | null,
+  year: number | string | undefined | null,
 ): string | null {
+  if (day === '' || day === null || day === undefined) return null;
+  if (month === '' || month === null || month === undefined) return null;
+  if (year === '' || year === null || year === undefined) return null;
   const dNum = Number(day);
   const mNum = Number(month);
   const yNum = Number(year);
@@ -264,6 +398,7 @@ export function isLegacyAdultBirthYear(
   birthYear: number | string | undefined | null,
   referenceDate: Date = new Date(),
 ): { valid: boolean; ageYears?: number; birthYear?: number } {
+  if (birthYear === '' || birthYear === null || birthYear === undefined) return { valid: false };
   const y = Number(birthYear);
   const refYear = referenceDate.getUTCFullYear();
   if (!Number.isInteger(y) || y < 1920 || y > refYear - 19) {
@@ -323,22 +458,51 @@ export function validateProfileAdultEligibility(
   };
 }
 
-// ---------------------------------------------------------------------------
-// 2. DETERMINISTIC ADULT CLINICAL & METABOLIC CALCULATIONS
-// ---------------------------------------------------------------------------
-
-export function normalizeGoal(raw: unknown): GoalType {
-  const g = String(raw || '').toLowerCase().trim();
-  if (g === 'dhimis' || g === 'murqo' || g === 'xoog' || g === 'kordhin' || g === 'caafimaad' || g === 'ilaalin') {
-    return g;
-  }
-  return 'dhimis';
+// Strict parsers: return null on missing, empty, or unrecognized inputs (NO silent defaults)
+export function normalizeGoal(raw: unknown): GoalType | null {
+  const g = String(raw ?? '').toLowerCase().trim();
+  if (!g) return null;
+  if (g === 'dhimis' || g === 'loss' || g === 'weight_loss') return 'dhimis';
+  if (g === 'murqo' || g === 'muscle') return 'murqo';
+  if (g === 'kordhin' || g === 'gain' || g === 'weight_gain') return 'kordhin';
+  if (g === 'xoog' || g === 'lean' || g === 'football' || g === 'footballer') return 'xoog';
+  if (g === 'caafimaad' || g === 'fitness' || g === 'female_tone') return 'caafimaad';
+  if (g === 'ilaalin' || g === 'maintain' || g === 'maintenance') return 'ilaalin';
+  return null;
 }
 
-export function normalizeGender(raw: unknown): AdultGender {
-  const g = String(raw || '').toLowerCase().trim();
+export function normalizeGender(raw: unknown): AdultGender | null {
+  const g = String(raw ?? '').toLowerCase().trim();
+  if (!g) return null;
   if (g === 'dumar' || g === 'female' || g === 'f') return 'dumar';
-  return 'rag';
+  if (g === 'rag' || g === 'male' || g === 'm') return 'rag';
+  return null;
+}
+
+export function normalizeActivityLevel(raw: unknown): ActivityKey | null {
+  const a = String(raw ?? '').toLowerCase().trim();
+  if (!a) return null;
+  if (a === 'sedentary') return 'sedentary';
+  if (a === 'light') return 'light';
+  if (a === 'moderate') return 'moderate';
+  if (a === 'active' || a === 'heavy' || a === 'very_active') return 'active';
+  return null;
+}
+
+export function parseStrictPositiveNumber(
+  raw: unknown,
+  minVal: number,
+  maxVal: number,
+  fieldLabel: string,
+): number {
+  if (raw === '' || raw === null || raw === undefined || typeof raw === 'boolean') {
+    throw new Error(`${fieldLabel} waa waajib — fadlan geli qiime sax ah (${minVal}–${maxVal}).`);
+  }
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0 || num < minVal || num > maxVal) {
+    throw new Error(`${fieldLabel} ma saxna — waa inuu u dhaxeeyaa ${minVal} ilaa ${maxVal}.`);
+  }
+  return num;
 }
 
 export function normalizeFemaleStatus(raw: unknown): FemaleStatusKey {
@@ -356,6 +520,12 @@ export function normalizeFemaleStatus(raw: unknown): FemaleStatusKey {
   ) {
     return fs;
   }
+  if (fs.startsWith('csection') || fs.startsWith('c-section') || fs.startsWith('c_section')) {
+    return 'csection';
+  }
+  if (fs.startsWith('postpartum')) {
+    return 'postpartum';
+  }
   return 'none';
 }
 
@@ -366,6 +536,10 @@ export function classifyAdultBmiSomali(bmi: number): string {
   return 'Cayil (Obesity Range — Qiyaas Guud)';
 }
 
+// ---------------------------------------------------------------------------
+// 2. DETERMINISTIC ADULT CLINICAL & METABOLIC CALCULATIONS (NO SILENT DEFAULTS)
+// ---------------------------------------------------------------------------
+
 export function calculateAdultMetrics(input: ClinicalMetricsInput): AdultClinicalMetrics {
   const ageCheck = validateProfileAdultEligibility(input, {
     allowLegacyBirthYear: Boolean(input.allowLegacyBirthYear),
@@ -375,10 +549,26 @@ export function calculateAdultMetrics(input: ClinicalMetricsInput): AdultClinica
   }
 
   const gender = normalizeGender(input.gender);
-  const rawWeight = Number(input.weightKg);
-  const rawHeight = Number(input.heightCm);
-  const weightKg = Number.isFinite(rawWeight) ? Math.min(250, Math.max(35, rawWeight)) : 75;
-  const heightCm = Number.isFinite(rawHeight) ? Math.min(230, Math.max(120, rawHeight)) : 170;
+  if (!gender) {
+    throw new Error('Jinsiga (rag ama dumar) waa waajib si loogu xisaabiyo Mifflin-St Jeor BMR.');
+  }
+
+  const weightKg = parseStrictPositiveNumber(input.weightKg, 35, 250, 'Miisaanka (kg)');
+  const heightCm = parseStrictPositiveNumber(input.heightCm, 120, 230, 'Dhererka (cm)');
+
+  const activityLevel = normalizeActivityLevel(input.activityLevel);
+  if (!activityLevel) {
+    throw new Error(
+      'Heerka dhaqdhaqaaqa (sedentary, light, moderate, ama active) waa waajib in si cad loo doorto.',
+    );
+  }
+
+  const goal = normalizeGoal(input.goal);
+  if (!goal) {
+    throw new Error(
+      'Yoolka (dhimis, murqo, xoog, kordhin, caafimaad, ama ilaalin) waa waajib in si cad loo doorto.',
+    );
+  }
 
   const actMap: Record<ActivityKey, number> = {
     sedentary: 1.2,
@@ -386,10 +576,9 @@ export function calculateAdultMetrics(input: ClinicalMetricsInput): AdultClinica
     moderate: 1.55,
     active: 1.725,
   };
-  const rawAct = String(input.activityLevel || 'light').toLowerCase().trim() as ActivityKey;
-  const multiplier = actMap[rawAct] || 1.375;
+  const multiplier = actMap[activityLevel];
 
-  // Mifflin-St Jeor Adult BMR
+  // Mifflin-St Jeor Adult BMR (planning estimate only)
   const bmr = Math.round(
     10 * weightKg + 6.25 * heightCm - 5 * ageCheck.ageYears + (gender === 'rag' ? 5 : -161),
   );
@@ -398,7 +587,6 @@ export function calculateAdultMetrics(input: ClinicalMetricsInput): AdultClinica
   const bmiRaw = weightKg / Math.pow(heightCm / 100, 2);
   const bmi = Math.round(bmiRaw * 10) / 10;
 
-  const goal = normalizeGoal(input.goal);
   const femaleStatus = gender === 'dumar' ? normalizeFemaleStatus(input.femaleStatus) : 'none';
   const barriers = Array.isArray(input.barriers) ? input.barriers.map((b) => String(b).toLowerCase()) : [];
 
@@ -419,7 +607,7 @@ export function calculateAdultMetrics(input: ClinicalMetricsInput): AdultClinica
 
   if (isPregnant) {
     requiresProfessionalReview = true;
-    // Evidence-based conservative non-deficit allowances (IOM/ACOG guidance ranges, not diagnostic prescriptions)
+    // Conservative non-deficit maternal estimate (never automatic weight-loss deficit)
     const extraKcal =
       femaleStatus === 'pregnant_t1'
         ? 0
@@ -434,7 +622,6 @@ export function calculateAdultMetrics(input: ClinicalMetricsInput): AdultClinica
     );
   } else if (isBreastfeeding) {
     requiresProfessionalReview = true;
-    // Conservative lactation allowance (typically ~330-400 kcal above pre-pregnancy baseline; no deficit plan)
     const extraLactation = femaleStatus === 'breastfeeding_6_plus' ? 250 : 330;
     targetCalories = Math.max(1800, tdee + extraLactation);
     clinicalNotices.push(
@@ -442,7 +629,6 @@ export function calculateAdultMetrics(input: ClinicalMetricsInput): AdultClinica
     );
   } else if (isPostpartum) {
     requiresProfessionalReview = true;
-    // Recovery first; no aggressive deficit
     targetCalories = Math.max(1650, goal === 'dhimis' ? tdee - 200 : tdee);
     clinicalNotices.push(
       'Dhalmada Kadib / Qalliinka C-Section: Ujeeddadu waa soo-kabasho tartiib ah; jimicsiga iyo cuntada ha noqon kuwo adag iyadoo aan dhakhtar lagala tashan.',
@@ -466,6 +652,13 @@ export function calculateAdultMetrics(input: ClinicalMetricsInput): AdultClinica
     requiresProfessionalReview = true;
     clinicalNotices.push(
       'Xaalad Caafimaad (Wadnaha / Sonkorta): Qiyaasahan waa hagitaan guud oo keliya. Ha beddelin daawadaada adigoon la tashan dhakhtar.',
+    );
+  }
+
+  if (barriers.includes('back_pain') || barriers.includes('knee_pain')) {
+    requiresProfessionalReview = true;
+    clinicalNotices.push(
+      'Xanuunka Dhabarka ama Jilbaha: Haddii xanuunku daran yahay ama socdo, fadlan la tasho dhakhtar ama physiotherapist ka hor intaadan jimicsi bilaabin.',
     );
   }
 
@@ -499,6 +692,8 @@ export function calculateAdultMetrics(input: ClinicalMetricsInput): AdultClinica
     gender,
     weightKg,
     heightCm,
+    activityLevel,
+    goal,
     bmi,
     bmiCategorySomali: classifyAdultBmiSomali(bmi),
     bmr,
@@ -521,169 +716,94 @@ export function calculateAdultMetrics(input: ClinicalMetricsInput): AdultClinica
 }
 
 // ---------------------------------------------------------------------------
-// 3. EVIDENCE-BASED SOMALI FOOD COMPOSITION & RECIPE BREAKDOWN
+// 3. SEPARATED SOMALI FOOD COMPOSITION: RAW, COOKED, STARTER & RECIPES
 // ---------------------------------------------------------------------------
 
-export const SOMALI_FOOD_COMPOSITION: Record<string, SomaliFoodComposition> = {
-  canjeero: {
-    id: 'canjeero',
-    name: 'Canjeero (Sorghum/Wheat Fermented Flatbread)',
-    group: 'Canjeero',
-    state: 'cooked',
-    kcalPer100g: 176,
-    proteinPer100g: 5.1,
-    carbsPer100g: 35.8,
-    fatPer100g: 1.4,
-    fiberPer100g: 2.3,
-    source: 'FAO-INFOODS / East African FCT sorghum-wheat flatbread estimate',
-    householdNote: '1 xabbo oo dhexdhexaad ah ~60–75g; qoysasku way ku kala duwan yihiin saamiga burka iyo hadhuudhka.',
+export const RAW_INGREDIENTS: Record<string, FoodCompositionRecord> = {
+  whole_wheat_flour_raw: {
+    id: 'whole_wheat_flour_raw',
+    somaliName: 'Bur Qamadi Dhan (Whole-Wheat, cayriin)',
+    englishName: 'Whole-Wheat Flour, dry/raw',
+    group: 'Flour',
+    state: 'raw',
+    kcalPer100g: 340,
+    proteinPer100g: 13.2,
+    carbsPer100g: 72.0,
+    fatPer100g: 2.5,
+    fiberPer100g: 10.7,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 169720 (Wheat flour, whole-grain)',
+    preparationMethod: 'Dry raw flour before mixing with water and starter',
+    uncertaintyNote: 'Moisture & milling extraction vary across Somali local mills.',
   },
-  rooti: {
-    id: 'rooti',
-    name: 'Rooti (Whole/Mixed Wheat Bread)',
-    group: 'Rooti',
-    state: 'cooked',
-    kcalPer100g: 252,
-    proteinPer100g: 9.0,
-    carbsPer100g: 46.5,
-    fatPer100g: 3.1,
-    fiberPer100g: 4.2,
-    source: 'USDA FoodData Central (Wheat Bread)',
-    householdNote: '1 jeex oo Rooti ah ~35–45g; rootiga cad wuxuu leeyahay fiber ka yar rootiga hadhuudhka/buunshaha.',
+  white_wheat_flour_raw: {
+    id: 'white_wheat_flour_raw',
+    somaliName: 'Bur Cad (Refined Wheat Flour, cayriin)',
+    englishName: 'All-Purpose White Wheat Flour, dry/raw',
+    group: 'Flour',
+    state: 'raw',
+    kcalPer100g: 364,
+    proteinPer100g: 10.3,
+    carbsPer100g: 76.3,
+    fatPer100g: 1.0,
+    fiberPer100g: 2.7,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 169761 (Wheat flour, white, all-purpose)',
+    preparationMethod: 'Dry raw refined flour before batter mixing',
+    uncertaintyNote: 'Enrichment varies by brand; values represent unenriched/standard flour.',
   },
-  fuul: {
-    id: 'fuul',
-    name: 'Fuul (Cooked Fava Beans)',
-    group: 'Fuul',
-    state: 'cooked',
-    kcalPer100g: 110,
-    proteinPer100g: 7.6,
-    carbsPer100g: 19.7,
-    fatPer100g: 0.4,
-    fiberPer100g: 5.4,
-    source: 'USDA FDC (Broadbeans / Fava beans, cooked, boiled)',
-    householdNote: '1 koob oo fuul karsan ~170g (saliidda lagu daro waxaa loo xisaabiyay gaar).',
-  },
-  digir: {
-    id: 'digir',
-    name: 'Digir (Cooked Red Kidney / Cowpeas)',
-    group: 'Digir',
-    state: 'cooked',
-    kcalPer100g: 127,
-    proteinPer100g: 8.7,
-    carbsPer100g: 22.8,
-    fatPer100g: 0.5,
-    fiberPer100g: 6.4,
-    source: 'USDA FDC (Kidney/Common Beans, boiled)',
-    householdNote: '1 koob oo digir karsan ~175g; cambuulo iyo digirta saliidda badan lagu daro kaloorigu waa kordhaa.',
-  },
-  bariis: {
-    id: 'bariis',
-    name: 'Bariis (Cooked White Basmati Rice, plain boiled)',
-    group: 'Bariis',
-    state: 'cooked',
-    kcalPer100g: 130,
-    proteinPer100g: 2.7,
-    carbsPer100g: 28.2,
-    fatPer100g: 0.3,
-    fiberPer100g: 0.4,
-    source: 'USDA FDC (White Rice, long-grain, cooked)',
-    householdNote: 'Bariiska Soomaaliga ee xawaashka & saliidda leh kaloorigiisu wuu ka badan yahay bariiska cad; saliidda waxaa loo daray gaar.',
-  },
-  baasto: {
-    id: 'baasto',
-    name: 'Baasto (Cooked Enriched Spaghetti)',
-    group: 'Baasto',
-    state: 'cooked',
-    kcalPer100g: 158,
-    proteinPer100g: 5.8,
-    carbsPer100g: 30.9,
-    fatPer100g: 0.9,
-    fiberPer100g: 1.8,
-    source: 'USDA FDC (Pasta / Spaghetti, cooked)',
-    householdNote: '100g baasto qallalan waxay noqotaa ~220–240g markii la kariyo.',
-  },
-  hilib: {
-    id: 'hilib',
-    name: 'Hilib Ari/Lo’ (Cooked Lean Beef/Goat, stewed)',
-    group: 'Hilib',
-    state: 'cooked',
-    kcalPer100g: 215,
-    proteinPer100g: 27.5,
-    carbsPer100g: 0.0,
-    fatPer100g: 11.2,
-    fiberPer100g: 0.0,
-    source: 'USDA FDC (Lean Beef/Goat, braised/cooked)',
-    householdNote: 'Hilibka baruurta leh wuxuu yeelan karaa 260–320 kcal/100g; qiimahan waa hilib aan baruur badnayn.',
-  },
-  digaag: {
-    id: 'digaag',
-    name: 'Digaag (Cooked Skinless Chicken Breast/Thigh Mix)',
-    group: 'Digaag',
-    state: 'cooked',
-    kcalPer100g: 165,
-    proteinPer100g: 31.0,
-    carbsPer100g: 0.0,
+  ground_maize_raw: {
+    id: 'ground_maize_raw',
+    somaliName: 'Galley La Shiiday (Ground Maize Flour, cayriin)',
+    englishName: 'Whole-Grain Cornmeal / Ground Maize, dry/raw',
+    group: 'Starter',
+    state: 'raw',
+    kcalPer100g: 362,
+    proteinPer100g: 8.1,
+    carbsPer100g: 76.9,
     fatPer100g: 3.6,
-    fiberPer100g: 0.0,
-    source: 'USDA FDC (Chicken breast, roasted, skinless)',
-    householdNote: 'Haddii maqaar iyo saliid dheeri ah lagu shiilo, dufanku wuxuu kordhaa ~5–9g/100g.',
+    fiberPer100g: 7.3,
+    dataSource: 'USDA FoodData Central / FAO-INFOODS',
+    sourceRefId: 'FDC 170288 (Cornmeal, whole-grain, yellow)',
+    preparationMethod: 'Machine-ground maize used dry-equivalent in fermented maize-water starter',
+    uncertaintyNote: 'White vs yellow maize varieties and sifting alter fibre slightly.',
   },
-  kalluun: {
-    id: 'kalluun',
-    name: 'Kalluun (Cooked Tuna / Kingfish, grilled/baked)',
-    group: 'Kalluun',
-    state: 'cooked',
-    kcalPer100g: 144,
-    proteinPer100g: 28.0,
-    carbsPer100g: 0.0,
-    fatPer100g: 3.2,
-    fiberPer100g: 0.0,
-    source: 'USDA FDC / FAO Marine Fish FCT (Grilled lean marine fish)',
-    householdNote: 'Kalluunka la shiilo (deep-fried) saliidda uu nuugo awgeed wuu ka kaloori badan yahay kan la dubo.',
+  water_zero_kcal: {
+    id: 'water_zero_kcal',
+    somaliName: 'Biyo Nadiif Ah',
+    englishName: 'Water (starter & batter hydration)',
+    group: 'Water',
+    state: 'raw',
+    kcalPer100g: 0,
+    proteinPer100g: 0,
+    carbsPer100g: 0,
+    fatPer100g: 0,
+    fiberPer100g: 0,
+    dataSource: 'Standard composition',
+    sourceRefId: 'WATER-0',
+    preparationMethod: 'Used in fermented starter and batter hydration',
+    uncertaintyNote: 'Water contributes zero calories and zero macronutrients.',
   },
-  ukun: {
-    id: 'ukun',
-    name: 'Ukun (Whole Cooked Egg)',
-    group: 'Ukun',
-    state: 'cooked',
-    kcalPer100g: 147,
-    proteinPer100g: 12.6,
-    carbsPer100g: 1.1,
-    fatPer100g: 9.9,
-    fiberPer100g: 0.0,
-    source: 'USDA FDC (Whole Egg, cooked/boiled)',
-    householdNote: '1 xabbo oo ukun ah (miisaanka qolofta la’aan) ~50g (~74 kcal, 6.3g protein).',
+  saliid_cooking_raw: {
+    id: 'saliid_cooking_raw',
+    somaliName: 'Saliid Cunto / Saytuun',
+    englishName: 'Vegetable / Olive Cooking Oil',
+    group: 'Saliid',
+    state: 'raw',
+    kcalPer100g: 884,
+    proteinPer100g: 0,
+    carbsPer100g: 0,
+    fatPer100g: 100.0,
+    fiberPer100g: 0,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 171413 (Oil, olive/vegetable)',
+    preparationMethod: 'Measured separately and added during cooking (0g on owner Canjeero griddle)',
+    uncertaintyNote: '1 tsp ≈ 4.5g (~40 kcal); 1 tbsp ≈ 13.5g (~119 kcal).',
   },
-  caano: {
-    id: 'caano',
-    name: 'Caano (Whole Milk / Fresh Milk)',
-    group: 'Caano',
-    state: 'cooked',
-    kcalPer100g: 61,
-    proteinPer100g: 3.2,
-    carbsPer100g: 4.8,
-    fatPer100g: 3.3,
-    fiberPer100g: 0.0,
-    source: 'USDA FDC (Whole Milk 3.25%)',
-    householdNote: '1 koob (240ml) ≈ 244g (~149 kcal); caanaha geela waxay leeyihiin ~50–62 kcal/100g iyadoo ku xiran xilliga.',
-  },
-  boorash: {
-    id: 'boorash',
-    name: 'Boorash / Oats (Cooked Oat Porridge in water)',
-    group: 'Boorash',
-    state: 'cooked',
-    kcalPer100g: 71,
-    proteinPer100g: 2.5,
-    carbsPer100g: 12.0,
-    fatPer100g: 1.5,
-    fiberPer100g: 1.7,
-    source: 'USDA FDC (Oatmeal, cooked with water)',
-    householdNote: 'Boorash caano iyo sonkor lagu kariyo kaloorigiisu wuu kordhaa; caanaha iyo saliidda/subagga gaar u xisaabi.',
-  },
-  khudaar: {
-    id: 'khudaar',
-    name: 'Khudaar Isku-dhafan (Salad, Tomato, Onion, Spinach)',
+  khudaar_mixed_raw: {
+    id: 'khudaar_mixed_raw',
+    somaliName: 'Khudaar Cusub (Yaanyo, Basal, Ansalaato)',
+    englishName: 'Mixed Fresh Salad Vegetables, raw',
     group: 'Khudaar',
     state: 'raw',
     kcalPer100g: 24,
@@ -691,12 +811,15 @@ export const SOMALI_FOOD_COMPOSITION: Record<string, SomaliFoodComposition> = {
     carbsPer100g: 4.5,
     fatPer100g: 0.2,
     fiberPer100g: 2.1,
-    source: 'USDA FDC (Mixed fresh vegetables)',
-    householdNote: '1 saxan yar oo ansalaato/khudaar ah ~120–150g.',
+    dataSource: 'USDA FoodData Central (composite)',
+    sourceRefId: 'FDC composite: tomato/onion/lettuce',
+    preparationMethod: 'Washed and sliced fresh/raw side salad',
+    uncertaintyNote: 'Exact macro mix depends on proportion of tomato, onion, cabbage, cucumber.',
   },
-  miro: {
-    id: 'miro',
-    name: 'Miro (Moos/Babaay/Cambe Isku-dhafan)',
+  miro_mixed_raw: {
+    id: 'miro_mixed_raw',
+    somaliName: 'Miro (Moos / Babaay / Cambe)',
+    englishName: 'Fresh Tropical Fruit Composite (raw)',
     group: 'Miro',
     state: 'raw',
     kcalPer100g: 68,
@@ -704,124 +827,730 @@ export const SOMALI_FOOD_COMPOSITION: Record<string, SomaliFoodComposition> = {
     carbsPer100g: 17.2,
     fatPer100g: 0.3,
     fiberPer100g: 2.2,
-    source: 'USDA FDC (Banana/Papaya/Mango average)',
-    householdNote: '1 moos yar ~100g; 1 jeex babaay ah ~140g.',
-  },
-  saliid: {
-    id: 'saliid',
-    name: 'Saliid Saytuun/Cunto (Cooking Oil)',
-    group: 'Saliid',
-    state: 'raw',
-    kcalPer100g: 884,
-    proteinPer100g: 0.0,
-    carbsPer100g: 0.0,
-    fatPer100g: 100.0,
-    fiberPer100g: 0.0,
-    source: 'USDA FDC (Vegetable / Olive Oil)',
-    householdNote: '1 qaaddo yar (tsp) ≈ 4.5g (~40 kcal); 1 qaaddo weyn (tbsp) ≈ 13.5g (~119 kcal).',
-  },
-  suugo: {
-    id: 'suugo',
-    name: 'Suugo Yaanyo & Basal (Light Tomato-Onion Sauce)',
-    group: 'Suugo',
-    state: 'cooked',
-    kcalPer100g: 48,
-    proteinPer100g: 1.5,
-    carbsPer100g: 7.4,
-    fatPer100g: 1.4,
-    fiberPer100g: 1.6,
-    source: 'Calculated home recipe (tomatoes, onions, garlic, minimal oil)',
-    householdNote: 'Suugada Soomaaliga kaloorigeedu wuxuu ku xiran yahay qiyaasta saliidda lagu shiilo.',
+    dataSource: 'USDA FoodData Central (composite)',
+    sourceRefId: 'FDC composite: banana/papaya/mango',
+    preparationMethod: 'Fresh edible portion without peel',
+    uncertaintyNote: 'Banana (~89 kcal/100g) is denser than papaya (~43 kcal/100g).',
   },
 };
 
+export const COOKED_INGREDIENTS: Record<string, FoodCompositionRecord> = {
+  rooti_wheat_cooked: {
+    id: 'rooti_wheat_cooked',
+    somaliName: 'Rooti Qamadi (duban)',
+    englishName: 'Wheat Bread, baked',
+    group: 'Rooti',
+    state: 'cooked',
+    kcalPer100g: 252,
+    proteinPer100g: 9.0,
+    carbsPer100g: 46.5,
+    fatPer100g: 3.1,
+    fiberPer100g: 4.2,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 172686 (Bread, wheat)',
+    preparationMethod: 'Baked loaf/roll',
+    uncertaintyNote: 'Local bakery oil/sugar recipes vary; white bread has less fibre (~2.7g/100g).',
+  },
+  fuul_fava_cooked: {
+    id: 'fuul_fava_cooked',
+    somaliName: 'Fuul Karsan (saliid la’aan)',
+    englishName: 'Fava / Broad Beans, boiled',
+    group: 'Fuul',
+    state: 'cooked',
+    kcalPer100g: 110,
+    proteinPer100g: 7.6,
+    carbsPer100g: 19.7,
+    fatPer100g: 0.4,
+    fiberPer100g: 5.4,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 175199 (Broadbeans, mature, cooked, boiled)',
+    preparationMethod: 'Boiled without added oil (oil tracked separately)',
+    uncertaintyNote: 'Household mash thickness & water content affect weight per cup.',
+  },
+  digir_kidney_cooked: {
+    id: 'digir_kidney_cooked',
+    somaliName: 'Digir Cas Karsan (saliid la’aan)',
+    englishName: 'Red Kidney / Common Beans, boiled',
+    group: 'Digir',
+    state: 'cooked',
+    kcalPer100g: 127,
+    proteinPer100g: 8.7,
+    carbsPer100g: 22.8,
+    fatPer100g: 0.5,
+    fiberPer100g: 6.4,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 173740 (Beans, kidney, red, boiled)',
+    preparationMethod: 'Boiled plain without oil',
+    uncertaintyNote: 'Cowpeas (digir cad) differ slightly (~116 kcal/100g cooked).',
+  },
+  cambuulo_cooked: {
+    id: 'cambuulo_cooked',
+    somaliName: 'Cambuulo (Digir & Galley Karsan, saliid/sonkor la’aan)',
+    englishName: 'Cooked Beans & Whole Maize Mix (Cambuulo base)',
+    group: 'Cambuulo',
+    state: 'cooked',
+    kcalPer100g: 118,
+    proteinPer100g: 5.6,
+    carbsPer100g: 22.4,
+    fatPer100g: 0.9,
+    fiberPer100g: 5.1,
+    dataSource: 'Calculated composite (USDA FDC kidney beans + boiled maize kernels)',
+    sourceRefId: 'CALC-CAMBUULO-50-50',
+    preparationMethod: 'Plain boiled ~50% beans / ~50% maize kernels (oil & sugar counted separately)',
+    uncertaintyNote: 'Traditional serving often adds ghee/sesame oil and sugar, increasing kcal sharply.',
+  },
+  misir_lentils_cooked: {
+    id: 'misir_lentils_cooked',
+    somaliName: 'Misir Karsan (Lentils, saliid la’aan)',
+    englishName: 'Brown/Red Lentils, boiled',
+    group: 'Misir',
+    state: 'cooked',
+    kcalPer100g: 116,
+    proteinPer100g: 9.0,
+    carbsPer100g: 20.1,
+    fatPer100g: 0.4,
+    fiberPer100g: 7.9,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 172421 (Lentils, mature seeds, cooked, boiled)',
+    preparationMethod: 'Boiled without added oil',
+    uncertaintyNote: 'Soup consistency varies by water ratio; oil is logged separately.',
+  },
+  bariis_basmati_cooked: {
+    id: 'bariis_basmati_cooked',
+    somaliName: 'Bariis Basmati Cad Karsan (saliid la’aan)',
+    englishName: 'White Long-Grain / Basmati Rice, boiled',
+    group: 'Bariis',
+    state: 'cooked',
+    kcalPer100g: 130,
+    proteinPer100g: 2.7,
+    carbsPer100g: 28.2,
+    fatPer100g: 0.3,
+    fiberPer100g: 0.4,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 168878 (Rice, white, long-grain, cooked)',
+    preparationMethod: 'Plain steamed/boiled (spices negligible; oil tracked separately)',
+    uncertaintyNote: 'Somali Bariis Iskukaris cooked in oil/fat has significantly higher calories per 100g.',
+  },
+  baasto_spaghetti_cooked: {
+    id: 'baasto_spaghetti_cooked',
+    somaliName: 'Baasto / Spaghetti Karsan (saliid la’aan)',
+    englishName: 'Spaghetti / Pasta, cooked',
+    group: 'Baasto',
+    state: 'cooked',
+    kcalPer100g: 158,
+    proteinPer100g: 5.8,
+    carbsPer100g: 30.9,
+    fatPer100g: 0.9,
+    fiberPer100g: 1.8,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 169737 (Pasta, cooked, unenriched)',
+    preparationMethod: 'Boiled in water (100g dry ≈ 220–240g cooked)',
+    uncertaintyNote: 'Sauce and frying oil must be accounted for separately.',
+  },
+  hilib_ari_cooked: {
+    id: 'hilib_ari_cooked',
+    somaliName: 'Hilib Ari (baruur yar, karsan)',
+    englishName: 'Goat Meat, cooked/roasted/braised',
+    group: 'Hilib ari',
+    state: 'cooked',
+    kcalPer100g: 143,
+    proteinPer100g: 27.1,
+    carbsPer100g: 0.0,
+    fatPer100g: 3.0,
+    fiberPer100g: 0.0,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 173869 (Game meat, goat, cooked, roasted)',
+    preparationMethod: 'Trimmed lean goat meat, braised or roasted without extra oil',
+    uncertaintyNote: 'Untrimmed goat cuts or fried Somali suqaar contain more fat/oil.',
+  },
+  hilib_lo_cooked: {
+    id: 'hilib_lo_cooked',
+    somaliName: 'Hilib Lo’ (baruur yar, karsan)',
+    englishName: 'Lean Beef, braised/cooked',
+    group: 'Hilib lo’',
+    state: 'cooked',
+    kcalPer100g: 215,
+    proteinPer100g: 27.5,
+    carbsPer100g: 0.0,
+    fatPer100g: 11.2,
+    fiberPer100g: 0.0,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 174036 (Beef, lean, braised/cooked avg)',
+    preparationMethod: 'Stewed/braised beef (distinct from leaner goat meat)',
+    uncertaintyNote: 'Fatty cuts can reach 260–320 kcal/100g cooked.',
+  },
+  digaag_skinless_cooked: {
+    id: 'digaag_skinless_cooked',
+    somaliName: 'Digaag (maqaar la’aan, duban)',
+    englishName: 'Chicken Breast, roasted, skinless',
+    group: 'Digaag',
+    state: 'cooked',
+    kcalPer100g: 165,
+    proteinPer100g: 31.0,
+    carbsPer100g: 0.0,
+    fatPer100g: 3.6,
+    fiberPer100g: 0.0,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 171477 (Chicken, breast, meat only, roasted)',
+    preparationMethod: 'Roasted/grilled without skin (oil tracked separately)',
+    uncertaintyNote: 'Skin-on thighs or fried chicken have higher fat and energy density.',
+  },
+  kalluun_grilled_cooked: {
+    id: 'kalluun_grilled_cooked',
+    somaliName: 'Kalluun Duban (baruur yar)',
+    englishName: 'Marine Fish / Tuna / Kingfish, grilled/baked',
+    group: 'Kalluun',
+    state: 'cooked',
+    kcalPer100g: 144,
+    proteinPer100g: 28.0,
+    carbsPer100g: 0.0,
+    fatPer100g: 3.2,
+    fiberPer100g: 0.0,
+    dataSource: 'USDA FoodData Central / FAO Marine FCT',
+    sourceRefId: 'FDC 175159 / FAO Fish avg',
+    preparationMethod: 'Grilled or oven-baked edible flesh (deep-frying adds absorbed oil)',
+    uncertaintyNote: 'Species varies across Somali coastal catch (kingfish, tuna, grouper).',
+  },
+  ukun_boiled_cooked: {
+    id: 'ukun_boiled_cooked',
+    somaliName: 'Ukun La Kariyey (qolofta la’aan)',
+    englishName: 'Whole Chicken Egg, boiled/cooked',
+    group: 'Ukun',
+    state: 'cooked',
+    kcalPer100g: 147,
+    proteinPer100g: 12.6,
+    carbsPer100g: 1.1,
+    fatPer100g: 9.9,
+    fiberPer100g: 0.0,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 173424 (Egg, whole, cooked, hard-boiled)',
+    preparationMethod: 'Boiled edible egg (~50g per medium egg)',
+    uncertaintyNote: 'Pan-frying adds oil calories which must be tracked separately.',
+  },
+  caano_whole_fresh: {
+    id: 'caano_whole_fresh',
+    somaliName: 'Caano Lo’ / Caano Cusub (3.25% dufan)',
+    englishName: 'Whole Milk (fluid)',
+    group: 'Caano',
+    state: 'cooked',
+    kcalPer100g: 61,
+    proteinPer100g: 3.2,
+    carbsPer100g: 4.8,
+    fatPer100g: 3.3,
+    fiberPer100g: 0.0,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 171265 (Milk, whole, 3.25% milkfat)',
+    preparationMethod: 'Pasteurized/boiled liquid milk (1 cup 240ml ≈ 244g)',
+    uncertaintyNote: 'Camel milk ranges ~50–62 kcal/100g seasonally.',
+  },
+  boorash_water_cooked: {
+    id: 'boorash_water_cooked',
+    somaliName: 'Boorash / Oats Biyo Lagu Kariyey',
+    englishName: 'Oatmeal Porridge, cooked with water',
+    group: 'Boorash',
+    state: 'cooked',
+    kcalPer100g: 71,
+    proteinPer100g: 2.5,
+    carbsPer100g: 12.0,
+    fatPer100g: 1.5,
+    fiberPer100g: 1.7,
+    dataSource: 'USDA FoodData Central',
+    sourceRefId: 'FDC 173905 (Oats, regular/quick, cooked with water)',
+    preparationMethod: 'Simmered in water without sugar or milk (milk tracked separately)',
+    uncertaintyNote: 'Porridge cooked with milk/sugar/ghee has higher calories.',
+  },
+  suugo_tomato_onion_cooked: {
+    id: 'suugo_tomato_onion_cooked',
+    somaliName: 'Suugo Yaanyo & Basal (saliid la’aan/yar)',
+    englishName: 'Light Tomato-Onion Sauce base',
+    group: 'Suugo',
+    state: 'cooked',
+    kcalPer100g: 36,
+    proteinPer100g: 1.3,
+    carbsPer100g: 7.4,
+    fatPer100g: 0.2,
+    fiberPer100g: 1.6,
+    dataSource: 'Calculated base recipe (tomato, onion, garlic; oil tracked separately)',
+    sourceRefId: 'CALC-SUUGO-BASE',
+    preparationMethod: 'Simmered tomatoes, onions, garlic, herbs (cooking oil NOT hidden here)',
+    uncertaintyNote: 'Adding 1 tbsp cooking oil increases sauce energy by ~119 kcal.',
+  },
+};
+
+export const FERMENTED_STARTERS: Record<'maize_water_starter', FermentedStarterRecord> = {
+  maize_water_starter: {
+    id: 'maize_water_starter',
+    somaliName: 'Khamiirka Galley & Biyo (Starter)',
+    englishName: 'Fermented Ground-Maize & Water Starter (No Wheat)',
+    dryIngredientId: 'ground_maize_raw',
+    liquidIngredientId: 'water_zero_kcal',
+    containsWheatFlour: false,
+    fermentationMethod:
+      'Machine-ground maize (galley la shiiday) mixed with water only and left to ferment as starter; NO wheat flour is added to the starter.',
+    dryMatterNote:
+      'Nutrition counts dry ground-maize solids EXACTLY ONCE; starter water adds 0 kcal. Do not double-count starter maize as fresh flour.',
+    uncertaintyNote:
+      'Minor fermentation losses (CO2/organic acids) are not lab-measured; values assume negligible calorie loss vs dry maize input.',
+  },
+};
+
+// Unified flat map keyed by canonical IDs (plus backward-compatible aliases for non-generic foods)
+export const SOMALI_FOOD_COMPOSITION: Record<string, FoodCompositionRecord> = {
+  ...RAW_INGREDIENTS,
+  ...COOKED_INGREDIENTS,
+  // Backward-compatible aliases pointing to distinct records (no generic canjeero substitution!)
+  rooti: COOKED_INGREDIENTS.rooti_wheat_cooked,
+  fuul: COOKED_INGREDIENTS.fuul_fava_cooked,
+  digir: COOKED_INGREDIENTS.digir_kidney_cooked,
+  bariis: COOKED_INGREDIENTS.bariis_basmati_cooked,
+  baasto: COOKED_INGREDIENTS.baasto_spaghetti_cooked,
+  hilib_ari: COOKED_INGREDIENTS.hilib_ari_cooked,
+  hilib_lo: COOKED_INGREDIENTS.hilib_lo_cooked,
+  hilib: COOKED_INGREDIENTS.hilib_lo_cooked,
+  digaag: COOKED_INGREDIENTS.digaag_skinless_cooked,
+  kalluun: COOKED_INGREDIENTS.kalluun_grilled_cooked,
+  ukun: COOKED_INGREDIENTS.ukun_boiled_cooked,
+  caano: COOKED_INGREDIENTS.caano_whole_fresh,
+  boorash: COOKED_INGREDIENTS.boorash_water_cooked,
+  khudaar: RAW_INGREDIENTS.khudaar_mixed_raw,
+  miro: RAW_INGREDIENTS.miro_mixed_raw,
+  saliid: RAW_INGREDIENTS.saliid_cooking_raw,
+  suugo: COOKED_INGREDIENTS.suugo_tomato_onion_cooked,
+};
+
+// ---------------------------------------------------------------------------
+// 4. DEDICATED SOMALI CANJEERO BATCH & SERVING CALCULATOR (NO GRIDDLE OIL)
+// ---------------------------------------------------------------------------
+
+export function calculateCanjeeroBatch(input: CanjeeroBatchInput): CanjeeroBatchResult {
+  const errors: string[] = [];
+  const assumptions: string[] = [];
+
+  const wwG = Number(input.wholeWheatFlourGrams ?? 0);
+  const rfG = Number(input.refinedWheatFlourGrams ?? 0);
+  const oilG = Number(input.oilAddedGrams ?? 0);
+  const batterWaterG = Number(input.batterWaterGrams ?? 0);
+
+  if (!Number.isFinite(wwG) || wwG < 0) errors.push('Whole-wheat flour grams cannot be negative.');
+  if (!Number.isFinite(rfG) || rfG < 0) errors.push('Refined white-wheat flour grams cannot be negative.');
+  if (!Number.isFinite(oilG) || oilG < 0) errors.push('Added oil grams cannot be negative.');
+  if (!Number.isFinite(batterWaterG) || batterWaterG < 0) errors.push('Batter water grams cannot be negative.');
+
+  const totalFlourGrams = Math.max(0, wwG) + Math.max(0, rfG);
+  if (totalFlourGrams <= 0) {
+    errors.push('Fadlan geli miisaanka burka (whole-wheat iyo/ama bur cad).');
+  }
+
+  // Starter dry-matter accounting (NEVER double-count maize, NEVER add water kcal, NEVER invent missing dry eq.)
+  const hasWetStarter =
+    input.wetStarterGrams !== undefined && input.wetStarterGrams !== null && Number(input.wetStarterGrams) > 0;
+  const hasDryMaize =
+    input.starterDryMaizeGrams !== undefined &&
+    input.starterDryMaizeGrams !== null &&
+    Number(input.starterDryMaizeGrams) >= 0;
+
+  let starterDryMaizeGrams: number | null = null;
+  let starterWaterGrams: number | null = null;
+  let isProvisional = false;
+
+  if (hasWetStarter && !hasDryMaize) {
+    isProvisional = true;
+    assumptions.push(
+      'Khamiirka qoyan (wet starter) waa la qoray laakiin miisaanka galleyga qallalan (dry ground-maize equivalent) lama cabbirin — cunto-karintani waa provisional.',
+    );
+  } else if (hasDryMaize) {
+    const dryM = Number(input.starterDryMaizeGrams);
+    if (!Number.isFinite(dryM) || dryM < 0) {
+      errors.push('Starter dry maize grams cannot be negative.');
+    } else if (hasWetStarter) {
+      const wetS = Number(input.wetStarterGrams);
+      if (wetS < dryM) {
+        errors.push('Miisaanka khamiirka qoyan (wet starter) kama yaraan karo galleyga qallalan ee ku jira.');
+      } else {
+        starterDryMaizeGrams = dryM;
+        starterWaterGrams = Math.round((wetS - dryM) * 10) / 10;
+      }
+    } else {
+      starterDryMaizeGrams = dryM;
+      starterWaterGrams = 0;
+    }
+  }
+
+  const ingredients: CanjeeroBatchResult['ingredients'] = [];
+  let totalKcal = 0;
+  let totalP = 0;
+  let totalC = 0;
+  let totalF = 0;
+  let totalFib = 0;
+
+  const pushIng = (rec: FoodCompositionRecord, grams: number, note: string) => {
+    if (grams <= 0) return;
+    const factor = grams / 100;
+    const kcal = Math.round(rec.kcalPer100g * factor * 10) / 10;
+    const p = Math.round(rec.proteinPer100g * factor * 10) / 10;
+    const c = Math.round(rec.carbsPer100g * factor * 10) / 10;
+    const f = Math.round(rec.fatPer100g * factor * 10) / 10;
+    const fib = Math.round((rec.fiberPer100g ?? 0) * factor * 10) / 10;
+    totalKcal += kcal;
+    totalP += p;
+    totalC += c;
+    totalF += f;
+    totalFib += fib;
+    ingredients.push({
+      foodId: rec.id,
+      somaliName: rec.somaliName,
+      grams: Math.round(grams * 10) / 10,
+      state: rec.state,
+      kcal,
+      proteinG: p,
+      carbsG: c,
+      fatG: f,
+      fiberG: fib,
+      note,
+    });
+  };
+
+  if (wwG > 0) pushIng(RAW_INGREDIENTS.whole_wheat_flour_raw, wwG, 'Fresh batter flour (counted once)');
+  if (rfG > 0) pushIng(RAW_INGREDIENTS.white_wheat_flour_raw, rfG, 'Fresh batter flour (counted once)');
+  if (starterDryMaizeGrams !== null && starterDryMaizeGrams > 0) {
+    pushIng(
+      RAW_INGREDIENTS.ground_maize_raw,
+      starterDryMaizeGrams,
+      'Dry ground-maize equivalent from fermented maize-water starter (NO wheat in starter; counted once)',
+    );
+  }
+  if (starterWaterGrams !== null && starterWaterGrams > 0) {
+    pushIng(RAW_INGREDIENTS.water_zero_kcal, starterWaterGrams, 'Starter water (0 kcal)');
+  }
+  if (batterWaterG > 0) {
+    pushIng(RAW_INGREDIENTS.water_zero_kcal, batterWaterG, 'Batter hydration water (0 kcal)');
+  }
+  if (oilG > 0) {
+    pushIng(RAW_INGREDIENTS.saliid_cooking_raw, oilG, 'Oil explicitly added to batch');
+  } else {
+    assumptions.push('0g saliid birta lagu shubo (owner method: bilaa saliid).');
+  }
+
+  const totalRawSolidsGrams =
+    Math.max(0, wwG) + Math.max(0, rfG) + (starterDryMaizeGrams || 0) + Math.max(0, oilG);
+  const totalWaterGrams = (starterWaterGrams || 0) + Math.max(0, batterWaterG);
+
+  const pieceCount =
+    input.pieceCount !== undefined && input.pieceCount !== null && Number(input.pieceCount) > 0
+      ? Math.round(Number(input.pieceCount))
+      : null;
+  const finalCookedBatchWeightG =
+    input.finalCookedBatchWeightG !== undefined &&
+    input.finalCookedBatchWeightG !== null &&
+    Number(input.finalCookedBatchWeightG) > 0
+      ? Number(input.finalCookedBatchWeightG)
+      : null;
+  const individualPieceWeightG =
+    input.individualPieceWeightG !== undefined &&
+    input.individualPieceWeightG !== null &&
+    Number(input.individualPieceWeightG) > 0
+      ? Number(input.individualPieceWeightG)
+      : null;
+
+  if (!pieceCount && !finalCookedBatchWeightG) {
+    isProvisional = true;
+    assumptions.push(
+      'Tirada xabbadaha canjeerada ama miisaanka guud ee bislaaday (cooked yield) lama cabbirin — qiimaha xabbadkiiba lama sheegi karo ilaa la cabbiro.',
+    );
+  }
+
+  const status: RecipeStatus = isProvisional
+    ? 'provisional_measurements_required'
+    : 'verified_household_recipe';
+
+  let perCookedGram: CanjeeroBatchResult['perCookedGram'] = null;
+  if (finalCookedBatchWeightG) {
+    perCookedGram = {
+      kcal: Math.round((totalKcal / finalCookedBatchWeightG) * 100) / 100,
+      proteinG: Math.round((totalP / finalCookedBatchWeightG) * 1000) / 1000,
+      carbsG: Math.round((totalC / finalCookedBatchWeightG) * 1000) / 1000,
+      fatG: Math.round((totalF / finalCookedBatchWeightG) * 1000) / 1000,
+      fiberG: Math.round((totalFib / finalCookedBatchWeightG) * 1000) / 1000,
+    };
+  }
+
+  let perPiece: CanjeeroBatchResult['perPiece'] = null;
+  if (individualPieceWeightG && perCookedGram) {
+    perPiece = {
+      basis: 'measured_individual_weight',
+      pieceWeightG: individualPieceWeightG,
+      kcal: Math.round(perCookedGram.kcal * individualPieceWeightG * 10) / 10,
+      proteinG: Math.round(perCookedGram.proteinG * individualPieceWeightG * 10) / 10,
+      carbsG: Math.round(perCookedGram.carbsG * individualPieceWeightG * 10) / 10,
+      fatG: Math.round(perCookedGram.fatG * individualPieceWeightG * 10) / 10,
+      fiberG: Math.round(perCookedGram.fiberG * individualPieceWeightG * 10) / 10,
+    };
+  } else if (pieceCount) {
+    perPiece = {
+      basis: 'equal_pieces',
+      pieceWeightG: finalCookedBatchWeightG ? Math.round((finalCookedBatchWeightG / pieceCount) * 10) / 10 : null,
+      kcal: Math.round((totalKcal / pieceCount) * 10) / 10,
+      proteinG: Math.round((totalP / pieceCount) * 10) / 10,
+      carbsG: Math.round((totalC / pieceCount) * 10) / 10,
+      fatG: Math.round((totalF / pieceCount) * 10) / 10,
+      fiberG: Math.round((totalFib / pieceCount) * 10) / 10,
+    };
+  }
+
+  if (starterDryMaizeGrams !== null) {
+    assumptions.push(
+      'Maize starter solids counted once; fermentation CO2/acid losses assumed minor (not lab-tested).',
+    );
+  }
+  if (input.notes) assumptions.push(stripHtmlTags(input.notes, 180));
+
+  return {
+    recipeId: `canjeero_${input.variant}`,
+    variant: input.variant,
+    status,
+    griddleOilGrams: Math.max(0, oilG),
+    starterIncluded: Boolean(hasWetStarter || (starterDryMaizeGrams !== null && starterDryMaizeGrams > 0)),
+    starterContainsWheat: false,
+    starterDryMaizeGrams,
+    starterWaterGrams,
+    batterWaterGrams: Math.max(0, batterWaterG),
+    totalFlourGrams: Math.round(totalFlourGrams * 10) / 10,
+    totalRawSolidsGrams: Math.round(totalRawSolidsGrams * 10) / 10,
+    totalWaterGrams: Math.round(totalWaterGrams * 10) / 10,
+    totalBatchKcal: Math.round(totalKcal * 10) / 10,
+    totalBatchProteinG: Math.round(totalP * 10) / 10,
+    totalBatchCarbsG: Math.round(totalC * 10) / 10,
+    totalBatchFatG: Math.round(totalF * 10) / 10,
+    totalBatchFiberG: Math.round(totalFib * 10) / 10,
+    finalCookedBatchWeightG,
+    pieceCount,
+    perCookedGram,
+    perPiece,
+    ingredients,
+    assumptions,
+    validationErrors: errors,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 5. EXPLICIT MEAL RECIPES (NO GENERIC CANJEERO FALLBACK, NO SILENT MAPPING)
+// ---------------------------------------------------------------------------
+
 export const MEAL_RECIPES: Record<string, MealRecipeDefinition> = {
-  canjeero_ukun: {
-    id: 'canjeero_ukun',
-    name: 'Canjeero & Ukun iyo Suugo Fudud',
-    cookingMethod: 'Canjeero bir lagu dubay + ukun iyo suugo yar oo saliid yar lagu kariyay',
-    oilAssumption: '1.5 qaaddo yar (7g) saliid cunto oo lagu shiilay ukunta & basasha.',
+  canjeero_whole_wheat_ukun: {
+    id: 'canjeero_whole_wheat_ukun',
+    somaliName: 'Canjeero Qamadi Dhan (bilaa saliid birta) + Ukun & Suugo',
+    englishName: 'Whole-Wheat Somali Canjeero (maize-water starter, no griddle oil) + Egg & Light Sauce',
+    mealSlot: 'quraac',
+    status: 'provisional_measurements_required',
+    cookingMethod: 'Canjeero bir lagu dubay bilaa saliid + ukun la kariyey/suugo khafiif ah',
+    oilAssumption: '0g saliid birta canjeerada; 4.5g (1 qaaddo yar) saliid oo suugada lagu kariyey.',
+    cookedYieldMeasured: false,
     ingredients: [
-      { foodId: 'canjeero', baseGrams: 130, cookingMethod: 'Dubid (griddle)', householdUnitLabel: 'xabbo', gramsPerUnit: 65 },
-      { foodId: 'ukun', baseGrams: 100, cookingMethod: 'Karin/Dubid', householdUnitLabel: 'xabbo', gramsPerUnit: 50 },
-      { foodId: 'suugo', baseGrams: 70, cookingMethod: 'Karin fudud', householdUnitLabel: 'malqacad weyn', gramsPerUnit: 25 },
-      { foodId: 'khudaar', baseGrams: 80, cookingMethod: 'Qayriin (fresh)', householdUnitLabel: 'koob yar', gramsPerUnit: 80 },
-      { foodId: 'saliid', baseGrams: 7, cookingMethod: 'Shiilid yar', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5 },
+      { foodId: 'whole_wheat_flour_raw', baseGrams: 55, cookingMethod: 'Raw dry flour in batter', householdUnitLabel: 'qoob/miisaan qallalan', gramsPerUnit: 55 },
+      { foodId: 'ground_maize_raw', baseGrams: 10, cookingMethod: 'Dry maize eq. in fermented starter (no wheat)', householdUnitLabel: 'qayb khamiir qallalan', gramsPerUnit: 10 },
+      { foodId: 'ukun_boiled_cooked', baseGrams: 100, cookingMethod: 'Karin (boiled)', householdUnitLabel: 'xabbo', gramsPerUnit: 50 },
+      { foodId: 'suugo_tomato_onion_cooked', baseGrams: 60, cookingMethod: 'Karin fudud', householdUnitLabel: 'malqacad weyn', gramsPerUnit: 30 },
+      { foodId: 'khudaar_mixed_raw', baseGrams: 80, cookingMethod: 'Qayriin', householdUnitLabel: 'koob yar', gramsPerUnit: 80 },
+      { foodId: 'saliid_cooking_raw', baseGrams: 4.5, cookingMethod: 'Karinta suugada oo keliya', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5, isAddedOil: true },
     ],
+    notes: 'Provisional household portion until customer measures exact starter dry-maize ratio & batch piece yield.',
+  },
+  canjeero_white_wheat_ukun: {
+    id: 'canjeero_white_wheat_ukun',
+    somaliName: 'Canjeero Bur Cad (bilaa saliid birta) + Ukun & Suugo',
+    englishName: 'Refined White-Wheat Somali Canjeero (maize-water starter, no griddle oil) + Egg & Light Sauce',
+    mealSlot: 'quraac',
+    status: 'provisional_measurements_required',
+    cookingMethod: 'Canjeero bir lagu dubay bilaa saliid + ukun & suugo yar',
+    oilAssumption: '0g saliid birta canjeerada; 4.5g (1 qaaddo yar) saliid oo suugada lagu kariyey.',
+    cookedYieldMeasured: false,
+    ingredients: [
+      { foodId: 'white_wheat_flour_raw', baseGrams: 55, cookingMethod: 'Raw dry refined flour in batter', householdUnitLabel: 'qoob/miisaan qallalan', gramsPerUnit: 55 },
+      { foodId: 'ground_maize_raw', baseGrams: 10, cookingMethod: 'Dry maize eq. in fermented starter (no wheat)', householdUnitLabel: 'qayb khamiir qallalan', gramsPerUnit: 10 },
+      { foodId: 'ukun_boiled_cooked', baseGrams: 100, cookingMethod: 'Karin (boiled)', householdUnitLabel: 'xabbo', gramsPerUnit: 50 },
+      { foodId: 'suugo_tomato_onion_cooked', baseGrams: 60, cookingMethod: 'Karin fudud', householdUnitLabel: 'malqacad weyn', gramsPerUnit: 30 },
+      { foodId: 'khudaar_mixed_raw', baseGrams: 80, cookingMethod: 'Qayriin', householdUnitLabel: 'koob yar', gramsPerUnit: 80 },
+      { foodId: 'saliid_cooking_raw', baseGrams: 4.5, cookingMethod: 'Karinta suugada oo keliya', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5, isAddedOil: true },
+    ],
+    notes: 'Refined flour variant chosen by user preference — not restricted by weight goal.',
+  },
+  canjeero_mixed_wheat_ukun: {
+    id: 'canjeero_mixed_wheat_ukun',
+    somaliName: 'Canjeero Isku-dhafan (Qamadi Dhan + Bur Cad, bilaa saliid birta) + Ukun',
+    englishName: 'Mixed Whole/White-Wheat Somali Canjeero (maize-water starter, no griddle oil) + Egg',
+    mealSlot: 'quraac',
+    status: 'provisional_measurements_required',
+    cookingMethod: 'Canjeero bir lagu dubay bilaa saliid + ukun & suugo',
+    oilAssumption: '0g saliid birta canjeerada; 4.5g (1 qaaddo yar) saliid suugada.',
+    cookedYieldMeasured: false,
+    ingredients: [
+      { foodId: 'whole_wheat_flour_raw', baseGrams: 27.5, cookingMethod: 'Raw dry flour (50% mix)', householdUnitLabel: 'miisaan qallalan', gramsPerUnit: 27.5 },
+      { foodId: 'white_wheat_flour_raw', baseGrams: 27.5, cookingMethod: 'Raw dry flour (50% mix)', householdUnitLabel: 'miisaan qallalan', gramsPerUnit: 27.5 },
+      { foodId: 'ground_maize_raw', baseGrams: 10, cookingMethod: 'Dry maize eq. in fermented starter (no wheat)', householdUnitLabel: 'qayb khamiir qallalan', gramsPerUnit: 10 },
+      { foodId: 'ukun_boiled_cooked', baseGrams: 100, cookingMethod: 'Karin (boiled)', householdUnitLabel: 'xabbo', gramsPerUnit: 50 },
+      { foodId: 'suugo_tomato_onion_cooked', baseGrams: 60, cookingMethod: 'Karin fudud', householdUnitLabel: 'malqacad weyn', gramsPerUnit: 30 },
+      { foodId: 'khudaar_mixed_raw', baseGrams: 80, cookingMethod: 'Qayriin', householdUnitLabel: 'koob yar', gramsPerUnit: 80 },
+      { foodId: 'saliid_cooking_raw', baseGrams: 4.5, cookingMethod: 'Karinta suugada', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5, isAddedOil: true },
+    ],
+    notes: '50/50 blend assumption; adjust with calculateCanjeeroBatch() for exact household flour ratios.',
   },
   fuul_rooti: {
     id: 'fuul_rooti',
-    name: 'Fuul & Rooti iyo Khudaar',
+    somaliName: 'Fuul & Rooti iyo Khudaar',
+    englishName: 'Cooked Fava Beans with Wheat Bread & Fresh Salad',
+    mealSlot: 'quraac',
+    status: 'database_based_estimate',
     cookingMethod: 'Fuul karsan oo basasha iyo yaanyada lagu daray + rooti',
-    oilAssumption: '1 qaaddo weyn (10g) saliid saytuun ama cunto oo fuulka lagu darsaday.',
+    oilAssumption: '9g (~2 qaaddo yar) saliid saytuun ama cunto oo fuulka lagu darsaday.',
+    cookedYieldMeasured: false,
     ingredients: [
-      { foodId: 'fuul', baseGrams: 180, cookingMethod: 'Karsan (boiled/mashed)', householdUnitLabel: 'koob', gramsPerUnit: 170 },
-      { foodId: 'rooti', baseGrams: 80, cookingMethod: 'Duban (baked)', householdUnitLabel: 'jeex', gramsPerUnit: 40 },
-      { foodId: 'khudaar', baseGrams: 110, cookingMethod: 'Qayriin (yaanyo/basal)', householdUnitLabel: 'saxan yar', gramsPerUnit: 110 },
-      { foodId: 'saliid', baseGrams: 10, cookingMethod: 'Kordhin (drizzle)', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5 },
+      { foodId: 'fuul_fava_cooked', baseGrams: 180, cookingMethod: 'Karsan (boiled)', householdUnitLabel: 'koob', gramsPerUnit: 170 },
+      { foodId: 'rooti_wheat_cooked', baseGrams: 80, cookingMethod: 'Duban (baked)', householdUnitLabel: 'jeex', gramsPerUnit: 40 },
+      { foodId: 'khudaar_mixed_raw', baseGrams: 110, cookingMethod: 'Qayriin', householdUnitLabel: 'saxan yar', gramsPerUnit: 110 },
+      { foodId: 'saliid_cooking_raw', baseGrams: 9, cookingMethod: 'Kordhin (drizzle)', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5, isAddedOil: true },
     ],
+    notes: 'Oil tracked separately from plain boiled fava beans.',
   },
   boorash_caano: {
     id: 'boorash_caano',
-    name: 'Boorash (Oats), Caano & Miro',
-    cookingMethod: 'Boorash biyo lagu kariyay oo caano iyo miro cusub lagu daray',
-    oilAssumption: '0g saliid (dufanka waxaa laga helaa caanaha).',
+    somaliName: 'Boorash (Oats), Caano & Miro',
+    englishName: 'Oatmeal Porridge with Whole Milk, Fruit & Boiled Egg',
+    mealSlot: 'quraac',
+    status: 'database_based_estimate',
+    cookingMethod: 'Boorash biyo lagu kariyay + caano + miro cusub',
+    oilAssumption: '0g saliid (dufanka waxaa laga helaa caanaha iyo ukunta).',
+    cookedYieldMeasured: false,
     ingredients: [
-      { foodId: 'boorash', baseGrams: 240, cookingMethod: 'Karsan (porridge)', householdUnitLabel: 'koob', gramsPerUnit: 200 },
-      { foodId: 'caano', baseGrams: 180, cookingMethod: 'Karsan/Diirran', householdUnitLabel: 'koob', gramsPerUnit: 240 },
-      { foodId: 'miro', baseGrams: 110, cookingMethod: 'Cusub (sliced)', householdUnitLabel: 'xabbo/koob', gramsPerUnit: 100 },
-      { foodId: 'ukun', baseGrams: 50, cookingMethod: 'Karsan (boiled)', householdUnitLabel: 'xabbo', gramsPerUnit: 50 },
+      { foodId: 'boorash_water_cooked', baseGrams: 240, cookingMethod: 'Karsan (porridge)', householdUnitLabel: 'koob', gramsPerUnit: 200 },
+      { foodId: 'caano_whole_fresh', baseGrams: 180, cookingMethod: 'Diirran/Fresh', householdUnitLabel: 'koob', gramsPerUnit: 240 },
+      { foodId: 'miro_mixed_raw', baseGrams: 110, cookingMethod: 'Cusub', householdUnitLabel: 'xabbo/koob', gramsPerUnit: 100 },
+      { foodId: 'ukun_boiled_cooked', baseGrams: 50, cookingMethod: 'Karsan (boiled)', householdUnitLabel: 'xabbo', gramsPerUnit: 50 },
     ],
+    notes: 'No added sugar included; track honey/sugar separately if used.',
   },
   bariis_digaag: {
     id: 'bariis_digaag',
-    name: 'Bariis, Digaag Duban & Khudaar',
-    cookingMethod: 'Digaag duban (maqaar la’aan) + bariis xawaash leh + ansalaato cusub',
-    oilAssumption: '1.5 qaaddo yar (7g) saliid oo bariiska iyo digaagga lagu kariyay.',
+    somaliName: 'Bariis, Digaag Duban & Khudaar',
+    englishName: 'Boiled Basmati Rice, Grilled Skinless Chicken, Sauce & Salad',
+    mealSlot: 'qado',
+    status: 'database_based_estimate',
+    cookingMethod: 'Digaag duban (maqaar la’aan) + bariis xawaash leh + ansalaato & suugo',
+    oilAssumption: '7g (~1.5 qaaddo yar) saliid oo bariiska iyo suugada lagu kariyay.',
+    cookedYieldMeasured: false,
     ingredients: [
-      { foodId: 'digaag', baseGrams: 150, cookingMethod: 'Dubid / Shiilid yar', householdUnitLabel: 'cad', gramsPerUnit: 150 },
-      { foodId: 'bariis', baseGrams: 180, cookingMethod: 'Karsan (boiled/steamed)', householdUnitLabel: 'koob', gramsPerUnit: 150 },
-      { foodId: 'khudaar', baseGrams: 140, cookingMethod: 'Qayriin (ansalaato)', householdUnitLabel: 'saxan', gramsPerUnit: 120 },
-      { foodId: 'saliid', baseGrams: 7, cookingMethod: 'Karinta', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5 },
+      { foodId: 'digaag_skinless_cooked', baseGrams: 150, cookingMethod: 'Dubid', householdUnitLabel: 'cad', gramsPerUnit: 150 },
+      { foodId: 'bariis_basmati_cooked', baseGrams: 180, cookingMethod: 'Karsan', householdUnitLabel: 'koob', gramsPerUnit: 150 },
+      { foodId: 'suugo_tomato_onion_cooked', baseGrams: 60, cookingMethod: 'Karsan', householdUnitLabel: 'malqacad weyn', gramsPerUnit: 30 },
+      { foodId: 'khudaar_mixed_raw', baseGrams: 130, cookingMethod: 'Qayriin', householdUnitLabel: 'saxan', gramsPerUnit: 120 },
+      { foodId: 'saliid_cooking_raw', baseGrams: 7, cookingMethod: 'Karinta', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5, isAddedOil: true },
     ],
+    notes: 'Separate oil entry reflects light household preparation.',
   },
-  baasto_hilib: {
-    id: 'baasto_hilib',
-    name: 'Baasto, Hilib Shiilan & Suugo',
-    cookingMethod: 'Baasto la kariyay + hilib baruur yar oo suugo yaanyo lagu daray',
-    oilAssumption: '1.5 qaaddo yar (7g) saliid oo suugada iyo hilibka lagu kariyay.',
+  baasto_hilib_lo: {
+    id: 'baasto_hilib_lo',
+    somaliName: 'Baasto, Hilib Lo’ & Suugo',
+    englishName: 'Cooked Spaghetti with Lean Beef, Tomato-Onion Sauce & Salad',
+    mealSlot: 'qado',
+    status: 'database_based_estimate',
+    cookingMethod: 'Baasto la kariyay + hilib lo’ baruur yar + suugo yaanyo',
+    oilAssumption: '7g (~1.5 qaaddo yar) saliid oo suugada iyo hilibka lagu kariyay.',
+    cookedYieldMeasured: false,
     ingredients: [
-      { foodId: 'baasto', baseGrams: 170, cookingMethod: 'Karsan (boiled)', householdUnitLabel: 'koob', gramsPerUnit: 140 },
-      { foodId: 'hilib', baseGrams: 130, cookingMethod: 'Karin & shiilid yar', householdUnitLabel: 'saxan yar', gramsPerUnit: 130 },
-      { foodId: 'suugo', baseGrams: 80, cookingMethod: 'Karsan', householdUnitLabel: 'malqacad weyn', gramsPerUnit: 25 },
-      { foodId: 'khudaar', baseGrams: 120, cookingMethod: 'Qayriin (ansalaato)', householdUnitLabel: 'saxan', gramsPerUnit: 120 },
-      { foodId: 'saliid', baseGrams: 7, cookingMethod: 'Karinta suugada', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5 },
+      { foodId: 'baasto_spaghetti_cooked', baseGrams: 170, cookingMethod: 'Karsan', householdUnitLabel: 'koob', gramsPerUnit: 140 },
+      { foodId: 'hilib_lo_cooked', baseGrams: 130, cookingMethod: 'Karin/shiilid yar', householdUnitLabel: 'saxan yar', gramsPerUnit: 130 },
+      { foodId: 'suugo_tomato_onion_cooked', baseGrams: 80, cookingMethod: 'Karsan', householdUnitLabel: 'malqacad weyn', gramsPerUnit: 30 },
+      { foodId: 'khudaar_mixed_raw', baseGrams: 120, cookingMethod: 'Qayriin', householdUnitLabel: 'saxan', gramsPerUnit: 120 },
+      { foodId: 'saliid_cooking_raw', baseGrams: 7, cookingMethod: 'Karinta suugada', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5, isAddedOil: true },
     ],
+    notes: 'Uses beef record specifically; use hilib_ari_bariis for goat meat.',
+  },
+  hilib_ari_bariis: {
+    id: 'hilib_ari_bariis',
+    somaliName: 'Hilib Ari Duban, Bariis & Khudaar',
+    englishName: 'Lean Roasted Goat Meat with Boiled Rice, Sauce & Salad',
+    mealSlot: 'qado',
+    status: 'database_based_estimate',
+    cookingMethod: 'Hilib ari duban + bariis karsan + suugo khafiif ah',
+    oilAssumption: '7g (~1.5 qaaddo yar) saliid karinta suugada & bariiska.',
+    cookedYieldMeasured: false,
+    ingredients: [
+      { foodId: 'hilib_ari_cooked', baseGrams: 150, cookingMethod: 'Dubid/karin', householdUnitLabel: 'saxan yar', gramsPerUnit: 150 },
+      { foodId: 'bariis_basmati_cooked', baseGrams: 180, cookingMethod: 'Karsan', householdUnitLabel: 'koob', gramsPerUnit: 150 },
+      { foodId: 'suugo_tomato_onion_cooked', baseGrams: 60, cookingMethod: 'Karsan', householdUnitLabel: 'malqacad weyn', gramsPerUnit: 30 },
+      { foodId: 'khudaar_mixed_raw', baseGrams: 130, cookingMethod: 'Qayriin', householdUnitLabel: 'saxan', gramsPerUnit: 120 },
+      { foodId: 'saliid_cooking_raw', baseGrams: 7, cookingMethod: 'Karinta', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5, isAddedOil: true },
+    ],
+    notes: 'Distinct leaner goat meat profile (hilib_ari_cooked), separate from beef.',
+  },
+  cambuulo_digir: {
+    id: 'cambuulo_digir',
+    somaliName: 'Cambuulo (Digir & Galley), Khudaar & Saliid Yar',
+    englishName: 'Somali Cambuulo (Beans & Maize Base) with Measured Oil & Salad',
+    mealSlot: 'casho',
+    status: 'database_based_estimate',
+    cookingMethod: 'Digir iyo galley la kariyay (sonkor la’aan) + saliid yar',
+    oilAssumption: '9g (~2 qaaddo yar) saliid macsaro/cunto (subag ama sonkor lama darin).',
+    cookedYieldMeasured: false,
+    ingredients: [
+      { foodId: 'cambuulo_cooked', baseGrams: 260, cookingMethod: 'Karsan (boiled mix)', householdUnitLabel: 'koob', gramsPerUnit: 180 },
+      { foodId: 'khudaar_mixed_raw', baseGrams: 110, cookingMethod: 'Qayriin', householdUnitLabel: 'saxan yar', gramsPerUnit: 110 },
+      { foodId: 'saliid_cooking_raw', baseGrams: 9, cookingMethod: 'Kordhin', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5, isAddedOil: true },
+    ],
+    notes: 'If sugar or extra sesame oil/ghee is added at home, add those grams separately.',
+  },
+  misir_rooti: {
+    id: 'misir_rooti',
+    somaliName: 'Misir Karsan, Rooti & Khudaar',
+    englishName: 'Boiled Lentil Stew with Wheat Bread & Fresh Salad',
+    mealSlot: 'casho',
+    status: 'database_based_estimate',
+    cookingMethod: 'Misir karsan oo suugo yaanyo leh + rooti',
+    oilAssumption: '6g saliid karinta suugada.',
+    cookedYieldMeasured: false,
+    ingredients: [
+      { foodId: 'misir_lentils_cooked', baseGrams: 200, cookingMethod: 'Karsan', householdUnitLabel: 'koob', gramsPerUnit: 180 },
+      { foodId: 'suugo_tomato_onion_cooked', baseGrams: 60, cookingMethod: 'Karsan', householdUnitLabel: 'malqacad weyn', gramsPerUnit: 30 },
+      { foodId: 'rooti_wheat_cooked', baseGrams: 60, cookingMethod: 'Duban', householdUnitLabel: 'jeex', gramsPerUnit: 40 },
+      { foodId: 'khudaar_mixed_raw', baseGrams: 120, cookingMethod: 'Qayriin', householdUnitLabel: 'saxan', gramsPerUnit: 120 },
+      { foodId: 'saliid_cooking_raw', baseGrams: 6, cookingMethod: 'Karinta suugada', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5, isAddedOil: true },
+    ],
+    notes: 'Separate lentil nutrition record — not merged with kidney beans.',
   },
   kalluun_digir: {
     id: 'kalluun_digir',
-    name: 'Kalluun Duban, Digir & Khudaar',
+    somaliName: 'Kalluun Duban, Digir & Khudaar',
+    englishName: 'Grilled Marine Fish with Boiled Kidney Beans & Salad',
+    mealSlot: 'casho',
+    status: 'database_based_estimate',
     cookingMethod: 'Kalluun foornada ama birta lagu dubay + digir karsan + khudaar',
-    oilAssumption: '1.5 qaaddo yar (7g) saliid oo kalluunka iyo digirta lagu daray.',
+    oilAssumption: '7g (~1.5 qaaddo yar) saliid oo kalluunka iyo digirta lagu daray.',
+    cookedYieldMeasured: false,
     ingredients: [
-      { foodId: 'kalluun', baseGrams: 160, cookingMethod: 'Dubid (grilled)', householdUnitLabel: 'cad', gramsPerUnit: 160 },
-      { foodId: 'digir', baseGrams: 140, cookingMethod: 'Karsan (boiled)', householdUnitLabel: 'koob', gramsPerUnit: 175 },
-      { foodId: 'khudaar', baseGrams: 130, cookingMethod: 'Qayriin (fresh)', householdUnitLabel: 'saxan', gramsPerUnit: 120 },
-      { foodId: 'saliid', baseGrams: 7, cookingMethod: 'Marinta dubidda', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5 },
+      { foodId: 'kalluun_grilled_cooked', baseGrams: 160, cookingMethod: 'Dubid', householdUnitLabel: 'cad', gramsPerUnit: 160 },
+      { foodId: 'digir_kidney_cooked', baseGrams: 140, cookingMethod: 'Karsan', householdUnitLabel: 'koob', gramsPerUnit: 175 },
+      { foodId: 'khudaar_mixed_raw', baseGrams: 130, cookingMethod: 'Qayriin', householdUnitLabel: 'saxan', gramsPerUnit: 120 },
+      { foodId: 'saliid_cooking_raw', baseGrams: 7, cookingMethod: 'Marinta dubidda', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5, isAddedOil: true },
     ],
+    notes: 'Grilled/baked basis; deep-frying requires adding absorbed oil separately.',
   },
   casho_digir_miro: {
     id: 'casho_digir_miro',
-    name: 'Digir Fudud, Rooti & Miro',
-    cookingMethod: 'Digir karsan oo saliid yar leh + rooti hadhuudh ah + miro',
-    oilAssumption: '1 qaaddo yar (5g) saliid oo digirta lagu daray.',
+    somaliName: 'Digir Fudud, Rooti & Miro',
+    englishName: 'Boiled Kidney Beans with Wheat Bread, Salad & Fruit',
+    mealSlot: 'casho',
+    status: 'database_based_estimate',
+    cookingMethod: 'Digir karsan oo saliid yar leh + rooti + miro',
+    oilAssumption: '5g saliid oo digirta lagu daray.',
+    cookedYieldMeasured: false,
     ingredients: [
-      { foodId: 'digir', baseGrams: 160, cookingMethod: 'Karsan (boiled)', householdUnitLabel: 'koob', gramsPerUnit: 175 },
-      { foodId: 'rooti', baseGrams: 60, cookingMethod: 'Duban', householdUnitLabel: 'jeex', gramsPerUnit: 40 },
-      { foodId: 'khudaar', baseGrams: 120, cookingMethod: 'Qayriin', householdUnitLabel: 'saxan', gramsPerUnit: 120 },
-      { foodId: 'miro', baseGrams: 100, cookingMethod: 'Cusub', householdUnitLabel: 'xabbo', gramsPerUnit: 100 },
-      { foodId: 'saliid', baseGrams: 5, cookingMethod: 'Kordhin yar', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5 },
+      { foodId: 'digir_kidney_cooked', baseGrams: 160, cookingMethod: 'Karsan', householdUnitLabel: 'koob', gramsPerUnit: 175 },
+      { foodId: 'rooti_wheat_cooked', baseGrams: 60, cookingMethod: 'Duban', householdUnitLabel: 'jeex', gramsPerUnit: 40 },
+      { foodId: 'khudaar_mixed_raw', baseGrams: 120, cookingMethod: 'Qayriin', householdUnitLabel: 'saxan', gramsPerUnit: 120 },
+      { foodId: 'miro_mixed_raw', baseGrams: 100, cookingMethod: 'Cusub', householdUnitLabel: 'xabbo', gramsPerUnit: 100 },
+      { foodId: 'saliid_cooking_raw', baseGrams: 5, cookingMethod: 'Kordhin yar', householdUnitLabel: 'qaaddo yar', gramsPerUnit: 4.5, isAddedOil: true },
     ],
+    notes: 'Uses red kidney beans record specifically.',
   },
 };
 
@@ -835,33 +1564,51 @@ function computeBaselineRecipeKcal(recipe: MealRecipeDefinition): number {
   return Math.max(100, sum);
 }
 
-export function matchRecipeIdFromMealText(mealIdOrName: string, mealSlot: 'quraac' | 'qado' | 'casho'): string {
-  const s = String(mealIdOrName || '').toLowerCase();
+// Explicit matching ONLY — NEVER silently map an unrecognized dish to chicken, fish, or rice!
+export function matchRecipeIdFromMealText(mealIdOrName: string): string | null {
+  const s = String(mealIdOrName || '').toLowerCase().trim();
+  if (!s) return null;
+  if (MEAL_RECIPES[s]) return s;
+  if (s.includes('canjeero') && (s.includes('whole') || s.includes('qamadi dhan') || s.includes('bun'))) {
+    return 'canjeero_whole_wheat_ukun';
+  }
+  if (s.includes('canjeero') && (s.includes('white') || s.includes('bur cad') || s.includes('refined'))) {
+    return 'canjeero_white_wheat_ukun';
+  }
+  if (s.includes('canjeero') && (s.includes('mixed') || s.includes('isku-dhaf') || s.includes('iskudhaw'))) {
+    return 'canjeero_mixed_wheat_ukun';
+  }
+  if (s.includes('cambuulo')) return 'cambuulo_digir';
+  if (s.includes('misir') || s.includes('lentil')) return 'misir_rooti';
+  if (s.includes('hilib ari') || s.includes('goat')) return 'hilib_ari_bariis';
   if (s.includes('fuul') || s.includes('fava')) return 'fuul_rooti';
-  if (s.includes('boorash') || s.includes('oat') || s.includes('caano')) return 'boorash_caano';
-  if (s.includes('canjeero') || s.includes('ukun') || s.includes('laxoox')) return 'canjeero_ukun';
-  if (s.includes('kalluun') || s.includes('fish') || s.includes('jeed')) return 'kalluun_digir';
-  if (s.includes('baasto') || s.includes('hilib')) return 'baasto_hilib';
+  if (s.includes('boorash') || s.includes('oat')) return 'boorash_caano';
+  if (s.includes('kalluun') || s.includes('fish')) return 'kalluun_digir';
+  if (s.includes('baasto') || s.includes('spaghetti') || s.includes('hilib lo')) return 'baasto_hilib_lo';
   if (s.includes('bariis') || s.includes('digaag')) return 'bariis_digaag';
   if (s.includes('digir')) return 'casho_digir_miro';
-  if (mealSlot === 'quraac') return 'canjeero_ukun';
-  if (mealSlot === 'qado') return 'bariis_digaag';
-  return 'kalluun_digir';
+  return null;
 }
 
 export function computeRecipeBreakdown(
   mealIdOrName: string,
-  mealSlot: 'quraac' | 'qado' | 'casho',
+  _mealSlot: 'quraac' | 'qado' | 'casho',
   targetKcal: number,
-): ComputedMealBreakdown {
-  const recipeKey = MEAL_RECIPES[mealIdOrName]
-    ? mealIdOrName
-    : matchRecipeIdFromMealText(mealIdOrName, mealSlot);
-  const recipe = MEAL_RECIPES[recipeKey] || MEAL_RECIPES.bariis_digaag;
+): ComputedMealBreakdown | UnavailableMealBreakdown {
+  const recipeKey = matchRecipeIdFromMealText(mealIdOrName);
+  if (!recipeKey || !MEAL_RECIPES[recipeKey]) {
+    return {
+      found: false,
+      mealId: String(mealIdOrName || '').trim(),
+      status: 'unavailable',
+      message:
+        `Cuntada "${stripHtmlTags(mealIdOrName, 80)}" kuma jirto liiska cuntooyinka la xaqiijiyey. Fadlan dooro recipe ID sax ah (lama beddelayo cunto kale si qaldan).`,
+    };
+  }
+  const recipe = MEAL_RECIPES[recipeKey];
 
   const baseKcal = computeBaselineRecipeKcal(recipe);
   const clampedTarget = Math.min(1150, Math.max(240, Number(targetKcal) || baseKcal));
-  // Bound scaling ratio cleanly so household portions stay realistic
   const rawScale = clampedTarget / baseKcal;
   const scale = Math.min(1.65, Math.max(0.65, rawScale));
 
@@ -870,29 +1617,35 @@ export function computeRecipeBreakdown(
   let totalC = 0;
   let totalF = 0;
   let totalFiber = 0;
-  let totalCookedWeightG = 0;
+  let totalIngredientWeightG = 0;
+  let addedOilGrams = 0;
   const sources = new Set<string>();
 
   const ingredients: ComputedIngredientRow[] = recipe.ingredients.map((ing) => {
     const comp = SOMALI_FOOD_COMPOSITION[ing.foodId];
-    const scaledGrams = ing.foodId === 'saliid'
-      ? Math.max(3, Math.round(ing.baseGrams * Math.min(1.3, scale)))
-      : Math.max(15, Math.round((ing.baseGrams * scale) / 5) * 5);
+    const scaledGrams = ing.isAddedOil
+      ? Math.max(2, Math.round(ing.baseGrams * Math.min(1.3, scale) * 10) / 10)
+      : comp.state === 'raw' && comp.group === 'Flour'
+        ? Math.max(10, Math.round((ing.baseGrams * scale) / 5) * 5)
+        : comp.group === 'Starter'
+          ? Math.max(5, Math.round(ing.baseGrams * scale))
+          : Math.max(15, Math.round((ing.baseGrams * scale) / 5) * 5);
 
     const factor = scaledGrams / 100;
     const kcal = Math.round(comp.kcalPer100g * factor);
     const proteinG = Math.round(comp.proteinPer100g * factor * 10) / 10;
     const carbsG = Math.round(comp.carbsPer100g * factor * 10) / 10;
     const fatG = Math.round(comp.fatPer100g * factor * 10) / 10;
-    const fiberG = Math.round(comp.fiberPer100g * factor * 10) / 10;
+    const fiberG = comp.fiberPer100g !== null ? Math.round(comp.fiberPer100g * factor * 10) / 10 : null;
 
     totalKcal += kcal;
     totalP += proteinG;
     totalC += carbsG;
     totalF += fatG;
-    totalFiber += fiberG;
-    totalCookedWeightG += scaledGrams;
-    sources.add(comp.source);
+    totalFiber += fiberG ?? 0;
+    totalIngredientWeightG += scaledGrams;
+    if (ing.isAddedOil) addedOilGrams += scaledGrams;
+    sources.add(`${comp.dataSource} (${comp.sourceRefId})`);
 
     const units = ing.gramsPerUnit ? Math.round((scaledGrams / ing.gramsPerUnit) * 10) / 10 : 1;
     const householdMeasure = ing.gramsPerUnit
@@ -901,7 +1654,8 @@ export function computeRecipeBreakdown(
 
     return {
       foodId: ing.foodId,
-      name: comp.name,
+      somaliName: comp.somaliName,
+      englishName: comp.englishName,
       grams: scaledGrams,
       state: comp.state,
       cookingMethod: ing.cookingMethod,
@@ -911,16 +1665,27 @@ export function computeRecipeBreakdown(
       carbsG,
       fatG,
       fiberG,
-      source: comp.source,
+      isAddedOil: Boolean(ing.isAddedOil),
+      source: comp.dataSource,
+      sourceRefId: comp.sourceRefId,
     };
   });
 
+  const roundedIngredientWeight = Math.round(totalIngredientWeightG * 10) / 10;
   return {
+    found: true,
     mealId: recipe.id,
-    mealName: recipe.name,
+    mealName: recipe.somaliName,
+    status: recipe.status,
     cookingMethod: recipe.cookingMethod,
-    totalCookedWeightG,
-    servingDescription: `1 saxan buuxa (${totalCookedWeightG}g cunto diyaarsan)`,
+    totalEstimatedIngredientWeightG: roundedIngredientWeight,
+    totalCookedWeightG: roundedIngredientWeight,
+    cookedWeightLabel: recipe.cookedYieldMeasured
+      ? `${roundedIngredientWeight}g (miisaan karsan oo la cabbiray)`
+      : `~${roundedIngredientWeight}g (wadarta miisaanka waxyaabaha ku jira — ma aha yield bislaaday oo shaybaar lagu cabbiray)`,
+    cookedWeightMeasured: recipe.cookedYieldMeasured,
+    servingDescription: `1 saxan (${recipe.cookedYieldMeasured ? 'la cabbiray' : 'qiyaas waxyaabaha ku jira'}: ~${roundedIngredientWeight}g)`,
+    addedOilGrams: Math.round(addedOilGrams * 10) / 10,
     oilAssumptions: recipe.oilAssumption,
     kcal: Math.round(totalKcal),
     proteinG: Math.round(totalP),
@@ -930,18 +1695,20 @@ export function computeRecipeBreakdown(
     ingredients,
     sourceSummary: Array.from(sources).join(' | '),
     estimationDisclaimer:
-      'Qiyaastan waxay ka kooban tahay miisaanka waxyaabaha ku jira (cooked/raw sida ku qoran). Cuntada guryaha lagu kariyo way ku kala duwanaan kartaa saliidda, hilibka baruurta leh, iyo cabbirka koobka.',
+      recipe.notes +
+      ' Cuntada guryaha lagu kariyo way ku kala duwanaan kartaa saliidda, hilibka baruurta leh, iyo cabbirka koobka.',
   };
 }
 
 // ---------------------------------------------------------------------------
-// 4. WORKOUT EXERCISE METADATA & BARRIER SAFETY ENGINE
+// 6. WORKOUT EXERCISE METADATA & EXPANDED BARRIER SAFETY ENGINE
 // ---------------------------------------------------------------------------
 
 export const EXERCISE_CATALOG: Record<string, ExerciseSafetyMetadata> = {
   walk: {
     key: 'walk',
     name: 'Socod Dhexdhexaad ah / Gentle Brisk Walk',
+    instructions: 'Dhabarka toosi, garbaha deji, oo ku soco xawaare aad ku hadli karto (talk-test).',
     muscles: ['Lugaha oo Dhan (Lower Body)', 'Kubka (Calves)'],
     equipment: 'Qalab la’aan (Kabaha socodka)',
     setsReps: '15–30 daqiiqo joogto ah',
@@ -952,11 +1719,14 @@ export const EXERCISE_CATALOG: Record<string, ExerciseSafetyMetadata> = {
     advancedAlt: '30–40 daqiiqo socod degdeg ah oo meel yar kor u kac leh',
     homeAlt: 'Socod meel bannaanka ah ama dhex socod qolka',
     gymAlt: 'Treadmill xawaare deggan (0–2% incline)',
-    safetyLimit: 'Haddii neef-tuur daran, xanuun xabadka ah ama dawakhaad timaaddo isla markiiba jooji.',
+    safetyLimit:
+      'Haddii neef-tuur daran, xanuun xabadka ah ama dawakhaad timaaddo isla markiiba jooji oo la tasho dhakhtar.',
+    requiresClinicalClearanceFor: ['heart_condition'],
   },
   bike: {
     key: 'bike',
     name: 'Baaskiilka Fadhiiga / Stationary Cycling',
+    instructions: 'Kuraasta ku hagaaji si jilibku u yara dabacsan yahay markay lugtu hoos u degto.',
     muscles: ['Bowdyaha Hore (Quadriceps)', 'Kubka (Calves)'],
     equipment: 'Baaskiilka Gym-ka (Stationary Bike)',
     setsReps: '15–25 daqiiqo xawaare fudud ilaa dhexdhexaad',
@@ -965,13 +1735,16 @@ export const EXERCISE_CATALOG: Record<string, ExerciseSafetyMetadata> = {
     cooldownNote: '3 daqiiqo tartiib u joojin & fidinta bowdada.',
     beginnerAlt: '10–12 daqiiqo culeys la’aan',
     advancedAlt: '25–30 daqiiqo culeys dhexdhexaad ah',
-    homeAlt: 'Socod fadhiga/isku-fidin (haddii baaskiil maqan yahay)',
+    homeAlt: 'Socod deggan (haddii baaskiil maqan yahay)',
     gymAlt: 'Recumbent ama Upright Stationary Bike',
-    safetyLimit: 'Ka ilaali culeyska sare dadka qaba xanuunka wadnaha; u beddel recumbent bike dhabar xanuunka.',
+    safetyLimit:
+      'La tasho dhakhtar haddii aad qabto xanuunka wadnaha; recumbent bike ayaa loo doorbidaa dhabar xanuunka.',
+    requiresClinicalClearanceFor: ['heart_condition'],
   },
   squat: {
     key: 'squat',
     name: 'Fadhi-Istaag / Bodyweight or Chair Squat',
+    instructions: 'Lugaha garabkaaga la mid dhig, miskaha gadaal u riix sidii adigoo kursi ku fadhiisanaya.',
     muscles: ['Bowdyaha Hore (Quadriceps)', 'Miskaha (Glutes)'],
     equipment: 'Qalab la’aan ama Kursi (Chair)',
     setsReps: '3 × 10–12 celcelis',
@@ -981,13 +1754,16 @@ export const EXERCISE_CATALOG: Record<string, ExerciseSafetyMetadata> = {
     beginnerAlt: 'Kursi ku fadhiiso oo ka kac (Chair Sit-to-Stand)',
     advancedAlt: 'Goblet Squat adigoo haysta dumbbell fudud',
     homeAlt: 'Chair Squat ama Bodyweight Squat',
-    gymAlt: 'Box Squat ama Leg Press fudud',
-    safetyLimit: 'Ka fogow boodboodka (Jump Squats) haddii aad qabto jilib xanuun ama wadno xanuun.',
+    gymAlt: 'Box Squat (bilaa boodbood)',
+    safetyLimit:
+      'Ka fogow boodboodka (Jump Squats) iyo foorarsi xanuun keena haddii aad qabto jilib xanuun ama wadno xanuun.',
+    requiresClinicalClearanceFor: ['knee_pain', 'heart_condition'],
     highImpactKnee: true,
   },
   pushup: {
     key: 'pushup',
     name: 'Riixista Gidaarka / Incline or Wall Pushups',
+    instructions: 'Gacmaha xabadka la siman gidaarka saar, jirka toosi, tartiib u soo dhowee oo dib u riix.',
     muscles: ['Xabadka (Pectorals)', 'Garbaha (Deltoids)', 'Gacmaha (Triceps)'],
     equipment: 'Gidaar ama Miis adag',
     setsReps: '3 × 8–12 celcelis',
@@ -998,26 +1774,32 @@ export const EXERCISE_CATALOG: Record<string, ExerciseSafetyMetadata> = {
     advancedAlt: 'Standard Floor Pushup',
     homeAlt: 'Wall Pushup ama Miiska jikada (Incline)',
     gymAlt: 'Incline Bench Pushup ama Chest Press Machine',
-    safetyLimit: 'Ha rarin gacmaha haddii garbahaagu xanuunayaan; ka dooro Wall Pushup xilliga uurka.',
+    safetyLimit:
+      'Ha rarin gacmaha haddii garbahaagu xanuunayaan; neefta ha xirin markaad riixayso.',
+    requiresClinicalClearanceFor: [],
   },
   birddog: {
     key: 'birddog',
     name: 'Bird-Dog (Xasilloonida Dhabarka & Caloosha)',
+    instructions: 'Gacmaha iyo jilbaha ku istaag; hal gacan iyo lugta ka soo horjeeda tartiib u fidi.',
     muscles: ['Dhabarka (Spine Stabilizers)', 'Caloosha & Dhexda (Core)'],
     equipment: 'Salli / Furaash fudud',
     setsReps: '3 × 8 dhinac kasta (tartiib)',
     restPeriod: '45–60 ilbiriqsi',
     warmupNote: 'Cat-Cow tartiib ah 6 jeer.',
-    cooldownNote: 'Child’s Pose nasasho 30 ilbiriqsi.',
+    cooldownNote: 'Nasasho gaaban 30 ilbiriqsi.',
     beginnerAlt: 'Kaliya hal gacan ama hal lug fidi halkii mar',
     advancedAlt: 'Hayso 3 ilbiriqsi marka gacanta & lugtu siman yihiin',
     homeAlt: 'Salli/Gogol guriga',
     gymAlt: 'Mat area',
-    safetyLimit: 'U fiican dhabar xanuunka fudud; jooji haddii xanuun daran kaa qabto jilbaha.',
+    safetyLimit:
+      'Jooji haddii dhabar xanuun ama jilib xanuun sii kordho; ma aha daaweyn caafimaad.',
+    requiresClinicalClearanceFor: ['back_pain', 'knee_pain'],
   },
   deadbug: {
     key: 'deadbug',
-    name: 'Dead Bug (Xoojinta Core-ka iyadoo Dhabarku Sugan yahay)',
+    name: 'Dead Bug (Xoojinta Core-ka)',
+    instructions: 'Dhabarka u seexo adigoo dhabarka hoose dhulka ku adkeynaya, gacan & lug is-dhaaf ah deji.',
     muscles: ['Caloosha & Dhexda (Core)'],
     equipment: 'Salli / Furaash',
     setsReps: '3 × 8 dhinac kasta',
@@ -1028,12 +1810,16 @@ export const EXERCISE_CATALOG: Record<string, ExerciseSafetyMetadata> = {
     advancedAlt: 'Gacan iyo lug is-dhaaf ah tartiib u deji',
     homeAlt: 'Gogol/Salli guriga',
     gymAlt: 'Mat area',
-    safetyLimit: 'Ka fogow xilliga uurka bilaha dambe (ka dooro fadhi ama dhinac u jiifid).',
+    safetyLimit:
+      'Ka fogow xilliga uurka bilaha dambe ama dhalmada kadib haddii diastasis recti / C-section aan dhakhtar u fasaxin.',
+    requiresClinicalClearanceFor: ['pregnancy', 'postpartum'],
     supineLatePregnancy: true,
+    postpartumCoreStrain: true,
   },
   bridge: {
     key: 'bridge',
     name: 'Glute Bridge (Qaadista Miskaha)',
+    instructions: 'Dhabarka u seexo, jilbaha laab, miskaha kor u qaad adigoo sinta adkeynaya.',
     muscles: ['Miskaha (Glutes)', 'Dhabarka (Lower Back Support)'],
     equipment: 'Salli / Gogol',
     setsReps: '3 × 10–12 celcelis',
@@ -1041,15 +1827,18 @@ export const EXERCISE_CATALOG: Record<string, ExerciseSafetyMetadata> = {
     warmupNote: 'Pelvic Tilts tartiib ah 6 jeer.',
     cooldownNote: 'Neefsasho & nasasho 30 ilbiriqsi.',
     beginnerAlt: 'Qaadis gaaban oo tartiib ah',
-    advancedAlt: 'Hayso 2 ilbiriqsi meesha sare adigoo miskaha adkeynaya',
+    advancedAlt: 'Hayso 2 ilbiriqsi meesha sare',
     homeAlt: 'Gogol guriga',
     gymAlt: 'Mat area',
-    safetyLimit: 'Ha ku dhabar-jiifan muddo dheer wixii ka dambeeya bisha 4aad ee uurka.',
+    safetyLimit:
+      'Ha ku dhabar-jiifan muddo dheer wixii ka dambeeya bisha 4aad ee uurka.',
+    requiresClinicalClearanceFor: ['pregnancy'],
     supineLatePregnancy: true,
   },
   sidelying: {
     key: 'sidelying',
     name: 'Side-Lying Leg Lift (Qaadista Lugta Dhinac U Jiif)',
+    instructions: 'Dhinac u seexo, lugta sare toosan kor u qaad tartiib adigoon miskaha leexin.',
     muscles: ['Miskaha (Glutes)', 'Bowdyaha'],
     equipment: 'Salli / Gogol',
     setsReps: '3 × 12 dhinac kasta',
@@ -1060,11 +1849,14 @@ export const EXERCISE_CATALOG: Record<string, ExerciseSafetyMetadata> = {
     advancedAlt: 'Lugta toosan kor u qaad tartiib',
     homeAlt: 'Salli guriga',
     gymAlt: 'Mat area',
-    safetyLimit: 'Ammaan u ah dhabarka, jilbaha & uurka haddii aan xanuun sinta ah jirin.',
+    safetyLimit:
+      'Jooji haddii xanuun sinta ama miskaha timaaddo; qof walba xaaladdiisa ha la qiimeeyo.',
+    requiresClinicalClearanceFor: [],
   },
   row: {
     key: 'row',
     name: 'Seated Cable / Resistance Band Row',
+    instructions: 'Fadhi toosan, garbaha hoos u deji, xadhigga/band-ka xabadka dhiniciisa u soo jiid.',
     muscles: ['Dhabarka (Lats & Rhomboids)', 'Gacmaha (Biceps)'],
     equipment: 'Cable Machine ama Resistance Band',
     setsReps: '3 × 10–12 celcelis',
@@ -1074,12 +1866,15 @@ export const EXERCISE_CATALOG: Record<string, ExerciseSafetyMetadata> = {
     beginnerAlt: 'Band Pull-Aparts oo fudud',
     advancedAlt: 'Chest-Supported Dumbbell Row',
     homeAlt: 'Resistance Band lugaha ku xiran adigoo fadhiya',
-    gymAlt: 'Seated Cable Row (dhabarka toosi)',
-    safetyLimit: 'Iska ilaali inaad dhabarka horay u soo qalloociso adigoo culeys jiidaya.',
+    gymAlt: 'Seated Cable Row',
+    safetyLimit:
+      'Iska ilaali inaad dhabarka horay u soo qalloociso adigoo culeys jiidaya.',
+    requiresClinicalClearanceFor: ['back_pain'],
   },
   breathing: {
     key: 'breathing',
     name: 'Neefsasho Qoto Dheer & Pelvic Floor Alignment',
+    instructions: 'Sanka si tartiib ah uga neefso, afkana uga sii daa adigoon neefta xirin.',
     muscles: ['Caloosha & Dhexda (Deep Core)'],
     equipment: 'Qalab la’aan',
     setsReps: '3 × 6–8 neef qoto dheer',
@@ -1090,11 +1885,14 @@ export const EXERCISE_CATALOG: Record<string, ExerciseSafetyMetadata> = {
     advancedAlt: 'Ku dar Pelvic Tilts adigoo fadhiya',
     homeAlt: 'Guriga meel deggan',
     gymAlt: 'Mat corner',
-    safetyLimit: 'Ha xirin neefta (ha samayn Valsalva breath-hold) haddii aad leedahay dhiig-kar ama wadno xanuun.',
+    safetyLimit:
+      'Ha xirin neefta (Valsalva) haddii aad leedahay dhiig-kar ama xaalad wadnaha ah.',
+    requiresClinicalClearanceFor: [],
   },
   stretch: {
     key: 'stretch',
     name: 'Is-Fidin Fudud & Dhaqdhaqaaqa Kala-Goysyada',
+    instructions: 'Meel kasta si tartiib ah u fidi adigoon xoogin ama xanuun is-gaarsiin.',
     muscles: ['Dhabarka (Spine)', 'Garbaha (Deltoids)', 'Lugaha oo Dhan'],
     equipment: 'Qalab la’aan',
     setsReps: '10 daqiiqo (30s meel kasta)',
@@ -1106,28 +1904,44 @@ export const EXERCISE_CATALOG: Record<string, ExerciseSafetyMetadata> = {
     homeAlt: 'Guriga',
     gymAlt: 'Stretching Mat',
     safetyLimit: 'Ha ku khasbin kala-goysyada meel xanuun keenaysa.',
+    requiresClinicalClearanceFor: [],
   },
 };
 
-const UNSAFE_PATTERNS_HEART = /\b(sprint(?:s|ing)?|hiit|burpee(?:s)?|jumping\s*jack(?:s)?|stairmaster|thruster(?:s)?|shuttle(?:s)?|box\s*jump(?:s)?|max|heavy\s*deadlift(?:s)?|leg\s*press(?:es)?)\b/i;
-const UNSAFE_PATTERNS_BACK = /\b(romanian\s*deadlift(?:s)?|deadlift(?:s)?|russian\s*twist(?:s)?|leg\s*raise(?:s)?|sit[-\s]?up(?:s)?|superman(?:s)?|heavy\s*squat(?:s)?|good\s*morning(?:s)?)\b/i;
-const UNSAFE_PATTERNS_KNEE = /\b(jump(?:ing)?\s*squat(?:s)?|lunge(?:s)?|sprint(?:s|ing)?|jumping|stairmaster|box\s*jump(?:s)?|plyo(?:metric(?:s)?)?|step[-\s]?up(?:s)?)\b/i;
-const UNSAFE_PATTERNS_PREG = /\b(russian\s*twist(?:s)?|crunch(?:es)?|sit[-\s]?up(?:s)?|leg\s*raise(?:s)?|plank(?:s)?|burpee(?:s)?|jumping|sprint(?:s|ing)?|heavy|deadlift(?:s)?|supine)\b/i;
+const UNSAFE_PATTERNS_HEART =
+  /\b(sprint(?:s|ing)?|hiit|tabata|burpee(?:s)?|jumping\s*jack(?:s)?|mountain\s*climber(?:s)?|stairmaster|thruster(?:s)?|shuttle(?:s)?|box\s*jump(?:s)?|kettlebell\s*swing(?:s)?|max(?:imum)?\s*effort|heavy\s*deadlift(?:s)?|leg\s*press(?:es)?|high\s*intensity|crossfit|running|jogging)\b/i;
+const UNSAFE_PATTERNS_BACK =
+  /\b(romanian\s*deadlift(?:s)?|rdl(?:s)?|deadlift(?:s)?|russian\s*twist(?:s)?|leg\s*raise(?:s)?|sit[-\s]?up(?:s)?|crunch(?:es)?|superman(?:s)?|heavy\s*squat(?:s)?|barbell\s*squat(?:s)?|good\s*morning(?:s)?|bent[-\s]?over\s*row(?:s)?|back\s*extension(?:s)?|hyperextension(?:s)?)\b/i;
+const UNSAFE_PATTERNS_KNEE =
+  /\b(jump(?:ing)?\s*squat(?:s)?|bulgarian\s*split|lunge(?:s)?|sprint(?:s|ing)?|jumping\s*jack(?:s)?|jumping|stairmaster|box\s*jump(?:s)?|plyo(?:metric(?:s)?)?|step[-\s]?up(?:s)?|burpee(?:s)?|deep\s*squat(?:s)?|run(?:ning)?)\b/i;
+const UNSAFE_PATTERNS_PREG =
+  /\b(russian\s*twist(?:s)?|crunch(?:es)?|sit[-\s]?up(?:s)?|leg\s*raise(?:s)?|plank(?:s)?|burpee(?:s)?|jumping|sprint(?:s|ing)?|hiit|heavy|deadlift(?:s)?|supine|abdominal\s*twist(?:s)?|contact\s*sport)\b/i;
+const UNSAFE_PATTERNS_POSTPARTUM =
+  /\b(crunch(?:es)?|sit[-\s]?up(?:s)?|russian\s*twist(?:s)?|double\s*leg\s*raise(?:s)?|heavy\s*deadlift(?:s)?|heavy\s*squat(?:s)?|box\s*jump(?:s)?|jump(?:ing)?\s*squat(?:s)?|burpee(?:s)?|hiit|sprint(?:s|ing)?|full\s*plank(?:s)?|v[-\s]?up(?:s)?)\b/i;
 
 export function getSafeReplacementExercise(barriers: string[], femaleStatus: string): string {
   const f = normalizeFemaleStatus(femaleStatus);
   const b = new Set((barriers || []).map((x) => x.toLowerCase()));
-  if (f !== 'none') {
-    return 'Socod Deggan & Neefsasho Fudud (15 daqiiqo — ammaan u ah xaaladdaada)';
+  if (f === 'pregnant' || f === 'pregnant_t1' || f === 'pregnant_t2' || f === 'pregnant_t3') {
+    return 'Neefsasho Qoto Dheer & Socod Fudud (15 daqiiqo — u baahan oggolaansho dhakhtar xilliga uurka)';
+  }
+  if (f === 'postpartum' || f === 'csection') {
+    return 'Neefsashada Pelvic Floor & Socod Tartiib Ah (10–15 daqiiqo — u baahan oggolaanshaha dhakhtarka dhalmada kadib)';
+  }
+  if (f === 'breastfeeding' || f === 'breastfeeding_0_6' || f === 'breastfeeding_6_plus') {
+    return 'Socod Dhexdhexaad ah & Wall Pushups fudud (15–20 daqiiqo — jooji haddii daal ama xanuun timaaddo)';
   }
   if (b.has('heart_condition')) {
-    return 'Socod Dhexdhexaad ah ama Fadhi Is-fidin ah (15–20 daqiiqo — xoog yar, wadnaha ilaalinaya)';
+    return 'Socod Fudud / Fadhi Is-fidin ah (10–15 daqiiqo — u baahan qiimeyn dhakhtar ka hor)';
+  }
+  if (b.has('back_pain') && b.has('knee_pain')) {
+    return 'Neefsasho & Fadhi Garab/Gacan Dhaqaajin Fudud (10–15 daqiiqo — la tasho physiotherapist)';
   }
   if (b.has('back_pain')) {
-    return 'Bird-Dog & Dead Bug Tartiib ah (3 × 8 — dhabarka ilaalinaya)';
+    return 'Socod Siman & Fidin Fudud oo Kursi ah (15 daqiiqo — iska ilaali foorarsiga iyo culeyska)';
   }
   if (b.has('knee_pain')) {
-    return 'Glute Bridge & Seated Row (3 × 10 — jilbaha aan cadaadis saarayn)';
+    return 'Glute Bridge & Seated Resistance Row (3 × 10 — cadaadiska jilbaha ka ilaali)';
   }
   return 'Socod Fudud & Is-fidin (15 daqiiqo)';
 }
@@ -1136,29 +1950,56 @@ export function sanitizeWorkoutLineForSafety(
   line: string,
   barriers: string[],
   femaleStatus: string,
-): { text: string; replaced: boolean } {
+): { text: string; replaced: boolean; reason?: string } {
   const clean = String(line || '').trim();
   if (!clean) return { text: clean, replaced: false };
   const b = new Set((barriers || []).map((x) => x.toLowerCase()));
   const f = normalizeFemaleStatus(femaleStatus);
 
-  if (f !== 'none' && UNSAFE_PATTERNS_PREG.test(clean)) {
-    return { text: getSafeReplacementExercise(barriers, femaleStatus), replaced: true };
+  const isPreg =
+    f === 'pregnant' || f === 'pregnant_t1' || f === 'pregnant_t2' || f === 'pregnant_t3';
+  const isPostpartum = f === 'postpartum' || f === 'csection';
+
+  if (isPreg && UNSAFE_PATTERNS_PREG.test(clean)) {
+    return {
+      text: getSafeReplacementExercise(barriers, femaleStatus),
+      replaced: true,
+      reason: 'pregnancy_restriction',
+    };
+  }
+  if (isPostpartum && UNSAFE_PATTERNS_POSTPARTUM.test(clean)) {
+    return {
+      text: getSafeReplacementExercise(barriers, femaleStatus),
+      replaced: true,
+      reason: 'postpartum_restriction',
+    };
   }
   if (b.has('heart_condition') && UNSAFE_PATTERNS_HEART.test(clean)) {
-    return { text: getSafeReplacementExercise(barriers, femaleStatus), replaced: true };
+    return {
+      text: getSafeReplacementExercise(barriers, femaleStatus),
+      replaced: true,
+      reason: 'heart_condition_restriction',
+    };
   }
   if (b.has('back_pain') && UNSAFE_PATTERNS_BACK.test(clean)) {
-    return { text: getSafeReplacementExercise(barriers, femaleStatus), replaced: true };
+    return {
+      text: getSafeReplacementExercise(barriers, femaleStatus),
+      replaced: true,
+      reason: 'back_pain_restriction',
+    };
   }
   if (b.has('knee_pain') && UNSAFE_PATTERNS_KNEE.test(clean)) {
-    return { text: getSafeReplacementExercise(barriers, femaleStatus), replaced: true };
+    return {
+      text: getSafeReplacementExercise(barriers, femaleStatus),
+      replaced: true,
+      reason: 'knee_pain_restriction',
+    };
   }
   return { text: clean, replaced: false };
 }
 
 // ---------------------------------------------------------------------------
-// 5. AI OUTPUT VALIDATOR & SANITIZER
+// 7. AI OUTPUT VALIDATOR & SANITIZER
 // ---------------------------------------------------------------------------
 
 export function stripHtmlTags(str: unknown, maxLen = 400): string {
@@ -1209,11 +2050,14 @@ export function validateAndNormalizePlanResponse(
   femaleStatus: string = 'none',
 ): ValidatedMealPlanOutput {
   const safeDays = ['Isniin', 'Talaado', 'Arbaco', 'Khamiis', 'Jimco', 'Sabti', 'Axad'];
-  const aiMeals = Array.isArray(rawAi?.mealPlan) ? rawAi.mealPlan : [];
-  const defaultBreakfast = computeRecipeBreakdown('canjeero_ukun', 'quraac', metrics.targetCalories * 0.3).mealName;
-  const defaultLunch = computeRecipeBreakdown('bariis_digaag', 'qado', metrics.targetCalories * 0.4).mealName;
-  const defaultDinner = computeRecipeBreakdown('kalluun_digir', 'casho', metrics.targetCalories * 0.3).mealName;
+  const bRec = computeRecipeBreakdown('fuul_rooti', 'quraac', metrics.targetCalories * 0.3);
+  const lRec = computeRecipeBreakdown('bariis_digaag', 'qado', metrics.targetCalories * 0.4);
+  const dRec = computeRecipeBreakdown('kalluun_digir', 'casho', metrics.targetCalories * 0.3);
+  const defaultBreakfast = bRec.found ? bRec.mealName : 'Fuul & Rooti iyo Khudaar';
+  const defaultLunch = lRec.found ? lRec.mealName : 'Bariis, Digaag Duban & Khudaar';
+  const defaultDinner = dRec.found ? dRec.mealName : 'Kalluun Duban, Digir & Khudaar';
 
+  const aiMeals = Array.isArray(rawAi?.mealPlan) ? rawAi.mealPlan : [];
   const mealPlan = safeDays.map((dayName, idx) => {
     const src = aiMeals[idx] || {};
     return {
@@ -1227,6 +2071,7 @@ export function validateAndNormalizePlanResponse(
   });
 
   const aiWorkouts = Array.isArray(rawAi?.workoutPlan) ? rawAi.workoutPlan : [];
+  const isPostpartum = normalizeFemaleStatus(femaleStatus) === 'postpartum' || normalizeFemaleStatus(femaleStatus) === 'csection';
   const workoutPlan = safeDays.map((dayName, idx) => {
     const src = aiWorkouts[idx] || {};
     const rawExercises = Array.isArray(src.exercises) ? src.exercises : [];
@@ -1237,7 +2082,8 @@ export function validateAndNormalizePlanResponse(
     ]).map((ex: unknown) => sanitizeWorkoutLineForSafety(stripHtmlTags(ex, 160), barriers, femaleStatus).text);
 
     const rawDur = Number(src.durationMinutes);
-    const maxDur = barriers.includes('heart_condition') || metrics.isPregnancyOrLactationProtected ? 30 : 50;
+    const maxDur =
+      barriers.includes('heart_condition') || metrics.isPregnancyOrLactationProtected || isPostpartum ? 30 : 50;
     const durationMinutes = Number.isFinite(rawDur)
       ? Math.min(maxDur, Math.max(15, Math.round(rawDur)))
       : Math.min(maxDur, 25);
@@ -1353,7 +2199,6 @@ export function validateAndNormalizeRecalibration(
     nextChunkTitle:
       stripHtmlTags(rawAi?.nextChunkTitle, 80) ||
       `Qorshaha Cusub (${Math.max(1, remainingDays)} Maalmood)`,
-    // Always enforce deterministic server-calculated nutrition/burn targets
     updatedDailyCalories: metrics.targetCalories,
     updatedProteinGrams: metrics.proteinGrams,
     updatedCarbGrams: metrics.carbGrams,

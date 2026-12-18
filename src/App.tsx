@@ -35,6 +35,13 @@ function isAdminLocation(): boolean {
   );
 }
 
+function extractFragmentToken(hashStr: string): string {
+  const raw = String(hashStr || '').replace(/^#/, '');
+  if (!raw) return '';
+  const match = raw.match(/(?:^|[&#?])t=([^&#]+)/i);
+  return match ? safeDecodeSegment(match[1]).trim() : '';
+}
+
 function getCheckinCodeFromLocation(): string | null {
   if (typeof window === 'undefined') return null;
   const searchParams = new URLSearchParams(window.location.search);
@@ -50,7 +57,7 @@ function getCheckinCodeFromLocation(): string | null {
     return safeDecodeSegment(path.slice('/checkin/'.length).replace(/\/+$/, '')).trim();
   }
   if (window.location.hash.startsWith('#checkin')) {
-    const raw = window.location.hash.slice('#checkin'.length).replace(/^\/+/, '');
+    const raw = window.location.hash.slice('#checkin'.length).split('#')[0].split('?')[0].replace(/^\/+/, '');
     return safeDecodeSegment(raw).trim();
   }
   return null;
@@ -58,6 +65,8 @@ function getCheckinCodeFromLocation(): string | null {
 
 function getCheckinTokenFromLocation(): string {
   if (typeof window === 'undefined') return '';
+  const fromHash = extractFragmentToken(window.location.hash);
+  if (fromHash) return fromHash;
   return (new URLSearchParams(window.location.search).get('t') || '').trim();
 }
 
@@ -106,7 +115,7 @@ function getInitialEntryParamsFromLocation(): {
   const quiz = sp.get('quiz') === '1' || path === '/quiz';
   const home = sp.get('home') === '1';
   const pass = (sp.get('pass') || '').trim();
-  const passToken = (sp.get('t') || '').trim();
+  const passToken = extractFragmentToken(window.location.hash) || (sp.get('t') || '').trim();
 
   return { pass, passToken, start, quiz, home, ref: storedRef };
 }
@@ -260,7 +269,7 @@ export default function App() {
         const code = String(ev.data.passCode || '').trim();
         const pToken = String(ev.data.passToken || '').trim();
         const basePath = code ? `/checkin/${encodeURIComponent(code)}` : '/checkin';
-        const nextUrl = code && pToken ? `${basePath}?t=${encodeURIComponent(pToken)}` : basePath;
+        const nextUrl = code && pToken ? `${basePath}#t=${encodeURIComponent(pToken)}` : basePath;
         window.history.pushState(null, '', nextUrl);
         setShowAdmin(false);
         setCheckinCode(code);
@@ -300,15 +309,15 @@ export default function App() {
   const showingSubView = showAdmin || checkinCode !== null;
   const iframeQuery = new URLSearchParams();
   if (entryParams.pass) iframeQuery.set('pass', entryParams.pass);
-  if (entryParams.passToken) iframeQuery.set('t', entryParams.passToken);
   if (entryParams.start) iframeQuery.set('start', '1');
   if (entryParams.quiz) iframeQuery.set('quiz', '1');
   if (entryParams.home) iframeQuery.set('home', '1');
   if (entryParams.ref) iframeQuery.set('ref', entryParams.ref);
   const qs = iframeQuery.toString();
+  const hashSuffix = entryParams.passToken ? `#t=${encodeURIComponent(entryParams.passToken)}` : '';
   const iframeSrc = qs
-    ? `/assets/aistudio/gemini-code-1796374329003_5455ff16.html?${qs}`
-    : '/assets/aistudio/gemini-code-1796374329003_5455ff16.html';
+    ? `/assets/aistudio/gemini-code-1796374329003_5455ff16.html?${qs}${hashSuffix}`
+    : `/assets/aistudio/gemini-code-1796374329003_5455ff16.html${hashSuffix}`;
 
   return (
     <div className="w-full h-[100dvh] overflow-hidden bg-[#0F1E2E]">
@@ -351,7 +360,7 @@ export default function App() {
                 const clean = String(passCode || '').trim();
                 const cleanTok = String(passToken || '').trim();
                 const nextUrl = clean
-                  ? `/?pass=${encodeURIComponent(clean)}${cleanTok ? `&t=${encodeURIComponent(cleanTok)}` : ''}`
+                  ? `/?pass=${encodeURIComponent(clean)}${cleanTok ? `#t=${encodeURIComponent(cleanTok)}` : ''}`
                   : '/';
                 window.history.pushState(null, '', nextUrl);
                 setEntryParams((prev) => ({ ...prev, pass: clean, passToken: cleanTok, start: false, quiz: false, home: false }));
