@@ -146,6 +146,16 @@
     @media (prefers-reduced-motion: reduce) {
       .fp-ex-frame-b { animation: none; opacity: 0; }
     }
+    html {
+      scroll-behavior: smooth;
+    }
+    .fp-no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    .fp-no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col items-center py-2.5 px-2 sm:py-9 sm:px-5 transition-colors duration-200">
@@ -291,6 +301,10 @@
       postpartumStage: '0-6m',
       birthRecoveryType: 'vaginal',
       coreSeparationConcern: 'yes',
+      dobDay: '',
+      dobMonth: '',
+      dobYear: '',
+      dob: '',
       birthYear: '',
       weight: '',
       targetWeight: '',
@@ -324,6 +338,8 @@
       manualSenderPhone: '',
       manualNote: '',
       pendingOrderRef: '',
+      orderToken: '',
+      verificationMode: '',
       pendingOrderStatus: '',
       pendingOrderMethod: '',
       pendingRejectionReason: '',
@@ -435,7 +451,106 @@
       }
     });
 
+    function parseClientDobParts(day, month, year) {
+      const dNum = Number(day);
+      const mNum = Number(month);
+      const yNum = Number(year);
+      if (!Number.isInteger(dNum) || !Number.isInteger(mNum) || !Number.isInteger(yNum)) return '';
+      if (yNum < 1920 || yNum > 2100 || mNum < 1 || mNum > 12 || dNum < 1 || dNum > 31) return '';
+      const dt = new Date(Date.UTC(yNum, mNum - 1, dNum));
+      if (dt.getUTCFullYear() !== yNum || dt.getUTCMonth() !== mNum - 1 || dt.getUTCDate() !== dNum) return '';
+      return `${String(yNum).padStart(4, '0')}-${String(mNum).padStart(2, '0')}-${String(dNum).padStart(2, '0')}`;
+    }
+
+    function validateClientAdultDob(dobStr, referenceDate) {
+      const raw = String(dobStr || '').trim();
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+      if (!match) {
+        return { valid: false, reason: 'Fadlan geli taariikhda dhalashada oo dhammaystiran (Maalin, Bil, Sano — 18+ oo keliya).' };
+      }
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      const normalized = parseClientDobParts(day, month, year);
+      if (!normalized) {
+        return { valid: false, reason: 'Taariikhda dhalashadu sax ma aha (tusaale: Febraayo ma laha 30 maalmood).' };
+      }
+      const ref = referenceDate || new Date();
+      const refY = ref.getFullYear();
+      const refM = ref.getMonth() + 1;
+      const refD = ref.getDate();
+      if (year > refY || (year === refY && (month > refM || (month === refM && day > refD)))) {
+        return { valid: false, reason: 'Taariikhda dhalashadu ma noqon karto mustaqbalka.' };
+      }
+      let ageYears = refY - year;
+      if (refM < month || (refM === month && refD < day)) ageYears -= 1;
+      if (ageYears < 18) {
+        return {
+          valid: false,
+          ageYears,
+          dob: normalized,
+          birthYear: year,
+          reason: 'FitPlan waxaa loo qorsheeyay dadka waaweyn ee da’doodu tahay 18 sano iyo ka weyn oo keliya. Dadka ka yar 18 sano fadlan ha u adeegsanina qorsheyaasha cunto-dhimista; la tashada dhakhtar.'
+        };
+      }
+      if (ageYears > 105) {
+        return { valid: false, reason: 'Fadlan hubi sanadka dhalashada (18 ilaa 105 sano).' };
+      }
+      return { valid: true, dob: normalized, birthYear: year, ageYears };
+    }
+
+    function computeClientAgeYears() {
+      const candidateDob = state.dob || parseClientDobParts(state.dobDay, state.dobMonth, state.dobYear);
+      if (candidateDob) {
+        const res = validateClientAdultDob(candidateDob);
+        if (typeof res.ageYears === 'number') {
+          return { ageYears: res.ageYears, valid: res.valid, dob: res.dob, reason: res.reason };
+        }
+        return { ageYears: null, valid: false, dob: candidateDob, reason: res.reason };
+      }
+      const legacyYr = parseInt(state.birthYear, 10);
+      if (Number.isInteger(legacyYr) && legacyYr >= 1920) {
+        const curY = new Date().getFullYear();
+        const ageYears = curY - legacyYr;
+        return { ageYears, valid: ageYears >= 18 && ageYears <= 105, dob: '', reason: ageYears < 18 ? '18+ oo keliya' : '' };
+      }
+      return { ageYears: 28, valid: false, dob: '', reason: 'Taariikhda dhalashada (18+) waa waajib.' };
+    }
+
+    function mergeDayTrackers(localMap, serverMap) {
+      const out = {};
+      const localObj = (localMap && typeof localMap === 'object' && !Array.isArray(localMap)) ? localMap : {};
+      const serverObj = (serverMap && typeof serverMap === 'object' && !Array.isArray(serverMap)) ? serverMap : {};
+      const keys = Array.from(new Set([...Object.keys(localObj), ...Object.keys(serverObj)]));
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        const a = localObj[k] || {};
+        const b = serverObj[k] || {};
+        const maxExLen = Math.max(
+          Array.isArray(a.exerciseDone) ? a.exerciseDone.length : 0,
+          Array.isArray(b.exerciseDone) ? b.exerciseDone.length : 0
+        );
+        const exerciseDone = Array.from({ length: maxExLen }, (_, idx) => Boolean((a.exerciseDone && a.exerciseDone[idx]) || (b.exerciseDone && b.exerciseDone[idx])));
+        const sleepHours = Math.max(Number(a.sleepHours) || 0, Number(b.sleepHours) || 0);
+        out[k] = {
+          breakfast: Boolean(a.breakfast || b.breakfast),
+          lunch: Boolean(a.lunch || b.lunch),
+          dinner: Boolean(a.dinner || b.dinner),
+          snacks: Boolean(a.snacks || b.snacks),
+          workout: Boolean(a.workout || b.workout),
+          sleep: Boolean(a.sleep || b.sleep || sleepHours > 0),
+          sleepHours: Math.round(sleepHours * 10) / 10,
+          sleepSource: (a.sleepSource === 'google_fit' || b.sleepSource === 'google_fit') ? 'google_fit' : 'manual',
+          waterGlasses: Math.max(Number(a.waterGlasses) || 0, Number(b.waterGlasses) || 0),
+          exerciseDone
+        };
+      }
+      return out;
+    }
+
     function buildProfileSnapshot() {
+      const builtDob = state.dob || parseClientDobParts(state.dobDay, state.dobMonth, state.dobYear) || '';
+      const parsedYr = Number(state.dobYear) || Number(state.birthYear) || (builtDob ? Number(builtDob.slice(0, 4)) : null);
       return {
         fullName: state.fullName || '',
         gender: state.gender || 'rag',
@@ -445,7 +560,11 @@
         postpartumStage: isBreastfeedingUser() ? (state.postpartumStage || '0-6m') : '',
         birthRecoveryType: isBreastfeedingUser() ? (state.birthRecoveryType || 'vaginal') : '',
         coreSeparationConcern: isBreastfeedingUser() ? (state.coreSeparationConcern || 'yes') : '',
-        birthYear: Number(state.birthYear) || 1995,
+        dob: builtDob,
+        dobDay: Number(state.dobDay) || undefined,
+        dobMonth: Number(state.dobMonth) || undefined,
+        dobYear: Number(state.dobYear) || undefined,
+        birthYear: parsedYr || undefined,
         height: Number(state.height) || 175,
         weight: Number(state.weight) || 75,
         targetWeight: isPregnantUser() ? (Number(state.weight) || 75) : (Number(state.targetWeight) || Number(state.weight) || 75),
@@ -509,11 +628,17 @@
       if (_trackerSyncTimer) clearTimeout(_trackerSyncTimer);
       _trackerSyncTimer = setTimeout(async () => {
         try {
+          const passToken = String((state.passInfo && state.passInfo.passToken) || '');
+          const refId = String((state.passInfo && state.passInfo.orderReferenceId) || state.pendingOrderRef || state.txCode || '');
+          const headers = { 'Content-Type': 'application/json' };
+          if (passToken) headers['x-pass-token'] = passToken;
           await fetch('/api/passes/sync-progress', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({
               passCode: state.passInfo.passCode,
+              passToken,
+              orderReferenceId: refId,
               progress: loadAllDayTrackers()
             })
           });
@@ -743,6 +868,7 @@
           selectedPlan: state.selectedPlan || '3m',
           txCode: state.txCode || '',
           pendingOrderRef: state.pendingOrderRef || '',
+          orderToken: state.orderToken || '',
           passInfo: state.passInfo || null,
           profile: buildProfileSnapshot(),
           savedAt: new Date().toISOString()
@@ -774,6 +900,18 @@
       state.postpartumStage = p.postpartumStage || '0-6m';
       state.birthRecoveryType = p.birthRecoveryType || 'vaginal';
       state.coreSeparationConcern = p.coreSeparationConcern || 'yes';
+      if (p.dob) {
+        state.dob = String(p.dob);
+        const parts = String(p.dob).split('-');
+        if (parts.length === 3) {
+          state.dobYear = String(Number(parts[0]) || '');
+          state.dobMonth = String(Number(parts[1]) || '');
+          state.dobDay = String(Number(parts[2]) || '');
+        }
+      }
+      if (p.dobYear) state.dobYear = String(p.dobYear);
+      if (p.dobMonth) state.dobMonth = String(p.dobMonth);
+      if (p.dobDay) state.dobDay = String(p.dobDay);
       if (p.birthYear) state.birthYear = String(p.birthYear);
       if (p.height) state.height = String(p.height);
       if (p.weight) state.weight = String(p.weight);
@@ -804,6 +942,7 @@
       const planId = (passObj && passObj.planId) || savedObj.selectedPlan || '3m';
       state.selectedPlan = PLAN_TIERS[planId] ? planId : '3m';
       state.passInfo = passObj;
+      state.orderToken = savedObj.orderToken || state.orderToken || '';
       state.txCode = (passObj && passObj.orderReferenceId) || savedObj.txCode || state.txCode || '';
       state.pendingOrderRef = state.txCode || savedObj.pendingOrderRef || '';
       state.acceptedTerms = true;
@@ -817,22 +956,45 @@
       return true;
     }
 
-    async function restoreFromPassCodeParam(passCode) {
+    async function restoreFromPassCodeParam(passCode, tokenOverride) {
       const clean = String(passCode || '').trim().toUpperCase();
       if (!clean) return false;
+      const savedBook = loadSavedBookSnapshot();
+      const savedToken = savedBook && savedBook.passInfo && savedBook.passInfo.passCode === clean
+        ? String(savedBook.passInfo.passToken || '')
+        : '';
+      const passToken = String(tokenOverride || savedToken || '').trim();
       state.isRestoringPass = true;
       state.restorePassError = '';
       render();
       try {
-        const res = await fetch(`/api/checkin/${encodeURIComponent(clean)}`, { cache: 'no-store' });
+        const headers = {};
+        if (passToken) headers['x-pass-token'] = passToken;
+        const url = passToken
+          ? `/api/checkin/${encodeURIComponent(clean)}?t=${encodeURIComponent(passToken)}`
+          : `/api/checkin/${encodeURIComponent(clean)}`;
+        const res = await fetch(url, { cache: 'no-store', headers });
         const data = await res.json().catch(() => ({}));
         state.isRestoringPass = false;
         if (res.ok && data && data.found && data.pass) {
+          if (data.requiresToken) {
+            if (savedBook && savedBook.passInfo && savedBook.passInfo.passCode === clean) {
+              applyRestoredBook(savedBook, savedBook.passInfo);
+              render();
+              return true;
+            }
+            state.restorePassError = 'Furitaanka xogta gaarka ah waxay u baahan tahay QR Link-gaaga dhammaystiran (?t=...) ama fur bogga Check-in.';
+            render();
+            return false;
+          }
           if (data.progress && typeof data.progress === 'object' && !Array.isArray(data.progress)) {
             const localAll = loadAllDayTrackers();
-            const merged = Object.assign({}, localAll, data.progress);
+            const merged = mergeDayTrackers(localAll, data.progress);
             saveAllDayTrackers(merged);
           }
+          const passWithToken = passToken && !data.pass.passToken
+            ? Object.assign({}, data.pass, { passToken })
+            : data.pass;
           const fallbackProfile = {
             fullName: data.pass.customerName || 'Macmiilka FitPlan',
             goal: data.pass.goal || 'loss',
@@ -842,10 +1004,10 @@
             {
               selectedPlan: data.pass.planId || '3m',
               txCode: data.pass.orderReferenceId || '',
-              passInfo: data.pass,
+              passInfo: passWithToken,
               profile: Object.assign(fallbackProfile, data.profile || {})
             },
-            data.pass
+            passWithToken
           );
           render();
           return true;
@@ -853,6 +1015,11 @@
         state.restorePassError = 'Koodhka buugga lama helin. Fadlan hubi Pass Code-kaaga.';
       } catch (_err) {
         state.isRestoringPass = false;
+        if (savedBook && savedBook.passInfo && savedBook.passInfo.passCode === clean) {
+          applyRestoredBook(savedBook, savedBook.passInfo);
+          render();
+          return true;
+        }
         state.restorePassError = 'Internet-ka ayaan shaqayn, laguma soo dejin karo buugga cusub.';
       }
       render();
@@ -869,11 +1036,15 @@
     async function syncPassProfileSnapshot(passObj, referenceId) {
       if (!passObj || !passObj.passCode || !referenceId) return;
       try {
+        const passToken = String(passObj.passToken || '');
+        const headers = { 'Content-Type': 'application/json' };
+        if (passToken) headers['x-pass-token'] = passToken;
         await fetch('/api/passes/attach-profile', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             passCode: passObj.passCode,
+            passToken,
             referenceId,
             profileSnapshot: buildProfileSnapshot()
           })
@@ -883,13 +1054,20 @@
 
     function openAiCheckinView(passCode) {
       const cleanCode = String(passCode || (state.passInfo && state.passInfo.passCode) || '').trim();
+      const passToken = String((state.passInfo && state.passInfo.passToken) || '').trim();
       try {
         if (window.parent && window.parent !== window) {
-          window.parent.postMessage({ type: 'FITPLAN_OPEN_CHECKIN', passCode: cleanCode }, window.location.origin);
+          window.parent.postMessage({ type: 'FITPLAN_OPEN_CHECKIN', passCode: cleanCode, passToken }, window.location.origin);
           return;
         }
       } catch (_e) {}
-      window.location.href = cleanCode ? `/checkin/${encodeURIComponent(cleanCode)}` : '/checkin';
+      if (!cleanCode) {
+        window.location.href = '/checkin';
+        return;
+      }
+      window.location.href = passToken
+        ? `/checkin/${encodeURIComponent(cleanCode)}?t=${encodeURIComponent(passToken)}`
+        : `/checkin/${encodeURIComponent(cleanCode)}`;
     }
 
     function escapeAttr(val) {
@@ -1478,9 +1656,9 @@
       },
       {
         id: 'supp_lcarnitine',
-        title: 'L-Carnitine',
+        title: 'L-Carnitine (Ikhtiyaari)',
         dailyGrams: 2,
-        portionLabel: '2g / maalin (Tababarka ka hor)',
+        portionLabel: '2g / maalin (Ikhtiyaari — La tasho khabiir)',
         kcal: 0,
         proteinG: 0,
         carbsG: 0,
@@ -1488,7 +1666,7 @@
         fiberG: 0,
         goals: ['loss', 'lean'],
         pregnancySafe: false,
-        desc: 'Caawiya isticmaalka tamarta iyo baruur gubidda inta jimicsigu socdo'
+        desc: 'Kaabis ikhtiyaari ah oo aan lagama maarmaan ahayn; caddaynta ku saabsan baruur-dhimista waa kooban tahay (la tasho dhakhtar)'
       },
       {
         id: 'supp_electrolytes',
@@ -1502,7 +1680,7 @@
         fiberG: 0,
         goals: ['football', 'fitness'],
         pregnancySafe: false,
-        desc: 'Soo celiya milixda & tamarta luntay dhididka ka dib, kana hortaga murqo-xanuunka'
+        desc: 'Soo celiya milixda & biyaha luma dhididka badan kadib (qiyaasaha ku xiran nooca shirkadda)'
       },
       {
         id: 'supp_omega3',
@@ -1516,7 +1694,7 @@
         fiberG: 0,
         goals: ['loss', 'lean', 'gain', 'football', 'fitness'],
         pregnancySafe: true,
-        desc: 'Ilaaliya caafimaadka wadnaha, kala-goysyada, jilbaha, iyo soo kabashada'
+        desc: 'Dufan caafimaad leh (Omega-3); fadlan hubi qiyaasta dhaqtarka haddii aad qaadato daawooyin dhiig-fududeeye ah'
       },
       {
         id: 'supp_prenatal',
@@ -1530,7 +1708,7 @@
         fiberG: 0,
         goals: ['loss', 'lean', 'gain', 'fitness', 'football'],
         pregnancySafe: true,
-        desc: 'Taageerada birta (Iron), Folic Acid, iyo fiitamiinnada hooyada & ilmaha'
+        desc: 'Taageerada birta (Iron), Folic Acid, iyo fiitamiinnada hooyada — isticmaal sida dhakhtarkaagu qoray'
       },
       {
         id: 'supp_calcium_d3',
@@ -1544,13 +1722,13 @@
         fiberG: 0,
         goals: ['loss', 'lean', 'gain', 'fitness', 'football'],
         pregnancySafe: true,
-        desc: 'Xoojiya lafaha iyo ilkaha xilliga uurka ama nuujinta'
+        desc: 'Kaabista Calcium iyo Vitamin D3 — la tasho dhakhtarkaaga qiyaasta ku habboon'
       },
       {
         id: 'supp_collagen',
-        title: 'Collagen Peptides + Vitamin C (Maqaarka & Jeex-jeexa)',
+        title: 'Collagen Peptides + Vitamin C (Ikhtiyaari)',
         dailyGrams: 10,
-        portionLabel: '10g / maalin (1 Scoop biyo/casiir)',
+        portionLabel: '10g / maalin (1 Scoop)',
         kcal: 36,
         proteinG: 9,
         carbsG: 0,
@@ -1558,7 +1736,7 @@
         fiberG: 0,
         goals: ['loss', 'lean', 'gain', 'fitness', 'football'],
         pregnancySafe: false,
-        desc: 'Caawiya adkaynta maqaarka jilcay, soo-kabashada unugyada & khafiifinta jeex-jeexa (Stretch Marks)'
+        desc: 'Borotiin kaabis ah oo maqaarka taageeri kara; natiijooyinka jeex-jeexu way ku kala duwan yihiin qofka'
       },
       {
         id: 'supp_multivit',
@@ -1572,7 +1750,7 @@
         fiberG: 0,
         goals: ['loss', 'lean', 'gain', 'football', 'fitness'],
         pregnancySafe: false,
-        desc: 'Buuxiya fiitamiinnada, Zinc & Magnesium si maqaarku u soo kabto hurdada & tamartuna u wanaagsanaadaan'
+        desc: 'Buuxiya fiitamiinnada & macdanta guud haddii cuntadu kooban tahay (la tasho farmashiiste)'
       }
     ];
 
@@ -2004,10 +2182,57 @@
         ? `/assets/exercises/${poseKey}.jpg`
         : `/assets/exercises/${poseKey}_b.jpg`;
 
+      const exSafetyMeta = {
+        legpress: { equipment: 'Mashiinka Leg Press (Gym)', rest: '60s', warmup: '3 daqiiqo baaskiil/socod fudud', cooldown: 'Fidinta bowdyaha 30s', beginnerAlt: 'Chair Sit-to-Stand', advancedAlt: 'Single-Leg Press fudud', homeAlt: 'Chair Squats (guriga)', gymAlt: 'Leg Press (culays xakamaysan)', safetyLimit: 'Ha qufulin jilbaha; culays culus ka fogow haddii jilbuhu xanuunayaan.' },
+        squat: { equipment: 'Qalab la’aan ama Kursi', rest: '60s', warmup: '3 daqiiqo socod & wareejinta miskaha', cooldown: 'Fidinta bowdyaha & kubka 30s', beginnerAlt: 'Kursi ku fadhiiso oo ka kac (Chair Squat)', advancedAlt: 'Goblet Squat dumbbell leh', homeAlt: 'Bodyweight / Chair Squat', gymAlt: 'Box Squat ama Leg Press fudud', safetyLimit: 'Ka fogow boodboodka (Jump Squats) haddii jilbo ama wadno xanuun jiro.' },
+        lunge: { equipment: 'Qalab la’aan', rest: '60s', warmup: '2 daqiiqo wareejinta miskaha', cooldown: 'Fidinta lugaha 30s', beginnerAlt: 'Reverse Lunge iyadoo kursi la haysto', advancedAlt: 'Walking Dumbbell Lunge', homeAlt: 'Static Split Squat', gymAlt: 'Leg Curl ama Supported Lunge', safetyLimit: 'U beddel Glute Bridge haddii jilibka xanuun kaa qabto.' },
+        calfraise: { equipment: 'Qalab la’aan ama Gidaar', rest: '45s', warmup: 'Wareejinta canqawga 60s', cooldown: 'Fidinta kubka 20s', beginnerAlt: 'Fadhiga suulasha kor u qaad', advancedAlt: 'Single-leg Calf Raise', homeAlt: 'Gidaarka taabo', gymAlt: 'Standing Calf Machine', safetyLimit: 'Tartiib u samee haddii canqawgu jilicsan yahay.' },
+        bridge: { equipment: 'Salli / Gogol', rest: '45–60s', warmup: 'Pelvic Tilts 6 jeer', cooldown: 'Neefsasho 30s', beginnerAlt: 'Qaadis gaaban oo tartiib ah', advancedAlt: '2s hold meesha sare', homeAlt: 'Gogol guriga', gymAlt: 'Mat area', safetyLimit: 'Ha ku dhabar-jiifan muddo dheer uurka bilaha dambe.' },
+        chestpress: { equipment: 'Mashiin / Kursi & Dumbbells', rest: '60s', warmup: 'Wareejinta garbaha 2 daqiiqo', cooldown: 'Fidinta xabadka 30s', beginnerAlt: 'Wall Pushup', advancedAlt: 'Incline Dumbbell Press', homeAlt: 'Incline Pushups', gymAlt: 'Seated Chest Press Machine', safetyLimit: 'Ha dhigin garbaha meel xanuun leh; neefso intaad riixayso.' },
+        pushup: { equipment: 'Gidaar, Miis ama Salli', rest: '60s', warmup: 'Wareejinta garbaha & curcurka 2 daqiiqo', cooldown: 'Fidinta xabadka albaabka agtiisa', beginnerAlt: 'Wall Pushup (gidaarka)', advancedAlt: 'Standard Floor Pushup', homeAlt: 'Wall ama Incline Pushup', gymAlt: 'Chest Press Machine', safetyLimit: 'Ha samayn floor pushup xilliga uurka dambe — ka dooro gidaarka.' },
+        lateral: { equipment: 'Dumbbells fudud / Caag biyo ah', rest: '45s', warmup: 'Arm circles 1 daqiiqo', cooldown: 'Fidinta garbaha 20s', beginnerAlt: 'Qalab la’aan arm raises', advancedAlt: 'Light Dumbbell Raises', homeAlt: 'Labo caag biyo ah oo yaryar', gymAlt: 'Dumbbell Lateral Raises', safetyLimit: 'Ha dhaafin dhererka garbaha haddii garabku ku xanuuno.' },
+        shoulderpress: { equipment: 'Dumbbells fudud / Kursi', rest: '60s', warmup: 'Wareejinta garbaha 2 daqiiqo', cooldown: 'Fidinta gacmaha & qoorta', beginnerAlt: 'Seated Arm Raises qalab la’aan', advancedAlt: 'Dumbbell Overhead Press', homeAlt: 'Caagag biyo ah oo fadhi ah', gymAlt: 'Seated Shoulder Press Machine', safetyLimit: 'Dhabarka toosi; jooji haddii garabka xanuun kaa qabto.' },
+        dip: { equipment: 'Kursi adag ama Cable Pushdown', rest: '45–60s', warmup: 'Arm circles 2 daqiiqo', cooldown: 'Triceps stretch 20s', beginnerAlt: 'Seated Tricep Pushdown fudud', advancedAlt: 'Bench Dips', homeAlt: 'Kursi adag oo gidaarka ku tiirsan', gymAlt: 'Rope Tricep Pushdown', safetyLimit: 'Garbaha hoos u dhig; haddii garabku xanuuno beddel Tricep Extension.' },
+        pulldown: { equipment: 'Lat Pulldown Machine', rest: '60s', warmup: 'Band Pull-aparts 10 jeer', cooldown: 'Fidinta dhabarka sare 30s', beginnerAlt: 'Resistance Band Pulldown', advancedAlt: 'Lat Pulldown culays xakamaysan', homeAlt: 'Resistance Band albaabka ku xiran', gymAlt: 'Lat Pulldown Machine', safetyLimit: 'Ha qalloocin dhabarka gadaal marka aad soo jiidayso.' },
+        row: { equipment: 'Cable Machine ama Resistance Band', rest: '60s', warmup: 'Garbaha gadaal u wareeji 10 jeer', cooldown: 'Fidinta dhabarka sare 30s', beginnerAlt: 'Band Pull-aparts', advancedAlt: 'Chest-Supported Dumbbell Row', homeAlt: 'Resistance Band lugaha ku xiran', gymAlt: 'Seated Cable Row', safetyLimit: 'Dhabarka toosi; ha ruxin miskaha.' },
+        curl: { equipment: 'Dumbbells fudud / Caag biyo ah', rest: '45s', warmup: 'Wareejinta curcurka', cooldown: 'Fidinta gacanta hore 20s', beginnerAlt: 'Culays yar 1–2kg', advancedAlt: 'Hammer Curls', homeAlt: 'Caagag biyo ama Band', gymAlt: 'Dumbbell / Cable Curls', safetyLimit: 'Xusullada jirka ku hay adigoon dhabarka qalloocin.' },
+        catcow: { equipment: 'Salli / Gogol', rest: '30s', warmup: 'Neef qoto dheer 3 jeer', cooldown: 'Nasasho fudud', beginnerAlt: 'Fadhiga dhabarka soo qallooci/toosi', advancedAlt: 'Cat-Cow + Pelvic Tilts', homeAlt: 'Gogol guriga', gymAlt: 'Stretching mat', safetyLimit: 'Tartiib u samee iyadoo aan qoorta lagu cadaadin.' },
+        hinge: { equipment: 'Qalab la’aan ama Dumbbells', rest: '60s', warmup: 'Hip hinge qalab la’aan 8 jeer', cooldown: 'Hamstring stretch 30s', beginnerAlt: 'Glute Bridge', advancedAlt: 'Light Dumbbell RDL', homeAlt: 'Glute Bridge (beddel ammaan ah)', gymAlt: 'Hamstring Curl Machine', safetyLimit: 'Ha samayn haddii dhabarka hoose ku xanuuno; ka dooro Glute Bridge.' },
+        birddog: { equipment: 'Salli / Gogol', rest: '45–60s', warmup: 'Cat-Cow 6 jeer', cooldown: 'Child’s Pose 30s', beginnerAlt: 'Hal gacan ama hal lug oo keliya fidi', advancedAlt: 'Hayso 3 ilbiriqsi markasta', homeAlt: 'Salli guriga', gymAlt: 'Mat area', safetyLimit: 'U fiican dhabar-ilaalinta; jooji haddii jilbaha xanuun ka dareento.' },
+        deadbug: { equipment: 'Salli / Gogol', rest: '45s', warmup: 'Neefsasho dhabarka dhulka ku hay', cooldown: 'Jilbaha laab oo naso 30s', beginnerAlt: 'Heel Slides (ciribta dhulka ku dul jiid)', advancedAlt: 'Gacan iyo lug is-dhaaf ah', homeAlt: 'Salli guriga', gymAlt: 'Mat area', safetyLimit: 'Ka fogow xilliga uurka bilaha dambe (ka dooro fadhi/dhinac).' },
+        sidelying: { equipment: 'Salli / Gogol', rest: '45s', warmup: 'Wareejinta miskaha adigoo taagan', cooldown: 'Fidinta miskaha 30s', beginnerAlt: 'Clamshells (jilbaha oo laaban)', advancedAlt: 'Side-lying lift oo tartiib ah', homeAlt: 'Gogol guriga', gymAlt: 'Mat area', safetyLimit: 'Ammaan u ah dhabarka, jilbaha & uurka haddii sinta aanay xanuun qabin.' },
+        twist: { equipment: 'Salli / Gogol', rest: '45s', warmup: 'Fadhiga dhabarka toosi 30s', cooldown: 'Neefsasho 20s', beginnerAlt: 'Pallof Press ama Dead Bug', advancedAlt: 'Slow Controlled Twist', homeAlt: 'Dead Bug (beddel ammaan u ah dhabarka)', gymAlt: 'Cable Pallof Press', safetyLimit: 'Ka fogow haddii aad uur leedahay ama dhabar xanuun qabto.' },
+        plank: { equipment: 'Salli / Gogol', rest: '45–60s', warmup: 'Bird-Dog 6 jeer', cooldown: 'Neefsasho 30s', beginnerAlt: 'Wall Plank ama Knee Plank', advancedAlt: 'Forearm Plank 45s', homeAlt: 'Incline Plank miis/kursi', gymAlt: 'Mat / Cable Core Hold', safetyLimit: 'Ka fogow uurka dambe & dhalmada cusub haddii caloosho kala baxsan tahay.' },
+        breathing: { equipment: 'Qalab la’aan', rest: 'Naso sidaad u baahato', warmup: 'Fadhi toosan ama dhinac u jiif', cooldown: 'Is-dejin 1 daqiiqo', beginnerAlt: '5 daqiiqo neefsasho tartiib ah', advancedAlt: 'Neefsasho + Pelvic Tilts', homeAlt: 'Guriga meel deggan', gymAlt: 'Mat corner', safetyLimit: 'Ha xirin neefta (Valsalva) haddii aad leedahay dhiig-kar ama wadno xanuun.' },
+        bike: { equipment: 'Baaskiilka Gym-ka (Stationary)', rest: 'Is-deji 5tii daqiiqo ba mar', warmup: '3 daqiiqo wadis fudud', cooldown: '3 daqiiqo tartiib u joojin', beginnerAlt: '10–12 daqiiqo culeys la’aan', advancedAlt: '25–30 daqiiqo xawaare dhexdhexaad ah', homeAlt: 'Socod fudud', gymAlt: 'Recumbent Bike (dhabarka taageeraya)', safetyLimit: 'Ka fogow culeyska sare dadka wadnaha; jooji haddii dawakhaad timaaddo.' },
+        walk: { equipment: 'Qalab la’aan (Kabaha socodka)', rest: 'Naso 1–2 daqiiqo markaad u baahato', warmup: '3 daqiiqo socod tartiib ah', cooldown: '3 daqiiqo socod gaaban & neefsi', beginnerAlt: '10–15 daqiiqo socod deggan', advancedAlt: '25–35 daqiiqo socod firfircoon', homeAlt: 'Barxadda / qolka dhexdiisa', gymAlt: 'Treadmill (0–2% incline, hadal-awood)', safetyLimit: 'Haddii neef-tuur daran, xabad-xanuun ama dawakhaad timaaddo isla markiiba jooji.' },
+        stretch: { equipment: 'Qalab la’aan', rest: '15s u dhaxaysa', warmup: '2 daqiiqo socod fudud', cooldown: 'Neefsasho tartiib ah', beginnerAlt: 'Fidin adigoo kursi ku fadhiya', advancedAlt: 'Fidin jirka oo dhan', homeAlt: 'Guriga', gymAlt: 'Stretching Mat', safetyLimit: 'Ha ku khasbin kala-goysyada meel xanuun keenaysa.' }
+      }[poseKey] || {
+        equipment: 'Qalab la’aan / Fudud',
+        rest: '45–60s',
+        warmup: '3 daqiiqo kululayn fudud',
+        cooldown: '3 daqiiqo qaboojin & neefsi',
+        beginnerAlt: 'Si tartiib ah & sets yar (2×8)',
+        advancedAlt: 'Si buuxda oo xakamaysan',
+        homeAlt: 'Guriga dhexdiisa',
+        gymAlt: 'Gym floor',
+        safetyLimit: 'Jooji isla markiiba haddii aad dareento xanuun fiiqan ama dawakhaad.'
+      };
+
       return {
         raw: stepText,
         title: title || cleaned,
         reps: reps || 'Sida qorshaha',
+        setsReps: reps || '3 × 10–12 celcelis',
+        restPeriod: exSafetyMeta.rest,
+        equipment: exSafetyMeta.equipment,
+        warmupNote: exSafetyMeta.warmup,
+        cooldownNote: exSafetyMeta.cooldown,
+        beginnerAlt: exSafetyMeta.beginnerAlt,
+        advancedAlt: exSafetyMeta.advancedAlt,
+        homeAlt: exSafetyMeta.homeAlt,
+        gymAlt: exSafetyMeta.gymAlt,
+        safetyLimit: exSafetyMeta.safetyLimit,
         cue,
         instruction,
         steps,
@@ -2431,120 +2656,250 @@
       `;
     }
 
+    // Documented USDA / FAO-INFOODS Somali Food Composition Reference (per 100g edible portion)
+    const SOMALI_FOOD_DB = {
+      canjeero: { name: 'Canjeero qamadi/hadhuudh', state: 'cooked', kcal: 176, p: 5.1, c: 35.8, f: 1.4, fiber: 2.3, unit: 'xabbo', unitG: 65, source: 'FAO-INFOODS East Africa / fermented flatbread est.' },
+      rooti:    { name: 'Rooti qamadi', state: 'cooked', kcal: 252, p: 9.0, c: 46.5, f: 3.1, fiber: 4.2, unit: 'jeex', unitG: 40, source: 'USDA FDC (Wheat bread)' },
+      fuul:     { name: 'Fuul maraq leh', state: 'cooked', kcal: 110, p: 7.6, c: 19.7, f: 0.4, fiber: 5.4, unit: 'koob', unitG: 170, source: 'USDA FDC (Broadbeans cooked)' },
+      digir:    { name: 'Digir / Misir karsan', state: 'cooked', kcal: 127, p: 8.7, c: 22.8, f: 0.5, fiber: 6.4, unit: 'koob', unitG: 175, source: 'USDA FDC (Cooked kidney beans)' },
+      bariis:   { name: 'Bariis cad/basmati karsan', state: 'cooked', kcal: 130, p: 2.7, c: 28.2, f: 0.3, fiber: 0.4, unit: 'koob', unitG: 150, source: 'USDA FDC (White rice cooked)' },
+      baasto:   { name: 'Baasto / Makarooni karsan', state: 'cooked', kcal: 158, p: 5.8, c: 30.9, f: 0.9, fiber: 1.8, unit: 'koob', unitG: 140, source: 'USDA FDC (Pasta cooked)' },
+      hilib:    { name: 'Hilib ari/lo’ (baruur yar)', state: 'cooked', kcal: 215, p: 27.5, c: 0.0, f: 11.2, fiber: 0.0, unit: 'saxan yar', unitG: 120, source: 'USDA FDC (Lean beef/goat cooked)' },
+      digaag:   { name: 'Digaag (maqaar la’aan)', state: 'cooked', kcal: 165, p: 31.0, c: 0.0, f: 3.6, fiber: 0.0, unit: 'cad', unitG: 140, source: 'USDA FDC (Chicken breast cooked)' },
+      kalluun:  { name: 'Kalluun duban', state: 'cooked', kcal: 144, p: 28.0, c: 0.0, f: 3.2, fiber: 0.0, unit: 'cad', unitG: 150, source: 'USDA FDC / FAO Marine Fish' },
+      ukun:     { name: 'Ukun la kariyey', state: 'cooked', kcal: 147, p: 12.6, c: 1.1, f: 9.9, fiber: 0.0, unit: 'xabbo', unitG: 50, source: 'USDA FDC (Whole egg cooked)' },
+      caano:    { name: 'Caano dhan', state: 'cooked', kcal: 61, p: 3.2, c: 4.8, f: 3.3, fiber: 0.0, unit: 'koob', unitG: 240, source: 'USDA FDC (Whole milk)' },
+      boorash:  { name: 'Boorash / Oats karsan', state: 'cooked', kcal: 71, p: 2.5, c: 12.0, f: 1.5, fiber: 1.7, unit: 'koob', unitG: 200, source: 'USDA FDC (Oatmeal cooked in water)' },
+      khudaar:  { name: 'Khudaar & Saladh', state: 'raw', kcal: 24, p: 1.4, c: 4.5, f: 0.2, fiber: 2.1, unit: 'saxan yar', unitG: 120, source: 'USDA FDC (Mixed fresh vegetables)' },
+      miro:     { name: 'Miro (Moos/Babaay/Cambe)', state: 'raw', kcal: 68, p: 0.8, c: 17.2, f: 0.3, fiber: 2.2, unit: 'xabbo/koob', unitG: 100, source: 'USDA FDC (Fresh tropical fruit avg)' },
+      suugo:    { name: 'Suugo yaanyo & basal', state: 'cooked', kcal: 48, p: 1.5, c: 7.4, f: 1.4, fiber: 1.6, unit: 'qaaddo weyn', unitG: 30, source: 'Home recipe estimate' },
+      saliid:   { name: 'Saliid karinta', state: 'raw', kcal: 884, p: 0.0, c: 0.0, f: 100.0, fiber: 0.0, unit: 'qaaddo yar', unitG: 4.5, source: 'USDA FDC (Vegetable/Olive oil)' }
+    };
+
+    const SOMALI_PLATE_RECIPES = {
+      canjeero_eggs: {
+        cookingMethod: 'Dubid bir + ukun/hilib suugo yar leh',
+        oilAssumption: '~1.5 qaaddo yar (6g) saliid karinta ukunta & suugada',
+        items: [
+          { id: 'canjeero', g: 130 },
+          { id: 'ukun', g: 100 },
+          { id: 'suugo', g: 70 },
+          { id: 'khudaar', g: 80 },
+          { id: 'saliid', g: 6 }
+        ]
+      },
+      bread_eggs_dinner: {
+        cookingMethod: 'Ukun karsan + rooti/canjeero + khudaar cusub',
+        oilAssumption: '~1 qaaddo yar (4g) saliid fudud',
+        items: [
+          { id: 'ukun', g: 100 },
+          { id: 'rooti', g: 60 },
+          { id: 'khudaar', g: 120 },
+          { id: 'saliid', g: 4 }
+        ]
+      },
+      bread_eggs: {
+        cookingMethod: 'Rooti duban + ukun/hilib + khudaar',
+        oilAssumption: '~1.5 qaaddo yar (6g) saliid karinta',
+        items: [
+          { id: 'rooti', g: 80 },
+          { id: 'ukun', g: 100 },
+          { id: 'khudaar', g: 100 },
+          { id: 'saliid', g: 6 }
+        ]
+      },
+      beans_plate: {
+        cookingMethod: 'Digir/Fuul karsan + canjeero/rooti + khudaar',
+        oilAssumption: '~1.5 qaaddo yar (7g) saliid saytuun/cunto',
+        items: [
+          { id: 'fuul', g: 175 },
+          { id: 'rooti', g: 65 },
+          { id: 'khudaar', g: 100 },
+          { id: 'saliid', g: 7 }
+        ]
+      },
+      oats_bowl: {
+        cookingMethod: 'Boorash biyo lagu kariyey + caano + miro & ukun',
+        oilAssumption: '0g saliid (dufan dabiici ah oo caanaha/ukunta)',
+        items: [
+          { id: 'boorash', g: 220 },
+          { id: 'caano', g: 180 },
+          { id: 'miro', g: 100 },
+          { id: 'ukun', g: 50 }
+        ]
+      },
+      oats_bowl_dinner: {
+        cookingMethod: 'Boorash khafiif ah ama maraq digir + caano & miro',
+        oilAssumption: '0g saliid',
+        items: [
+          { id: 'boorash', g: 200 },
+          { id: 'caano', g: 160 },
+          { id: 'miro', g: 90 }
+        ]
+      },
+      shake_plate: {
+        cookingMethod: 'Caano diirran/qabow + ukun la kariyey + miro',
+        oilAssumption: '0g saliid',
+        items: [
+          { id: 'caano', g: 240 },
+          { id: 'ukun', g: 100 },
+          { id: 'miro', g: 110 }
+        ]
+      },
+      rice_chicken: {
+        cookingMethod: 'Bariis karsan + digaag duban + ansalaato & suugo',
+        oilAssumption: '~1.5 qaaddo yar (7g) saliid karinta bariiska/suugada',
+        items: [
+          { id: 'bariis', g: 180 },
+          { id: 'digaag', g: 150 },
+          { id: 'suugo', g: 60 },
+          { id: 'khudaar', g: 130 },
+          { id: 'saliid', g: 7 }
+        ]
+      },
+      pasta_meat: {
+        cookingMethod: 'Baasto karsan + hilib shiilan oo baruur yar + suugo',
+        oilAssumption: '~1.5 qaaddo yar (7g) saliid suugada',
+        items: [
+          { id: 'baasto', g: 170 },
+          { id: 'hilib', g: 130 },
+          { id: 'suugo', g: 75 },
+          { id: 'khudaar', g: 120 },
+          { id: 'saliid', g: 7 }
+        ]
+      },
+      qamadi_camel: {
+        cookingMethod: 'Digir/Cambuulo karsan + hilib/kalluun + ansalaato',
+        oilAssumption: '~1.5 qaaddo yar (7g) saliid',
+        items: [
+          { id: 'digir', g: 165 },
+          { id: 'hilib', g: 120 },
+          { id: 'khudaar', g: 130 },
+          { id: 'saliid', g: 7 }
+        ]
+      },
+      potato_chicken: {
+        cookingMethod: 'Khudaar karsan/duban + kalluun/digaag duban + saladh',
+        oilAssumption: '~1.5 qaaddo yar (6g) saliid dubidda',
+        items: [
+          { id: 'kalluun', g: 160 },
+          { id: 'digir', g: 120 },
+          { id: 'khudaar', g: 180 },
+          { id: 'saliid', g: 6 }
+        ]
+      },
+      light_chicken: {
+        cookingMethod: 'Kalluun ama digaag duban + saladh & miro',
+        oilAssumption: '~1 qaaddo yar (5g) saliid saytuun',
+        items: [
+          { id: 'digaag', g: 145 },
+          { id: 'khudaar', g: 180 },
+          { id: 'miro', g: 90 },
+          { id: 'saliid', g: 5 }
+        ]
+      }
+    };
+
     function getMealGramBreakdown(mealItem, metrics, mealSlot, drinkLabelOverride) {
       const hasSnacks = metrics && metrics.hasSnacks;
       const slotShareMap = hasSnacks
         ? { breakfast: 0.25, lunch: 0.35, dinner: 0.25 }
         : { breakfast: 0.28, lunch: 0.42, dinner: 0.30 };
       const slotShare = slotShareMap[mealSlot] || 0.33;
-      const dailyFoodKcal = (metrics && metrics.foodCaloriesTarget) ? metrics.foodCaloriesTarget : metrics.targetCalories;
-      const kcalApprox = Math.round(dailyFoodKcal * slotShare);
+      const dailyFoodKcal = (metrics && metrics.foodCaloriesTarget) ? metrics.foodCaloriesTarget : ((metrics && metrics.targetCalories) || 2000);
+      const slotTargetKcal = Math.max(250, Math.round(dailyFoodKcal * slotShare));
 
-      const density = (mealItem && mealItem.kcalPer100g) ? mealItem.kcalPer100g : 145;
-      const rawGrams = Math.round(((kcalApprox / density) * 100) / 5) * 5;
-      const mainGrams = Math.max(110, Math.min(460, rawGrams));
+      const plate = (mealItem && mealItem.plateType) || 'rice_chicken';
+      let recipeKey = plate;
+      if (plate === 'bread_eggs' && mealSlot === 'dinner') recipeKey = 'bread_eggs_dinner';
+      if (plate === 'oats_bowl' && mealSlot === 'dinner') recipeKey = 'oats_bowl_dinner';
+      const recipe = SOMALI_PLATE_RECIPES[recipeKey] || SOMALI_PLATE_RECIPES.rice_chicken;
 
-      const pPct = (mealItem && mealItem.pPct) ? mealItem.pPct : 0.30;
-      const cPct = (mealItem && mealItem.cPct) ? mealItem.cPct : 0.45;
-      const fPct = (mealItem && mealItem.fPct) ? mealItem.fPct : 0.25;
+      let baseKcal = 0;
+      recipe.items.forEach((it) => {
+        const comp = SOMALI_FOOD_DB[it.id];
+        if (comp) baseKcal += (comp.kcal * it.g) / 100;
+      });
+      const scale = Math.min(1.65, Math.max(0.65, slotTargetKcal / Math.max(150, baseKcal)));
 
-      const pGrams = Math.max(12, Math.round((kcalApprox * pPct) / 4));
-      const cGrams = Math.max(15, Math.round((kcalApprox * cPct) / 4));
-      const fGrams = Math.max(5, Math.round((kcalApprox * fPct) / 9));
-      const portionGuide = formatHouseholdPortion(mealItem && mealItem.unitType, mainGrams);
+      let totalKcal = 0;
+      let totalP = 0;
+      let totalC = 0;
+      let totalF = 0;
+      let totalFiber = 0;
+      let totalWeightG = 0;
+      const sourcesSet = new Set();
+      const ingredientRows = [];
+      const breakdownLines = [];
 
-      const plate = (mealItem && mealItem.plateType) || '';
+      recipe.items.forEach((it) => {
+        const comp = SOMALI_FOOD_DB[it.id];
+        if (!comp) return;
+        const grams = it.id === 'saliid'
+          ? Math.max(3, Math.round(it.g * Math.min(1.25, scale)))
+          : Math.max(20, Math.round((it.g * scale) / 5) * 5);
+        const factor = grams / 100;
+        const kcal = Math.round(comp.kcal * factor);
+        const p = Math.round(comp.p * factor * 10) / 10;
+        const c = Math.round(comp.c * factor * 10) / 10;
+        const f = Math.round(comp.f * factor * 10) / 10;
+        const fib = Math.round(comp.fiber * factor * 10) / 10;
+
+        totalKcal += kcal;
+        totalP += p;
+        totalC += c;
+        totalF += f;
+        totalFiber += fib;
+        totalWeightG += grams;
+        sourcesSet.add(comp.source);
+
+        const units = comp.unitG ? Math.max(0.5, Math.round((grams / comp.unitG) * 2) / 2) : 1;
+        const measureTxt = `~${units} ${comp.unit} (${grams}g ${comp.state === 'cooked' ? 'karsan' : 'cayriin'})`;
+        ingredientRows.push({
+          id: it.id,
+          name: comp.name,
+          grams,
+          state: comp.state,
+          measureTxt,
+          kcal,
+          p,
+          c,
+          f,
+          fiber: fib
+        });
+        breakdownLines.push(`${comp.name}: ${measureTxt}`);
+      });
+
       const drinkShort = drinkLabelOverride || getPrimaryDrinkShortLabel();
-      const baseP = (mealItem && mealItem.proteinGrams) ? mealItem.proteinGrams : 120;
-      const goalFactor = getGoalScaleFactor();
-      const protFoodG = Math.max(60, Math.round((baseP * goalFactor) / 5) * 5);
-      const vegG = mealSlot === 'lunch' ? 100 : 80;
-      const cupsText = `${Math.max(0.5, Math.round((mainGrams / 180) * 2) / 2)} koob`;
-      let breakdownLines = [];
-
-      if (plate === 'canjeero_eggs') {
-        const pcs = Math.max(1, Math.round(mainGrams / 75));
-        const eggsCount = Math.max(2, Math.min(3, Math.round(protFoodG / 50)));
-        breakdownLines = [
-          `Canjeero Qamadi: ${pcs} xabbo (~${mainGrams}g)`,
-          `Ukun / Beer / Hilib: ${eggsCount} xabbo ama ${protFoodG}g + ${vegG}g suugo khudaar`,
-          `Cabitaan: 1 koob ${drinkShort}`
-        ];
-      } else if (plate === 'bread_eggs' && mealSlot === 'dinner') {
-        const eggsCount = Math.max(2, Math.min(3, Math.round(protFoodG / 40)));
-        const pcs = Math.max(1, Math.round(mainGrams / 75));
-        breakdownLines = [
-          `Ukun la kariyey: ${eggsCount} xabbo`,
-          `Canjeero/Rooti Qamadi: ${pcs} xabbo (~${mainGrams}g) + ${vegG}g khudaar`
-        ];
-      } else if (plate === 'bread_eggs') {
-        const slices = Math.max(2, Math.round(mainGrams / 45));
-        breakdownLines = [
-          `Rooti Qamadi: ${slices} jeex (~${mainGrams}g)`,
-          `Ukun / Beer / Hilib: ${protFoodG}g + ${vegG}g khudaar`,
-          `Cabitaan: 1 koob ${drinkShort}`
-        ];
-      } else if (plate === 'beans_plate') {
-        breakdownLines = [
-          `Digir / Fuul maraq leh: ${cupsText} (~${mainGrams}g)`,
-          `Canjeero/Rooti Qamadi: 1–2 xabbo (~75g) + liin`,
-          `Cabitaan: 1 koob ${drinkShort}`
-        ];
-      } else if (plate === 'oats_bowl' && mealSlot === 'dinner') {
-        breakdownLines = [
-          `Oats ama Maraq Digir/Misir: ${cupsText} (~${mainGrams}g)`,
-          `Caano / Khudaar khafiif ah: ${Math.max(120, protFoodG)}ml + miro yar`
-        ];
-      } else if (plate === 'oats_bowl') {
-        const oatsDry = Math.max(40, Math.min(90, Math.round((mainGrams * 0.55) / 5) * 5));
-        breakdownLines = [
-          `Oats (Boorash): ${oatsDry}g (~½ koob qallalan)`,
-          `Caano: ${Math.max(150, protFoodG)}ml + Miro (${vegG}g)`,
-          `Cabitaan: 1 koob ${drinkShort}`
-        ];
-      } else if (plate === 'shake_plate') {
-        const eggsCount = Math.max(2, Math.round(protFoodG / 45));
-        breakdownLines = [
-          `Caano diirran/qabow: ~1 koob (${Math.max(200, mainGrams)}ml) + Miro`,
-          `Ukun la kariyey: ${eggsCount} xabbo + ${drinkShort}`
-        ];
-      } else if (plate === 'rice_chicken') {
-        breakdownLines = [
-          `Bariis (la kariyey): ${cupsText} (~${mainGrams}g)`,
-          `Digaag / Hilib / Kalluun: ${protFoodG}g`,
-          `Khudaar & Suugo: ${vegG}g (saliid yar)`
-        ];
-      } else if (plate === 'pasta_meat') {
-        breakdownLines = [
-          `Baasto / Makarooni: ${cupsText} (~${mainGrams}g)`,
-          `Hilib / Digaag / Kalluun: ${protFoodG}g`,
-          `Khudaar & Suugo: ${vegG}g (saliid yar)`
-        ];
-      } else if (plate === 'qamadi_camel') {
-        breakdownLines = [
-          `Digir / Misir / Cambuulo: ${cupsText} (~${mainGrams}g)`,
-          `Hilib / Kalluun: ${protFoodG}g`,
-          `Khudaar & Saladh: ${vegG}g`
-        ];
-      } else if (plate === 'potato_chicken') {
-        breakdownLines = [
-          `Baradho / Karooto / Kaabash: ${mainGrams}g`,
-          `Digaag / Kalluun: ${protFoodG}g`,
-          `Saladh cusub & Liin: ${vegG}g`
-        ];
-      } else if (plate === 'light_chicken') {
-        breakdownLines = [
-          `Digaag ama Kalluun (Fudud): ${protFoodG}g`,
-          `Khudaar / Saladh: ${vegG + 40}g + liin & saliid yar`
-        ];
+      if (mealSlot === 'breakfast') {
+        breakdownLines.push(`Cabitaan: 1 koob ${drinkShort} (sonkor la’aan/yar)`);
       } else {
-        breakdownLines = [
-          `${(mealItem && mealItem.title) || 'Cunto dheellitiran'}: ~${mainGrams}g (${portionGuide})`,
-          `Borotiin ${pGrams}g • Carbs ${cGrams}g • ${kcalApprox} kcal`
-        ];
+        breakdownLines.push(`Karinta & Saliidda: ${recipe.cookingMethod} (${recipe.oilAssumption})`);
       }
 
-      return { mainGrams, pGrams, cGrams, fGrams, kcalApprox, portionGuide, breakdownLines };
+      const kcalApprox = Math.round(totalKcal);
+      const pGrams = Math.round(totalP);
+      const cGrams = Math.round(totalC);
+      const fGrams = Math.round(totalF);
+      const fiberGrams = Math.round(totalFiber);
+      const mainGrams = totalWeightG;
+      const portionGuide = `1 saxan buuxa (~${totalWeightG}g)`;
+
+      return {
+        mainGrams,
+        totalCookedWeightG: totalWeightG,
+        pGrams,
+        cGrams,
+        fGrams,
+        fiberGrams,
+        kcalApprox,
+        portionGuide,
+        cookingMethod: recipe.cookingMethod,
+        oilAssumption: recipe.oilAssumption,
+        sourceSummary: Array.from(sourcesSet).join(' | '),
+        ingredientRows,
+        breakdownLines
+      };
     }
 
     function getSelectedMeals(mealKey) {
@@ -2713,6 +3068,37 @@
         ];
       }
 
+      if (hasHeart) {
+        const gentleWalk = isShort ? '12–15 daqiiqo' : '20 daqiiqo';
+        const heartTag = `${safetyTag} [La Tasho Dhakhtar — Ha Xanuun/Neeftuur]`;
+        if (loc === 'gym') {
+          return [
+            {
+              photoUrl: WORKOUT_PHOTOS.recovery,
+              sessionTitle: 'Gym (Wadnaha U Roon): Socod Tartiib Ah & Baaskiil Fadhi',
+              details: `1) Treadmill Walk Tartiib Ah (0% incline, adigoo hadli kara): ${gentleWalk} • 2) Stationary Recumbent Bike Fudud: 12 daqiiqo • 3) Seated Cable Row Fudud: 2×10 • 4) Neefsasho & Kala-bixin Fudud: 6 daqiiqo${heartTag}`
+            },
+            {
+              photoUrl: WORKOUT_PHOTOS.core,
+              sessionTitle: 'Gym (Low Intensity): Xasilloonida & Kala-bixinta',
+              details: `1) Cat-Cow Stretch Fudud: 2×8 • 2) Wall Push-ups (Gidaarka): 2×10 • 3) Seated Arm Raises Fudud: 2×10 • 4) Neefsasho Qoto Dheer (Bilaa xirid neef): 5 daqiiqo${heartTag}`
+            }
+          ];
+        }
+        return [
+          {
+            photoUrl: WORKOUT_PHOTOS.recovery,
+            sessionTitle: 'Dhaqdhaqaaq Deggan (Wadnaha & Neefta U Roon)',
+            details: `1) Socod Tartiib Ah (Adigoo hadli kara): ${gentleWalk} • 2) Wall Push-ups (Gidaarka): 2×10 • 3) Chair Supported Sit-to-Stand: ${hasKneePain ? '2×8 (kursi sare)' : '2×10'} • 4) Neefsasho & Kala-bixin Deggan: 6 daqiiqo${heartTag}`
+          },
+          {
+            photoUrl: WORKOUT_PHOTOS.core,
+            sessionTitle: 'Soo-Kabasho & Kala-Goysyo (Low-Intensity Mobility)',
+            details: `1) Socod Gudaha Ah Tartiib: 15 daqiiqo • 2) ${hasBackPain ? 'Bird-Dog Tartiib Ah: 2×8' : 'Glute Bridges Fudud: 2×10'} • 3) Cat-Cow Stretch: 2×8 • 4) Neefsasho & Biyo Cabid: 5 daqiiqo${heartTag}`
+          }
+        ];
+      }
+
       if (isFirmingSkin) {
         const toneWalk = isShort ? '12–15 daqiiqo' : '18–22 daqiiqo';
         if (loc === 'gym') {
@@ -2720,19 +3106,19 @@
             {
               photoUrl: WORKOUT_PHOTOS.legs,
               sessionTitle: 'Gym: Adkaynta Caloosha, Miskaha & Bowdyaha (Lower Toning)',
-              details: hasKneePain
-                ? `1) Stationary Bike Warm-up: 10 daqiiqo • 2) Glute Bridges / Hip Thrusts: ${setsStr} • 3) Seated Leg Press (Fudud) & Leg Curls: 3×15 • 4) Dead Bug & Bird-Dog (Soo-ururinta caloosha): 3×12${safetyTag}`
+              details: (hasKneePain || hasBackPain)
+                ? `1) Stationary Bike Warm-up: 10 daqiiqo • 2) Glute Bridges (Hold 2s): ${setsStr} • 3) Seated Leg Curl (Fudud): 3×12 • 4) Dead Bug & Bird-Dog (Dhabar-ilaalin): 3×10${safetyTag}`
                 : `1) Glute Bridges / Hip Thrusts (Adkaynta miskaha): ${setsStr} • 2) Goblet Squats (Bowdyaha): ${setsStr} • 3) Romanian Deadlift & Leg Curls: 3×12 • 4) Dead Bug & Plank: 3×30s${safetyTag}`
             },
             {
               photoUrl: WORKOUT_PHOTOS.core,
               sessionTitle: 'Gym: Adkaynta Gacmaha, Garbaha & Dhabarka (Upper Toning)',
-              details: `1) Lat Pulldown: ${setsStr} • 2) Seated Cable Row (Dhabar-adkayn): ${setsStr} • 3) Incline Dumbbell Press & Lateral Raises: 3×12 • 4) Cable Tricep Pushdown & Bicep Curls (Adkaynta gacmaha hoose): 3×15${safetyTag}`
+              details: `1) Lat Pulldown: ${setsStr} • 2) Seated Cable Row (Dhabar-adkayn): ${setsStr} • 3) Incline Dumbbell Press & Lateral Raises: 3×12 • 4) Cable Tricep Pushdown & Bicep Curls: 3×15${safetyTag}`
             },
             {
               photoUrl: WORKOUT_PHOTOS.burn,
               sessionTitle: 'Gym: Qaabaynta Jirka Oo Dhan & Socodka Xooggan',
-              details: `1) Incline Treadmill Walk (Bilaa orod xad-dhaaf ah): ${toneWalk} • 2) Seated Shoulder Press: 3×12 • 3) Cable Pallof Press / Core Hold: 3×12 • 4) Full-Body Stretching & Hydration: 8 daqiiqo${safetyTag}`
+              details: `1) Incline Treadmill Walk: ${toneWalk} • 2) Seated Shoulder Press: 3×12 • 3) Cable Pallof Press / Core Hold: 3×12 • 4) Full-Body Stretching & Hydration: 8 daqiiqo${safetyTag}`
             }
           ];
         }
@@ -2742,7 +3128,7 @@
             {
               photoUrl: WORKOUT_PHOTOS.core,
               sessionTitle: 'Isku-Dhaf: Adkaynta Caloosha, Gacmaha & Miskaha',
-              details: `1) Diaphragmatic Core Breathing + Pelvic Tilts: 3×10 • 2) Incline/Knee Push-ups & Chair Tricep Dips (Gacmaha): ${setsStr} • 3) Glute Bridges (Pause 2s): ${setsStr} • 4) Bird-Dog & Plank: 3×30s${safetyTag}`
+              details: `1) Diaphragmatic Core Breathing + Pelvic Tilts: 3×10 • 2) Incline/Knee Push-ups & Chair Tricep Dips: ${setsStr} • 3) Glute Bridges (Pause 2s): ${setsStr} • 4) Bird-Dog & Plank: 3×30s${safetyTag}`
             },
             {
               photoUrl: WORKOUT_PHOTOS.legs,
@@ -2758,7 +3144,9 @@
           {
             photoUrl: WORKOUT_PHOTOS.core,
             sessionTitle: 'Guriga: Adkaynta Gacmaha, Xabadka & Caloosha (Firming)',
-            details: `1) Wall/Knee Push-ups (Gacmaha & xabadka): ${setsStr} • 2) Chair Tricep Dips & Arm Circles (Adkaynta gacmaha jilcay): 3×12 • 3) Diaphragmatic Core Breathing & Dead Bug: 3×10 • 4) Plank & Superman: 3×30s${safetyTag}`
+            details: hasBackPain
+              ? `1) Wall/Knee Push-ups (Gacmaha & xabadka): ${setsStr} • 2) Chair Tricep Dips & Arm Circles: 3×12 • 3) Dead Bug & Bird-Dog (Dhabar-ilaalin): 3×10 • 4) Plank & Stretching: 3×30s${safetyTag}`
+              : `1) Wall/Knee Push-ups (Gacmaha & xabadka): ${setsStr} • 2) Chair Tricep Dips & Arm Circles: 3×12 • 3) Diaphragmatic Core Breathing & Dead Bug: 3×10 • 4) Plank & Cat-Cow Stretch: 3×30s${safetyTag}`
           },
           {
             photoUrl: WORKOUT_PHOTOS.legs,
@@ -2776,18 +3164,18 @@
             {
               photoUrl: WORKOUT_PHOTOS.core,
               sessionTitle: 'Gym: Xabadka, Garbaha & Triceps (Push Day)',
-              details: `1) Bench Press: ${setsStr} • 2) Incline Dumbbell Press: 3×12 • 3) Seated Shoulder Press: ${setsStr} • 4) Lateral Raises: 3×15 • 5) Cable Tricep Pushdown: 3×15${safetyTag}`
+              details: `1) Chest Press Machine / Bench Press: ${setsStr} • 2) Incline Dumbbell Press: 3×12 • 3) Seated Shoulder Press: ${setsStr} • 4) Lateral Raises: 3×15 • 5) Cable Tricep Pushdown: 3×15${safetyTag}`
             },
             {
               photoUrl: WORKOUT_PHOTOS.burn,
               sessionTitle: 'Gym: Dhabarka & Biceps (Pull Day)',
-              details: `1) Lat Pulldown: ${setsStr} • 2) Seated Cable Row: ${setsStr} • 3) Dumbbell Row: 3×12 • 4) Dumbbell Bicep Curls: 3×12 • 5) Hammer Curls: 3×12${safetyTag}`
+              details: `1) Lat Pulldown: ${setsStr} • 2) Seated Cable Row: ${setsStr} • 3) ${hasBackPain ? 'Chest-Supported Dumbbell Row' : 'Dumbbell Row'}: 3×12 • 4) Dumbbell Bicep Curls: 3×12 • 5) Hammer Curls: 3×12${safetyTag}`
             },
             {
               photoUrl: WORKOUT_PHOTOS.legs,
               sessionTitle: 'Gym: Lugaha & Caloosha (Legs & Core)',
-              details: hasKneePain
-                ? `1) Leg Press (Fudud — aan jilbaha xanuujin): 3×12 • 2) Seated Leg Curl: 3×15 • 3) Glute Bridge: 3×15 • 4) Calf Raises: 3×15 • 5) Plank: 3×30s${safetyTag}`
+              details: (hasKneePain || hasBackPain)
+                ? `1) Recumbent Bike Warm-up: 8 daqiiqo • 2) Seated Leg Curl: 3×15 • 3) Glute Bridge: 3×15 • 4) Dead Bug & Bird-Dog (Dhabar & Jilbo safe): 3×10 • 5) Plank: 3×30s${safetyTag}`
                 : `1) Barbell / Goblet Squats: ${setsStr} • 2) Leg Press: 3×12 • 3) Romanian Deadlift: 3×12 • 4) Walking Lunges: 3×10 • 5) Plank: 3×30s${safetyTag}`
             }
           ];
@@ -2798,14 +3186,14 @@
             {
               photoUrl: WORKOUT_PHOTOS.football,
               sessionTitle: 'Gym: Xoogga Lugaha & Xawaaraha (Football Power)',
-              details: hasKneePain
-                ? `1) Stationary Bike Warm-up: 10 daqiiqo • 2) Leg Press: 3×12 • 3) Hamstring Curl: 3×15 • 4) Hip Abductor: 3×15 • 5) Plank & Side Plank: 3×30s${safetyTag}`
-                : `1) Treadmill Sprints / Incline Walk: 12 daqiiqo • 2) Goblet Squats: ${setsStr} • 3) Bulgarian Split Squats: 3×10 • 4) Hamstring Curls: 3×15 • 5) Russian Twists: 3×15${safetyTag}`
+              details: (hasKneePain || hasBackPain)
+                ? `1) Stationary Bike Warm-up: 10 daqiiqo • 2) Hamstring Curl: 3×15 • 3) Glute Bridge: 3×15 • 4) Hip Abductor / Side-Lying: 3×15 • 5) Bird-Dog & Plank: 3×30s${safetyTag}`
+                : `1) Treadmill Sprints / Incline Walk: 12 daqiiqo • 2) Goblet Squats: ${setsStr} • 3) Bulgarian Split Squats: 3×10 • 4) Hamstring Curls: 3×15 • 5) Dead Bug & Pallof Press: 3×12${safetyTag}`
             },
             {
               photoUrl: WORKOUT_PHOTOS.burn,
               sessionTitle: 'Gym: Adkeysiga & Jirka Sare (Stamina & Core)',
-              details: `1) Rowing Machine / Cycling: ${cardioMins} • 2) Chest Press Machine: ${setsStr} • 3) Lat Pulldown: ${setsStr} • 4) Shoulder Press: 3×12 • 5) Dead Bug & Plank: 3×30s${safetyTag}`
+              details: `1) Stationary Cycling / Rowing: ${cardioMins} • 2) Chest Press Machine: ${setsStr} • 3) Lat Pulldown: ${setsStr} • 4) Seated Shoulder Press: 3×12 • 5) Dead Bug & Plank: 3×30s${safetyTag}`
             }
           ];
         }
@@ -2819,14 +3207,14 @@
           {
             photoUrl: WORKOUT_PHOTOS.legs,
             sessionTitle: 'Gym: Lugaha, Caloosha & Cardio',
-            details: hasKneePain
-              ? `1) Stationary Bike: ${cardioMins} • 2) Seated Leg Press (Fudud): 3×12 • 3) Seated Leg Curl: 3×15 • 4) Glute Bridge: 3×15 • 5) Plank & Bird-Dog: 3×30s${safetyTag}`
+            details: (hasKneePain || hasBackPain)
+              ? `1) Stationary Bike: ${cardioMins} • 2) Seated Leg Curl: 3×15 • 3) Glute Bridge: 3×15 • 4) Bird-Dog & Dead Bug: 3×10 • 5) Plank: 3×30s${safetyTag}`
               : `1) Stationary Bike / Stairmaster: ${cardioMins} • 2) Goblet Squats: ${setsStr} • 3) Leg Extension & Curl: 3×15 • 4) Step-ups: 3×12 • 5) Plank: 3×30s${safetyTag}`
           },
           {
             photoUrl: WORKOUT_PHOTOS.core,
             sessionTitle: 'Gym: Qaabaynta Jirka & Core',
-            details: `1) Rowing Machine / Brisk Treadmill: 15 daqiiqo • 2) Dumbbell Thrusters (Fudud): 3×12 • 3) Seated Cable Row: 3×12 • 4) Full-Body Stretching: 8 daqiiqo${safetyTag}`
+            details: `1) Cycling / Brisk Treadmill: 15 daqiiqo • 2) ${hasKneePain ? 'Seated Shoulder Press' : 'Dumbbell Thrusters (Fudud)'}: 3×12 • 3) Seated Cable Row: 3×12 • 4) Full-Body Stretching: 8 daqiiqo${safetyTag}`
           }
         ];
       }
@@ -2836,14 +3224,16 @@
           {
             photoUrl: WORKOUT_PHOTOS.core,
             sessionTitle: 'Qaabaynta Jirka & Core',
-            details: `1) Push-ups (ama Knee Push-ups): ${setsStr} • 2) Chair Dips (Kursiga): 3×12 • 3) Superman (Xoojinta Dhabarka): 3×12 • 4) Plank: 3×30 ilbiriqsi • 5) Kala-bixin Fudud: 5 daqiiqo${safetyTag}`
+            details: hasBackPain
+              ? `1) Wall/Knee Push-ups: ${setsStr} • 2) Chair Dips (Kursiga): 3×12 • 3) Bird-Dog & Dead Bug (Dhabar-Ilaalin): 3×10 • 4) Plank: 3×30 ilbiriqsi • 5) Cat-Cow Stretch: 5 daqiiqo${safetyTag}`
+              : `1) Push-ups (ama Knee Push-ups): ${setsStr} • 2) Chair Dips (Kursiga): 3×12 • 3) Bird-Dog (Xoojinta Dhabarka): 3×12 • 4) Plank: 3×30 ilbiriqsi • 5) Kala-bixin Fudud: 5 daqiiqo${safetyTag}`
           },
           {
             photoUrl: WORKOUT_PHOTOS.burn,
             sessionTitle: 'Tababar Gubashada Tamarta',
             details: hasKneePain
               ? `1) Socod Deggan Gudaha (Brisk Walk): ${cardioMins} • 2) Chair Squats (Kursi taageero leh): ${setsStr} • 3) Glute Bridges: 3×15 • 4) Standing Calf Raises: 3×15${safetyTag}`
-              : `1) Brisk Walk / Jumping Jacks Fudud: ${cardioMins} • 2) Bodyweight Squats: ${setsStr} • 3) Alternating Lunges: 3×10 lug kasta • 4) Glute Bridges: 3×15${safetyTag}`
+              : `1) Brisk Walk / Marching: ${cardioMins} • 2) Bodyweight Squats: ${setsStr} • 3) Alternating Lunges: 3×10 lug kasta • 4) Glute Bridges: 3×15${safetyTag}`
           }
         ];
       }
@@ -2854,13 +3244,13 @@
             photoUrl: WORKOUT_PHOTOS.football,
             sessionTitle: 'Garoonka: Xawaaraha & Kubadda',
             details: hasKneePain
-              ? `1) Jogging Tartiib Ah + Dynamic Stretching: 10 daqiiqo • 2) Ball Control & Passing: 20 daqiiqo • 3) Glute Bridges & Plank: 3×30s${safetyTag}`
+              ? `1) Socod/Jogging Tartiib Ah + Dynamic Stretching: 10 daqiiqo • 2) Ball Control & Passing: 20 daqiiqo • 3) Glute Bridges & Plank: 3×30s${safetyTag}`
               : `1) Dynamic Warm-up & Shuttle Runs: 12 daqiiqo • 2) Cone Dribbling & Agility: 15 daqiiqo • 3) Sprint Intervals (6×30m) + Stretching${safetyTag}`
           },
           {
             photoUrl: WORKOUT_PHOTOS.burn,
             sessionTitle: 'Garoonka: Adkeysiga & Core',
-            details: `1) Steady Tempo Run: ${cardioMins} • 2) Push-ups: ${setsStr} • 3) Plank: 3×30 ilbiriqsi • 4) Leg Raises: 3×12 • 5) Stretching: 10 daqiiqo${safetyTag}`
+            details: `1) Steady Tempo Run: ${cardioMins} • 2) Push-ups: ${setsStr} • 3) Plank: 3×30 ilbiriqsi • 4) ${hasBackPain ? 'Dead Bug & Bird-Dog: 3×10' : 'Dead Bug: 3×12'} • 5) Stretching: 10 daqiiqo${safetyTag}`
           }
         ];
       }
@@ -3576,14 +3966,42 @@
             : null;
           const previewCups = previewWater ? Math.round((previewWater * 1000) / 250) : null;
 
+          const somaliMonths = [
+            '01 - Jannaayo', '02 - Febraayo', '03 - Maarso', '04 - Abriil',
+            '05 - May', '06 - Juun', '07 - Luuliyo', '08 - Ogosto',
+            '09 - Sebtembar', '10 - Oktoobar', '11 - Nofeembar', '12 - Disembar'
+          ];
+          const maxAdultYear = new Date().getFullYear() - 18;
           return `
+            <div class="mb-3 p-3 rounded-2xl bg-amberBrand/10 border border-amberBrand/35 text-xs text-offWhite/90 leading-relaxed">
+              <strong class="text-amberBrand">Dadka Waaweyn (18+ oo keliya):</strong> FitPlan waxaa loo qorsheeyay dadka da’doodu tahay <strong>18 sano iyo ka weyn</strong>. Geli taariikhdaada dhalashada oo dhammaystiran (Maalin, Bil, Sano).
+            </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-              <div>
-                <label for="birthYearInput" class="block text-[11px] font-extrabold uppercase tracking-wider text-amberBrand mb-1.5">Sanadka Dhalashada</label>
-                <div class="flex items-center bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-4 py-1">
-                  <input type="number" id="birthYearInput" placeholder="1996" min="1950" max="2012" value="${state.birthYear}"
-                    class="w-full bg-transparent text-offWhite text-lg font-extrabold py-2.5 outline-none" />
-                  <span class="text-amberBrand font-bold text-xs ml-2">Sanad</span>
+              <div class="sm:col-span-2">
+                <label for="dobDayInput" class="block text-[11px] font-extrabold uppercase tracking-wider text-amberBrand mb-1.5">Taariikhda Dhalashada (18+ oo keliya)</label>
+                <div class="grid grid-cols-3 gap-2">
+                  <div class="bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-3 py-1">
+                    <div class="text-[10px] font-bold text-offWhite/55 pt-1">Maalin</div>
+                    <input type="number" id="dobDayInput" placeholder="15" min="1" max="31" value="${escapeAttr(state.dobDay)}"
+                      class="w-full bg-transparent text-offWhite text-base sm:text-lg font-extrabold pb-2 outline-none" />
+                  </div>
+                  <div class="bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-2.5 py-1">
+                    <div class="text-[10px] font-bold text-offWhite/55 pt-1">Bil</div>
+                    <select id="dobMonthInput"
+                      class="w-full bg-transparent text-offWhite text-xs sm:text-sm font-extrabold pb-2.5 pt-1 outline-none">
+                      <option value="" class="bg-navy text-offWhite">Dooro Bil</option>
+                      ${somaliMonths.map((mLabel, mIdx) => {
+                        const mVal = String(mIdx + 1);
+                        const sel = String(state.dobMonth) === mVal || Number(state.dobMonth) === (mIdx + 1);
+                        return `<option value="${mVal}" class="bg-navy text-offWhite" ${sel ? 'selected' : ''}>${mLabel}</option>`;
+                      }).join('')}
+                    </select>
+                  </div>
+                  <div class="bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-3 py-1">
+                    <div class="text-[10px] font-bold text-offWhite/55 pt-1">Sano</div>
+                    <input type="number" id="dobYearInput" placeholder="1998" min="1925" max="${maxAdultYear}" value="${escapeAttr(state.dobYear || state.birthYear)}"
+                      class="w-full bg-transparent text-offWhite text-base sm:text-lg font-extrabold pb-2 outline-none" />
+                  </div>
                 </div>
               </div>
               <div>
@@ -4014,9 +4432,10 @@
     ];
 
     function calculateScienceMetrics() {
-      const currentYear = new Date().getFullYear();
-      const birthYr = parseInt(state.birthYear, 10) || 1996;
-      const age = Math.max(15, Math.min(80, currentYear - birthYr));
+      const dobCheck = computeClientAgeYears();
+      const rawAge = Number.isFinite(dobCheck.ageYears) ? dobCheck.ageYears : 28;
+      const isMinorBlocked = rawAge < 18;
+      const age = Math.max(18, Math.min(95, rawAge));
       const weightKg = parseFloat(state.weight) || 75;
       const targetWeightKg = parseFloat(state.targetWeight) || weightKg;
       const weightDiffKg = Math.round((targetWeightKg - weightKg) * 10) / 10;
@@ -4024,8 +4443,8 @@
       const heightM = heightCm / 100;
       const bmi = Math.round((weightKg / (heightM * heightM)) * 10) / 10;
       const bmiLabel = bmi < 18.5
-        ? 'Miisaan Yar'
-        : (bmi < 25 ? 'Caafimaad Qab' : (bmi < 30 ? 'Culays Dheeraad Ah' : 'Buurni Sare'));
+        ? 'Miisaan Yar (Qiyaas Guud)'
+        : (bmi < 25 ? 'Caafimaad Qab (Qiyaas Guud)' : (bmi < 30 ? 'Culays Dheeraad Ah (Qiyaas Guud)' : 'Buurni Sare (Qiyaas Guud)'));
 
       const isFemale = state.gender === 'dumar';
       const isPregnant = isFemale && state.femaleStatus === 'pregnant';
@@ -4056,20 +4475,16 @@
 
       let targetCalories = Math.round(tdee);
       if (isPregnant) {
-        const triExtra = trimesterCode === 't1' ? 50 : (trimesterCode === 't3' ? 450 : 300);
+        // Conservative non-deficit maternal allowance (never weight-loss deficit in pregnancy)
+        const triExtra = trimesterCode === 't1' ? 0 : (trimesterCode === 't3' ? 450 : 340);
         const goalExtra = state.goal === 'gain' ? 80 : 0;
         targetCalories = Math.round(tdee + triExtra + goalExtra);
       } else if (isBreastfeeding) {
+        // Protect lactation milk supply: zero automatic weight-loss calorie deficit during breastfeeding
         if (postpartumStageCode === '0-6m') {
-          if (state.goal === 'loss') targetCalories = Math.round(tdee + 180);
-          else if (state.goal === 'lean') targetCalories = Math.round(tdee + 250);
-          else if (state.goal === 'gain') targetCalories = Math.round(tdee + 480);
-          else targetCalories = Math.round(tdee + 360);
+          targetCalories = state.goal === 'gain' ? Math.round(tdee + 420) : Math.round(tdee + 330);
         } else {
-          if (state.goal === 'loss') targetCalories = Math.round(tdee - 80);
-          else if (state.goal === 'lean') targetCalories = Math.round(tdee + 50);
-          else if (state.goal === 'gain') targetCalories = Math.round(tdee + 380);
-          else targetCalories = Math.round(tdee + 220);
+          targetCalories = state.goal === 'gain' ? Math.round(tdee + 330) : Math.round(tdee + 250);
         }
       } else if (isFirmingSkin) {
         if (state.goal === 'loss') targetCalories = Math.round(tdee - 300);
@@ -4084,7 +4499,7 @@
         else if (state.goal === 'gain') targetCalories = Math.round(tdee + 320);
       }
 
-      const minSafeKcal = isPregnant ? 1650 : (isBreastfeeding ? (postpartumStageCode === '0-6m' ? 1850 : 1650) : (isFirmingSkin ? 1450 : (isFemale ? 1350 : 1600)));
+      const minSafeKcal = isPregnant ? 1650 : (isBreastfeeding ? (postpartumStageCode === '0-6m' ? 1850 : 1750) : (isFirmingSkin ? 1450 : (isFemale ? 1350 : 1600)));
       targetCalories = Math.max(minSafeKcal, targetCalories);
 
       const refIdealKg = 22.5 * heightM * heightM;
@@ -4208,6 +4623,8 @@
 
       return {
         age,
+        isMinorBlocked,
+        screeningDisclaimer: 'Qiyaaso qorshayn ah (BMI & TDEE screening estimates) — ma aha ogaansho caafimaad ama daaweyn.',
         weightKg,
         targetWeightKg: isPregnant ? weightKg : targetWeightKg,
         weightDiffKg: isPregnant ? 0 : weightDiffKg,
@@ -6275,6 +6692,7 @@
 
           <div class="bg-navy border border-offWhite/15 rounded-2xl p-4 mb-4 space-y-2 text-xs sm:text-sm">
             <div class="font-bold text-amberBrand text-sm sm:text-base">Xogta Cilmiyeysan ee Buugga FitPlan (${activePlan.label} • ${activePlan.totalDays} Maalmood)</div>
+            <p class="text-[11px] text-amberBrand/90 font-semibold">${escapeHtmlText(m.screeningDisclaimer)} Cuntada guryaha lagu kariyo waxay ku kala duwanaan kartaa saliidda, hilibka, iyo cabbirka koobka.</p>
             <p class="text-offWhite/85">• <strong>${m.isPregnant ? 'Xaaladda Uurka &amp; BMI' : (m.isBreastfeeding ? 'Xaaladda Nuujinta &amp; BMI' : 'BMI &amp; Bartilmaameedka')}:</strong> BMI ${m.bmi} (${m.bmiLabel}) • ${m.isPregnant ? `${m.weightKg} KG — ${escapeHtmlText(m.pregnancyTrimesterLabel)}` : `${m.weightKg} KG → <span class="text-emeraldBrand font-bold">${m.targetWeightKg} KG</span> (${m.estimatedTimelineText})`}</p>
             <p class="text-offWhite/85">• <strong>Xisaabta Tamarta (Mifflin-St Jeor):</strong> BMR ${m.bmr} kcal • TDEE ${m.tdee} kcal → Yoolkaaga: <strong>${m.targetCalories} kcal/maalin</strong></p>
             <p class="text-offWhite/85">• <strong>Garaamyada &amp; Fiber:</strong> ${m.proteinGrams}g Borotiin • ${m.carbGrams}g Carbs • ${m.fatGrams}g Dufan • <span class="text-emeraldBrand font-bold">${m.fiberGrams}g Fiber</span></p>
@@ -6365,10 +6783,10 @@
               <button type="button" data-pay-method="manual"
                 class="pay-method-btn p-3.5 sm:p-3 rounded-xl border-2 text-left transition ${state.paymentMethod === 'manual' ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
                 <div class="flex items-center justify-between gap-1">
-                  <span class="text-xs font-extrabold text-emeraldBrand">Manual Payment</span>
+                  <span class="text-xs font-extrabold text-emeraldBrand">Manual Admin Verification</span>
                   <span class="text-[10px] font-extrabold text-emeraldBrand">${!state.hormuudConfig.evcApiConfigured ? 'Diyaar Hadda' : 'Toos'}</span>
                 </div>
-                <div class="text-[11px] text-offWhite/75 mt-0.5">U dir lambarka &amp; sheeg number-kaaga</div>
+                <div class="text-[11px] text-offWhite/75 mt-0.5">U dir EVC/eDahab/Premier · Maamulku wuu xaqiijiyaa</div>
               </button>
               <button type="button" data-pay-method="evc_plus"
                 class="pay-method-btn p-3.5 sm:p-3 rounded-xl border-2 text-left transition ${
@@ -6377,7 +6795,7 @@
                     : (state.paymentMethod === 'evc_plus' ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75')
                 }">
                 <div class="flex items-center justify-between gap-1.5">
-                  <span class="text-xs font-extrabold text-amberBrand">EVC Plus API (Auto)</span>
+                  <span class="text-xs font-extrabold text-amberBrand">EVC Plus API (Auto Gateway)</span>
                   ${!state.hormuudConfig.evcApiConfigured
                     ? '<span class="text-[10px] font-extrabold text-amberBrand whitespace-nowrap">Coming Soon</span>'
                     : ''}
@@ -6385,7 +6803,7 @@
                 <div class="text-[11px] text-offWhite/70 mt-0.5">
                   ${!state.hormuudConfig.evcApiConfigured
                     ? 'Shaqo ayaa ka socota · Ku bixi Manual'
-                    : `Codsi toos ah ($${activePlan.priceUsd})`}
+                    : `Xaqiijin toos ah ($${activePlan.priceUsd})`}
                 </div>
               </button>
             </div>
@@ -6394,7 +6812,7 @@
               <div class="bg-navy border-2 ${state.pendingOrderStatus === 'REJECTED' ? 'border-red-400/50' : 'border-amberBrand/60'} rounded-xl p-4 mb-3.5 text-xs space-y-2.5">
                 <div class="flex items-center justify-between gap-2">
                   <span class="font-extrabold ${state.pendingOrderStatus === 'REJECTED' ? 'text-red-300' : 'text-amberBrand'}">
-                    ${state.pendingOrderStatus === 'REJECTED' ? 'Xaqiijinta Waa La Diiday' : 'Waxaa Socda Xaqiijinta Maamulka'}
+                    ${state.pendingOrderStatus === 'REJECTED' ? 'Xaqiijinta Waa La Diiday' : (state.pendingOrderMethod === 'evc_api' ? 'Waxaa Socda Xaqiijinta Gateway-ga / Maamulka' : 'Xaqiijin Gacan-Ku-Hayn Ah (Manual Verification)')}
                   </span>
                   <span class="font-mono font-bold text-offWhite/85">${escapeHtmlText(state.pendingOrderRef)}</span>
                 </div>
@@ -7158,9 +7576,12 @@
               <div id="fpExerciseModalBackdrop" class="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
                 <div class="w-full max-w-lg bg-white text-[#13202E] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
                   <div class="flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-slate-100">
-                    <h3 class="text-base sm:text-lg font-black text-[#13202E] leading-tight truncate">
-                      ${escapeHtmlText(mInfo.title)}
-                    </h3>
+                    <div>
+                      <div class="text-[10px] font-black uppercase tracking-wider text-[#0D9488]">Tilmaam 2-Sawir Ah (Lama samayn 3D Model)</div>
+                      <h3 class="text-base sm:text-lg font-black text-[#13202E] leading-tight truncate">
+                        ${escapeHtmlText(mInfo.title)}
+                      </h3>
+                    </div>
                     <button type="button" id="btnCloseExerciseModal" aria-label="Xir"
                       class="min-h-[40px] min-w-[40px] rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-black text-lg flex items-center justify-center shrink-0 transition">
                       ×
@@ -7196,7 +7617,7 @@
                     <div class="grid grid-cols-3 gap-1 p-1 rounded-full bg-slate-100">
                       <button type="button" data-modal-tab="2d"
                         class="fp-modal-tab-btn min-h-[40px] rounded-full text-xs font-extrabold transition ${mTab === '2d' ? 'bg-[#0D9488] text-white shadow-xs' : 'text-slate-600 hover:text-[#13202E]'}">
-                        Sawirka
+                        2-Sawir
                       </button>
                       <button type="button" data-modal-tab="muscle"
                         class="fp-modal-tab-btn min-h-[40px] rounded-full text-xs font-extrabold transition ${mTab === 'muscle' ? 'bg-[#0D9488] text-white shadow-xs' : 'text-slate-600 hover:text-[#13202E]'}">
@@ -7233,6 +7654,19 @@
                       <p class="text-xs sm:text-sm text-slate-700 leading-relaxed">
                         ${escapeHtmlText(mInfo.instruction)}
                       </p>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2 text-[11px] bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-700">
+                      <div><strong class="text-[#13202E]">Qalabka:</strong> ${escapeHtmlText(mInfo.equipment)}</div>
+                      <div><strong class="text-[#13202E]">Nasasho:</strong> ${escapeHtmlText(mInfo.restPeriod)}</div>
+                      <div><strong class="text-[#13202E]">Kululaynta:</strong> ${escapeHtmlText(mInfo.warmupNote)}</div>
+                      <div><strong class="text-[#13202E]">Qaboojinta:</strong> ${escapeHtmlText(mInfo.cooldownNote)}</div>
+                      <div><strong class="text-[#13202E]">Bilow (Beginner):</strong> ${escapeHtmlText(mInfo.beginnerAlt)}</div>
+                      <div><strong class="text-[#13202E]">Horumar (Advanced):</strong> ${escapeHtmlText(mInfo.advancedAlt)}</div>
+                    </div>
+
+                    <div class="p-3 rounded-xl bg-amber-50 border border-amber-300 text-[11px] text-amber-950 font-semibold leading-relaxed">
+                      <strong>Badbaadada:</strong> ${escapeHtmlText(mInfo.safetyLimit)}
                     </div>
 
                     <div class="space-y-1">
@@ -7524,12 +7958,15 @@
 
           const verifyUrl = '/api/payments/hormuud/verify';
           try {
+            const headers = { 'Content-Type': 'application/json' };
+            if (state.orderToken) headers['x-order-token'] = state.orderToken;
             const res = await fetch(verifyUrl, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers,
               body: JSON.stringify({
                 txCode: code,
-                phone: state.customerPhone,
+                orderToken: state.orderToken || '',
+                phone: state.customerPhone || state.manualSenderPhone || '',
                 planId: activePlan.id,
                 profileSnapshot: buildProfileSnapshot()
               })
@@ -7537,6 +7974,7 @@
             const data = await res.json().catch(() => ({}));
             if (res.ok && data.approved) {
               state.txCode = data.transactionId || code;
+              if (data.orderToken) state.orderToken = data.orderToken;
               state.passInfo = data.pass || null;
               state.isPaid = true;
               trackVisitorFunnel({ paymentSubmitted: true, orderReferenceId: state.txCode });
@@ -7585,15 +8023,19 @@
       const btnValidateBodyMetrics = document.getElementById('btnValidateBodyMetrics');
       if (btnValidateBodyMetrics) {
         btnValidateBodyMetrics.addEventListener('click', () => {
-          const yearVal = parseInt((document.getElementById('birthYearInput') || {}).value, 10);
+          const dobDayVal = parseInt((document.getElementById('dobDayInput') || {}).value, 10);
+          const dobMonthVal = parseInt((document.getElementById('dobMonthInput') || {}).value, 10);
+          const dobYearVal = parseInt((document.getElementById('dobYearInput') || {}).value, 10);
           const heightVal = parseFloat((document.getElementById('heightInput') || {}).value);
           const weightVal = parseFloat((document.getElementById('weightInput') || {}).value);
           const targetInputEl = document.getElementById('targetWeightInput');
           const targetRaw = targetInputEl ? targetInputEl.value : '';
           const targetVal = isPregnantUser() ? weightVal : (targetRaw ? parseFloat(targetRaw) : weightVal);
 
-          if (!yearVal || yearVal < 1950 || yearVal > 2012) {
-            showInlineError('Fadlan geli sanad dhalasho oo sax ah (1950 ilaa 2012).');
+          const candidateDob = parseClientDobParts(dobDayVal, dobMonthVal, dobYearVal);
+          const dobValidation = validateClientAdultDob(candidateDob);
+          if (!dobValidation.valid) {
+            showInlineError(dobValidation.reason || 'Fadlan geli taariikhda dhalashada oo sax ah (18+ oo keliya).');
             return;
           }
           if (!heightVal || heightVal < 120 || heightVal > 230) {
@@ -7609,7 +8051,11 @@
             return;
           }
 
-          state.birthYear = yearVal;
+          state.dobDay = String(dobDayVal);
+          state.dobMonth = String(dobMonthVal);
+          state.dobYear = String(dobYearVal);
+          state.dob = dobValidation.dob;
+          state.birthYear = String(dobYearVal);
           state.height = heightVal;
           state.weight = weightVal;
           state.targetWeight = targetVal;
@@ -8047,6 +8493,8 @@
               return;
             }
             state.pendingOrderRef = data.referenceId;
+            state.orderToken = data.orderToken || state.orderToken || '';
+            state.verificationMode = data.verificationMode || 'manual_admin_verification';
             state.pendingOrderStatus = 'PENDING_VERIFICATION';
             state.pendingOrderMethod = 'manual';
             state.pendingRejectionReason = '';
@@ -8073,6 +8521,7 @@
       if (btnResetPendingOrder) {
         btnResetPendingOrder.addEventListener('click', () => {
           state.pendingOrderRef = '';
+          state.orderToken = '';
           state.pendingOrderStatus = '';
           state.pendingOrderMethod = '';
           state.pendingRejectionReason = '';
@@ -8120,6 +8569,16 @@
               })
             });
             const data = await res.json().catch(() => ({}));
+            if (data.orderToken) {
+              state.orderToken = data.orderToken;
+            }
+            if (data.verificationMode) {
+              state.verificationMode = data.verificationMode;
+            }
+            if (!res.ok) {
+              showInlineError(data.message || 'Dirista codsiga EVC API way fashilantay.');
+              return;
+            }
             if (res.ok && data.approved) {
               state.txCode = data.transactionId || data.referenceId || '';
               state.passInfo = data.pass || null;
@@ -8653,6 +9112,17 @@
         });
       });
 
+      document.querySelectorAll('.home-resume-saved-book-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const saved = loadSavedBookSnapshot();
+          if (saved) {
+            try { sessionStorage.removeItem('fitplan_manual_restart'); } catch (_e) {}
+            applyRestoredBook(saved);
+            render();
+          }
+        });
+      });
+
       const btnHomeMobileMenu = document.getElementById('btnHomeMobileMenu');
       const homeMobileDrawer = document.getElementById('homeMobileDrawer');
       if (btnHomeMobileMenu && homeMobileDrawer) {
@@ -8673,6 +9143,9 @@
       if (btnHomeInstallTop) {
         btnHomeInstallTop.addEventListener('click', triggerPwaInstallFlow);
       }
+      document.querySelectorAll('.home-install-app-btn').forEach(btn => {
+        btn.addEventListener('click', triggerPwaInstallFlow);
+      });
 
       mountHomeCarouselEvents();
 
@@ -8990,12 +9463,12 @@
 
       return `
         <div class="rounded-2xl border border-offWhite/15 bg-[#0A1522] overflow-hidden shadow-2xl">
-          <div id="homeCarouselTouchZone" class="relative h-[300px] sm:h-[360px] lg:h-[400px] overflow-hidden ${slide.type === 'exercise' ? 'bg-white' : 'bg-navy'}">
+          <div id="homeCarouselTouchZone" class="relative h-[220px] sm:h-[360px] lg:h-[400px] overflow-hidden ${slide.type === 'exercise' ? 'bg-white' : 'bg-navy'}">
             ${slide.type === 'exercise' ? `
               <img src="${escapeAttr(slide.frameA)}" alt="${escapeAttr(slide.imageAlt)}"
-                class="w-full h-full object-contain object-center pb-20" />
+                class="w-full h-full object-contain object-center pt-10 pb-2 sm:pt-4 sm:pb-24" />
               <img src="${escapeAttr(slide.frameB)}" alt="${escapeAttr(slide.imageAlt)} motion"
-                class="fp-ex-frame-b absolute inset-0 w-full h-full object-contain object-center pb-20" />
+                class="fp-ex-frame-b absolute inset-0 w-full h-full object-contain object-center pt-10 pb-2 sm:pt-4 sm:pb-24" />
             ` : `
               <img src="${escapeAttr(slide.image)}" alt="${escapeAttr(slide.imageAlt)}"
                 referrerpolicy="no-referrer"
@@ -9007,30 +9480,30 @@
               </div>
             `}
 
-            <div class="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-[#07111C]/80 via-[#07111C]/35 to-transparent"></div>
-            <div class="pointer-events-none absolute inset-x-0 bottom-0 h-52 bg-gradient-to-t from-[#07111C] via-[#07111C]/90 to-transparent"></div>
+            <div class="pointer-events-none absolute inset-x-0 top-0 h-16 sm:h-20 bg-gradient-to-b from-[#07111C]/85 via-[#07111C]/40 to-transparent"></div>
+            <div class="hidden sm:block pointer-events-none absolute inset-x-0 bottom-0 h-52 bg-gradient-to-t from-[#07111C] via-[#07111C]/90 to-transparent"></div>
 
-            <div class="absolute top-3.5 left-4 right-4 flex items-center justify-between gap-2">
-              <span class="text-[11px] font-extrabold tracking-wide uppercase ${slide.type === 'exercise' ? 'text-amberBrand' : 'text-emeraldBrand'} drop-shadow">
+            <div class="absolute top-3 left-3.5 right-3.5 sm:top-3.5 sm:left-4 sm:right-4 flex items-center justify-between gap-2">
+              <span class="text-[10px] sm:text-[11px] font-extrabold tracking-wide uppercase truncate max-w-[54%] sm:max-w-[65%] ${slide.type === 'exercise' ? 'text-amberBrand' : 'text-emeraldBrand'} drop-shadow">
                 ${escapeHtmlText(slide.kicker)}
               </span>
-              <div class="flex items-center gap-1.5">
-                <span class="text-xs font-extrabold text-offWhite/90 tabular-nums mr-1.5 drop-shadow">
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="text-[11px] sm:text-xs font-extrabold text-offWhite/95 tabular-nums mr-1 drop-shadow">
                   ${pad(idx)} / ${pad(total - 1)}
                 </span>
                 <button type="button" id="btnHomeSlidePrev" aria-label="Slide-kii hore"
-                  class="w-9 h-9 rounded-lg bg-[#08121D]/75 hover:bg-emeraldBrand text-offWhite hover:text-navy border border-white/20 flex items-center justify-center font-extrabold text-base transition">
+                  class="w-9 h-9 rounded-lg bg-[#08121D]/80 hover:bg-emeraldBrand text-offWhite hover:text-navy border border-white/20 flex items-center justify-center font-extrabold text-base transition">
                   ‹
                 </button>
                 <button type="button" id="btnHomeSlideNext" aria-label="Slide-ka xiga"
-                  class="w-9 h-9 rounded-lg bg-[#08121D]/75 hover:bg-emeraldBrand text-offWhite hover:text-navy border border-white/20 flex items-center justify-center font-extrabold text-base transition">
+                  class="w-9 h-9 rounded-lg bg-[#08121D]/80 hover:bg-emeraldBrand text-offWhite hover:text-navy border border-white/20 flex items-center justify-center font-extrabold text-base transition">
                   ›
                 </button>
               </div>
             </div>
 
-            <div class="absolute inset-x-0 bottom-0 p-4 sm:p-6 space-y-1.5">
-              <div class="font-display text-xl sm:text-2xl font-extrabold text-white leading-tight tracking-tight" style="text-wrap: balance;">
+            <div class="hidden sm:block absolute inset-x-0 bottom-0 p-6 space-y-1.5">
+              <div class="font-display text-2xl font-extrabold text-white leading-tight tracking-tight" style="text-wrap: balance;">
                 ${escapeHtmlText(slide.title)}
               </div>
               <div class="text-xs font-bold text-emeraldBrand tabular-nums">
@@ -9042,18 +9515,31 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-5 border-t border-offWhite/10 bg-[#0D1A29]">
+          <!-- Dedicated Mobile Caption Strip (Zero Image Obstruction on Phones) -->
+          <div class="sm:hidden px-4 py-3.5 bg-[#0D1A29] border-t border-offWhite/10 space-y-1.5">
+            <div class="font-display text-xl font-extrabold text-white leading-tight tracking-tight">
+              ${escapeHtmlText(slide.title)}
+            </div>
+            <div class="text-xs font-bold text-emeraldBrand leading-snug">
+              ${escapeHtmlText(slide.metrics)}
+            </div>
+            <p class="text-xs text-offWhite/75 leading-relaxed">
+              ${escapeHtmlText(slide.note)}
+            </p>
+          </div>
+
+          <div id="homeCarouselTabStrip" class="flex overflow-x-auto fp-no-scrollbar sm:grid sm:grid-cols-5 border-t border-offWhite/10 bg-[#0A1522]">
             ${HOME_SHOWCASE_SLIDES.map((s, sIdx) => {
               const active = sIdx === idx;
               return `
                 <button type="button" data-home-slide="${sIdx}"
-                  class="home-slide-tab py-3 px-1.5 sm:px-3 text-center border-r last:border-r-0 border-offWhite/10 transition relative ${
-                    active ? 'bg-navyLight text-offWhite' : 'text-offWhite/55 hover:text-offWhite hover:bg-navyLight/40'
+                  class="home-slide-tab shrink-0 sm:shrink min-h-[44px] py-2.5 px-3.5 sm:px-2.5 text-center border-r last:border-r-0 border-offWhite/10 transition relative ${
+                    active ? 'bg-navyLight text-offWhite' : 'text-offWhite/60 hover:text-offWhite hover:bg-navyLight/40'
                   }">
-                  <span class="block text-[10px] sm:text-xs font-extrabold whitespace-nowrap truncate ${active ? 'text-emeraldBrand' : ''}">
+                  <span class="block text-[11px] sm:text-xs font-extrabold whitespace-nowrap ${active ? 'text-emeraldBrand' : ''}">
                     ${escapeHtmlText(s.tabLabel)}
                   </span>
-                  <span class="block h-0.5 mt-2 rounded-full transition-all ${active ? 'bg-emeraldBrand w-full' : 'bg-transparent w-0 mx-auto'}"></span>
+                  <span class="block h-0.5 mt-1.5 rounded-full transition-all ${active ? 'bg-emeraldBrand w-full' : 'bg-transparent w-0 mx-auto'}"></span>
                 </button>
               `;
             }).join('')}
@@ -9072,6 +9558,12 @@
       if (root) {
         root.innerHTML = renderHomeCarouselInner();
         mountHomeCarouselEvents();
+        const tabStrip = document.getElementById('homeCarouselTabStrip');
+        const activeTab = tabStrip ? tabStrip.querySelector(`[data-home-slide="${state.homeSlide}"]`) : null;
+        if (tabStrip && activeTab && tabStrip.scrollWidth > tabStrip.clientWidth) {
+          const targetLeft = Math.max(0, activeTab.offsetLeft - (tabStrip.clientWidth / 2) + (activeTab.offsetWidth / 2));
+          tabStrip.scrollTo({ left: targetLeft, behavior: fromUser ? 'smooth' : 'auto' });
+        }
       }
     }
 
@@ -9188,57 +9680,59 @@
       if (isHome) {
         const supportPhone = state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101';
         const supportHours = state.hormuudConfig.supportHours || 'Sabti – Khamiis · 08:00 AM – 09:00 PM';
-        footer.className = 'no-print mt-16 border-t border-offWhite/12 pt-10 pb-8 text-offWhite';
+        footer.className = 'no-print mt-10 sm:mt-16 border-t border-offWhite/12 pt-8 sm:pt-10 pb-8 px-2 sm:px-0 text-offWhite';
         footer.innerHTML = `
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 pb-10 border-b border-offWhite/10">
-            <div class="lg:col-span-4 space-y-3.5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-7 sm:gap-8 pb-8 sm:pb-10 border-b border-offWhite/10">
+            <div class="sm:col-span-2 lg:col-span-4 space-y-3">
               <div class="text-2xl font-extrabold tracking-tight text-offWhite">
                 Fit<span class="text-emeraldBrand">Plan</span>
               </div>
               <p class="text-xs sm:text-sm text-offWhite/65 leading-relaxed max-w-sm">
                 Nidaam cilmiyeysan oo nafaqada iyo jimicsiga Soomaalida u beddela buug maalinle ah oo kuu gaar ah, iyadoo la adeegsanayo cuntooyinka guriga iyo app offline ah.
               </p>
-              <div class="text-xs font-semibold text-offWhite/75 pt-1">
+              <div class="text-xs font-semibold text-offWhite/75 pt-0.5">
                 Lacag-bixinta: <span class="text-emeraldBrand">EVC Plus · eDahab · Premier Wallet</span>
               </div>
               ${!pwaBridgeState.isInstalled ? `
                 <div class="pt-1">
                   <button type="button" id="btnFooterInstallApp"
-                    class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-navyLight border border-offWhite/15 hover:border-emeraldBrand/50 text-xs font-bold text-offWhite transition whitespace-nowrap">
+                    class="inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-lg bg-navyLight border border-offWhite/15 hover:border-emeraldBrand/50 text-xs font-bold text-offWhite transition whitespace-nowrap">
                     📲 Ku Dar Telefoonka (Offline App)
                   </button>
                 </div>
               ` : ''}
             </div>
 
-            <div class="lg:col-span-2 space-y-3">
-              <div class="text-xs font-extrabold uppercase tracking-wider text-offWhite/90">Barnaamijka</div>
-              <ul class="space-y-2.5 text-xs text-offWhite/65">
-                <li><a href="#sec-slides" class="hover:text-emeraldBrand transition">Slides &amp; Tusaalaha</a></li>
-                <li><a href="#sec-preview" class="hover:text-emeraldBrand transition">Gudaha Buugga</a></li>
-                <li><a href="#sec-how" class="hover:text-emeraldBrand transition">Sida Uu Shaqeeyo</a></li>
-                <li><a href="#sec-pricing" class="hover:text-emeraldBrand transition">Qiimaha ($5 – $15)</a></li>
-                <li><a href="#sec-faq" class="hover:text-emeraldBrand transition">Su’aalaha (FAQ)</a></li>
-              </ul>
-            </div>
+            <div class="grid grid-cols-2 gap-6 sm:col-span-1 lg:col-span-5 lg:grid-cols-2">
+              <div class="space-y-3">
+                <div class="text-xs font-extrabold uppercase tracking-wider text-offWhite/90">Barnaamijka</div>
+                <ul class="space-y-2.5 text-xs text-offWhite/65">
+                  <li><a href="#sec-slides" class="hover:text-emeraldBrand transition inline-block py-0.5">Slides &amp; Tusaalaha</a></li>
+                  <li><a href="#sec-preview" class="hover:text-emeraldBrand transition inline-block py-0.5">Gudaha Buugga</a></li>
+                  <li><a href="#sec-how" class="hover:text-emeraldBrand transition inline-block py-0.5">Sida Uu Shaqeeyo</a></li>
+                  <li><a href="#sec-pricing" class="hover:text-emeraldBrand transition inline-block py-0.5">Qiimaha ($5 – $15)</a></li>
+                  <li><a href="#sec-faq" class="hover:text-emeraldBrand transition inline-block py-0.5">Su’aalaha (FAQ)</a></li>
+                </ul>
+              </div>
 
-            <div class="lg:col-span-3 space-y-3">
-              <div class="text-xs font-extrabold uppercase tracking-wider text-offWhite/90">Yoolalka Jirdhiska</div>
-              <ul class="space-y-2.5 text-xs text-offWhite/65">
-                <li><button type="button" data-home-goal="loss" class="home-footer-goal-btn hover:text-emeraldBrand transition text-left">Miisaan Dhimis Caafimaad Leh</button></li>
-                <li><button type="button" data-home-goal="lean" class="home-footer-goal-btn hover:text-emeraldBrand transition text-left">Jir Fudud &amp; Murqo Siman</button></li>
-                <li><button type="button" data-home-goal="football" class="home-footer-goal-btn hover:text-emeraldBrand transition text-left">Kubadda Cagta &amp; Xawaare</button></li>
-                <li><button type="button" data-home-goal="gain" class="home-footer-goal-btn hover:text-emeraldBrand transition text-left">Miisaan &amp; Murqo Kordhin</button></li>
-                <li><button type="button" class="home-start-onboard-btn font-bold text-emeraldBrand hover:text-emerald-300 transition text-left">Bilow Hordhaca &amp; Su’aalaha →</button></li>
-              </ul>
+              <div class="space-y-3">
+                <div class="text-xs font-extrabold uppercase tracking-wider text-offWhite/90">Yoolalka</div>
+                <ul class="space-y-2.5 text-xs text-offWhite/65">
+                  <li><button type="button" data-home-goal="loss" class="home-footer-goal-btn hover:text-emeraldBrand transition text-left py-0.5">Miisaan Dhimis</button></li>
+                  <li><button type="button" data-home-goal="lean" class="home-footer-goal-btn hover:text-emeraldBrand transition text-left py-0.5">Jir Fudud &amp; Murqo</button></li>
+                  <li><button type="button" data-home-goal="football" class="home-footer-goal-btn hover:text-emeraldBrand transition text-left py-0.5">Kubadda Cagta</button></li>
+                  <li><button type="button" data-home-goal="gain" class="home-footer-goal-btn hover:text-emeraldBrand transition text-left py-0.5">Miisaan Kordhin</button></li>
+                  <li><button type="button" class="home-start-onboard-btn font-bold text-emeraldBrand hover:text-emerald-300 transition text-left py-0.5">Bilow Su’aalaha →</button></li>
+                </ul>
+              </div>
             </div>
 
             <div class="lg:col-span-3 space-y-3">
               <div class="text-xs font-extrabold uppercase tracking-wider text-offWhite/90">Taageero &amp; Adeegga</div>
               <ul class="space-y-2.5 text-xs text-offWhite/65">
-                <li><button type="button" id="btnOpenSupportModal" class="open-support-modal font-bold text-emeraldBrand hover:text-emerald-300 transition text-left">Adeegga Macaamiisha (WhatsApp / Tel)</button></li>
-                <li><button type="button" id="btnOpenTermsModal" class="open-terms-modal font-bold text-amberBrand hover:text-amber-300 transition text-left">Shuruudaha &amp; Caafimaadka</button></li>
-                <li><button type="button" id="btnFooterCheckin" class="hover:text-offWhite transition text-left">QR Check-in Pass &amp; Dib-u-Habayn</button></li>
+                <li><button type="button" id="btnOpenSupportModal" class="open-support-modal font-bold text-emeraldBrand hover:text-emerald-300 transition text-left py-0.5">Adeegga Macaamiisha (WhatsApp / Tel)</button></li>
+                <li><button type="button" id="btnOpenTermsModal" class="open-terms-modal font-bold text-amberBrand hover:text-amber-300 transition text-left py-0.5">Shuruudaha &amp; Caafimaadka</button></li>
+                <li><button type="button" id="btnFooterCheckin" class="hover:text-offWhite transition text-left py-0.5">QR Check-in Pass &amp; Dib-u-Habayn</button></li>
                 <li class="pt-1 text-[11px] text-offWhite/50 tabular-nums">
                   Xarunta Taageerada: <span class="text-offWhite/80 font-semibold">${escapeHtmlText(supportPhone)}</span>
                   <div class="mt-0.5">${escapeHtmlText(supportHours)}</div>
@@ -9247,12 +9741,12 @@
             </div>
           </div>
 
-          <div class="pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-offWhite/50">
+          <div class="pt-5 sm:pt-6 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-center sm:text-left text-[11px] text-offWhite/50">
             <div>© ${new Date().getFullYear()} FitPlan Somalia · Qorshaha Nafaqada &amp; Jimicsiga Cilmiyeysan.</div>
             <div class="flex items-center gap-4">
-              <button type="button" id="btnFooterAdmin" class="hover:text-offWhite/80 transition">Maamulka</button>
+              <button type="button" id="btnFooterAdmin" class="hover:text-offWhite/80 transition py-1">Maamulka</button>
               <span class="text-offWhite/20">·</span>
-              <button type="button" class="open-terms-modal hover:text-offWhite/80 transition">Privacy &amp; Medical Terms</button>
+              <button type="button" class="open-terms-modal hover:text-offWhite/80 transition py-1">Privacy &amp; Medical Terms</button>
             </div>
           </div>
         `;
@@ -9287,11 +9781,11 @@
       ];
 
       return `
-        <div class="animate-card space-y-14 sm:space-y-20">
+        <div class="animate-card px-2 sm:px-0 space-y-10 sm:space-y-16">
           <!-- International 3-Zone Top Navigation Bar -->
-          <div class="border-b border-offWhite/12 pb-4">
-            <div class="flex items-center justify-between gap-4">
-              <a href="#sec-slides" class="text-2xl font-extrabold tracking-tight text-offWhite whitespace-nowrap shrink-0">
+          <div class="border-b border-offWhite/12 pb-3 sm:pb-4 pt-1 sm:pt-0">
+            <div class="flex items-center justify-between gap-3">
+              <a href="#sec-slides" class="text-xl sm:text-2xl font-extrabold tracking-tight text-offWhite whitespace-nowrap shrink-0">
                 Fit<span class="text-emeraldBrand">Plan</span>
               </a>
 
@@ -9303,63 +9797,77 @@
                 <a href="#sec-faq" class="hover:text-emeraldBrand transition whitespace-nowrap shrink-0">Su’aalaha</a>
               </nav>
 
-              <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
+              <div class="flex items-center gap-2 shrink-0">
                 ${hasSavedBook ? `
                   <button type="button" id="btnResumeSavedBook"
-                    class="px-3 py-2 rounded-xl bg-amberBrand/15 border border-amberBrand/45 text-amberBrand hover:bg-amberBrand hover:text-navy font-extrabold text-xs transition whitespace-nowrap shrink-0">
+                    class="hidden sm:inline-flex items-center px-3 py-2 rounded-xl bg-amberBrand/15 border border-amberBrand/45 text-amberBrand hover:bg-amberBrand hover:text-navy font-extrabold text-xs transition whitespace-nowrap shrink-0">
                     📖 Buuggaagii
                   </button>
                 ` : ''}
                 ${!pwaBridgeState.isInstalled ? `
                   <button type="button" id="btnHomeInstallTop"
-                    class="hidden sm:inline-flex px-3 py-2 rounded-xl bg-navyLight border border-offWhite/15 text-offWhite/85 hover:border-emeraldBrand/50 font-bold text-xs transition whitespace-nowrap shrink-0">
+                    class="hidden sm:inline-flex items-center px-3 py-2 rounded-xl bg-navyLight border border-offWhite/15 text-offWhite/85 hover:border-emeraldBrand/50 font-bold text-xs transition whitespace-nowrap shrink-0">
                     📲 App
                   </button>
                 ` : ''}
-                <button type="button" class="home-start-quiz-btn px-4 py-2 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs sm:text-sm transition whitespace-nowrap shrink-0">
+                <button type="button" class="home-start-quiz-btn min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs sm:text-sm transition whitespace-nowrap shrink-0">
                   Bilow Hadda →
                 </button>
                 <button type="button" id="btnHomeMobileMenu" aria-expanded="${state.homeMobileMenuOpen ? 'true' : 'false'}" aria-label="Menu"
-                  class="md:hidden w-9 h-9 rounded-xl bg-navyLight border border-offWhite/15 text-offWhite flex items-center justify-center font-bold text-base">
+                  class="md:hidden w-10 h-10 rounded-xl bg-navyLight border border-offWhite/15 text-offWhite flex items-center justify-center font-bold text-base shrink-0">
                   ☰
                 </button>
               </div>
             </div>
 
-            <div id="homeMobileDrawer" class="${state.homeMobileMenuOpen ? '' : 'hidden '}md:hidden mt-3 pt-3 border-t border-offWhite/10 flex flex-col gap-2 text-sm font-semibold text-offWhite/80">
-              <a href="#sec-slides" class="py-1.5 hover:text-emeraldBrand transition">Tusaalaha &amp; Slides</a>
-              <a href="#sec-preview" class="py-1.5 hover:text-emeraldBrand transition">Waxyaabaha Gudaha Buugga</a>
-              <a href="#sec-how" class="py-1.5 hover:text-emeraldBrand transition">Sida Uu Shaqeeyo</a>
-              <a href="#sec-pricing" class="py-1.5 hover:text-emeraldBrand transition">Qiimaha ($5 · $10 · $15)</a>
-              <a href="#sec-faq" class="py-1.5 hover:text-emeraldBrand transition">Su’aalaha Badanaa La Isweydiiyo</a>
+            <div id="homeMobileDrawer" class="${state.homeMobileMenuOpen ? '' : 'hidden '}md:hidden mt-3 p-3.5 rounded-2xl bg-navyLight border border-offWhite/15 flex flex-col gap-1 text-sm font-semibold text-offWhite/85 shadow-xl">
+              <a href="#sec-slides" class="py-2.5 px-2 rounded-lg hover:bg-navy hover:text-emeraldBrand transition">Tusaalaha &amp; Slides</a>
+              <a href="#sec-preview" class="py-2.5 px-2 rounded-lg hover:bg-navy hover:text-emeraldBrand transition">Waxyaabaha Gudaha Buugga</a>
+              <a href="#sec-how" class="py-2.5 px-2 rounded-lg hover:bg-navy hover:text-emeraldBrand transition">Sida Uu Shaqeeyo</a>
+              <a href="#sec-pricing" class="py-2.5 px-2 rounded-lg hover:bg-navy hover:text-emeraldBrand transition">Qiimaha ($5 · $10 · $15)</a>
+              <a href="#sec-faq" class="py-2.5 px-2 rounded-lg hover:bg-navy hover:text-emeraldBrand transition">Su’aalaha Badanaa La Isweydiiyo</a>
+              ${hasSavedBook || !pwaBridgeState.isInstalled ? `
+                <div class="pt-2 mt-1 border-t border-offWhite/10 flex flex-col gap-2">
+                  ${hasSavedBook ? `
+                    <button type="button" class="home-resume-saved-book-btn w-full min-h-[42px] px-3 py-2 rounded-xl bg-amberBrand/15 border border-amberBrand/45 text-amberBrand font-extrabold text-xs text-left transition">
+                      📖 Fur Buuggaagii Kaydsanaa
+                    </button>
+                  ` : ''}
+                  ${!pwaBridgeState.isInstalled ? `
+                    <button type="button" class="home-install-app-btn w-full min-h-[42px] px-3 py-2 rounded-xl bg-navy border border-offWhite/15 text-offWhite font-bold text-xs text-left transition">
+                      📲 Ku Dar Telefoonka (Offline App)
+                    </button>
+                  ` : ''}
+                </div>
+              ` : ''}
             </div>
           </div>
 
           <!-- Section 1: Hero Proposition + Flagship Interactive Multi-Slide Showcase -->
-          <section id="sec-slides" class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-            <div class="lg:col-span-5 space-y-5">
-              <div class="text-xs font-extrabold uppercase tracking-widest text-emeraldBrand">
+          <section id="sec-slides" class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
+            <div class="lg:col-span-5 space-y-3.5 sm:space-y-5">
+              <div class="text-[11px] sm:text-xs font-extrabold uppercase tracking-widest text-emeraldBrand">
                 Nafaqada &amp; Jimicsiga Cilmiyeysan
               </div>
               <h1 class="font-display font-extrabold text-offWhite leading-[1.06] tracking-tight"
-                style="font-size: clamp(2.15rem, 3.7vw, 3.35rem); text-wrap: balance;">
+                style="font-size: clamp(1.9rem, 4.1vw, 3.35rem); text-wrap: balance;">
                 Jadwal Cunto Soomaali Ah &amp; Jimicsi Loogu Xisaabiyey Jirkaaga.
               </h1>
-              <p class="text-sm sm:text-base text-offWhite/75 leading-relaxed">
+              <p class="text-[13px] sm:text-base text-offWhite/75 leading-relaxed">
                 FitPlan wuxuu xisaabiyaa BMR, TDEE, iyo baahida borotiinkaaga, isagoo kuu diyaarinaya buug PDF ah iyo app internet la’aan shaqeeya oo wata cuntooyinka guriga iyo 24+ jimicsi dhaqdhaqaaqaya.
               </p>
 
-              <div class="flex flex-col sm:flex-row gap-3 pt-1">
+              <div class="flex flex-col sm:flex-row gap-2.5 sm:gap-3 pt-1">
                 <button type="button" class="home-start-onboard-btn min-h-[48px] px-6 py-3 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-sm sm:text-base transition shadow-lg shadow-emeraldBrand/20 whitespace-nowrap">
                   Diyaari Qorshahayga →
                 </button>
-                <a href="#sec-pricing" class="min-h-[48px] px-5 py-3 rounded-xl bg-navyLight border border-offWhite/18 hover:border-amberBrand text-offWhite font-bold text-sm flex items-center justify-center transition whitespace-nowrap">
+                <a href="#sec-pricing" class="min-h-[46px] px-5 py-2.5 rounded-xl bg-navyLight border border-offWhite/18 hover:border-amberBrand text-offWhite font-bold text-xs sm:text-sm flex items-center justify-center transition whitespace-nowrap">
                   Eeg Qiimaha ($5–$15)
                 </a>
               </div>
 
-              <div class="pt-2 text-xs text-offWhite/60 font-semibold leading-relaxed">
-                EVC Plus, eDahab &amp; Premier <span class="mx-1.5 text-offWhite/25">·</span> Buug PDF + Offline App <span class="mx-1.5 text-offWhite/25">·</span> QR Check-in
+              <div class="pt-1 text-[11px] sm:text-xs text-offWhite/60 font-semibold leading-relaxed">
+                EVC Plus, eDahab &amp; Premier <span class="mx-1 text-offWhite/25">·</span> Buug PDF + Offline App <span class="mx-1 text-offWhite/25">·</span> QR Check-in
               </div>
             </div>
 
@@ -9369,51 +9877,51 @@
           </section>
 
           <!-- Metric Proof Strip (Hairline Dividers, Zero Box Clutter) -->
-          <section class="border-y border-offWhite/12 py-6 sm:py-8">
-            <div class="grid grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
+          <section class="border-y border-offWhite/12 py-5 sm:py-8">
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-8">
               <div>
-                <div class="font-display text-3xl sm:text-4xl font-extrabold text-emeraldBrand tabular-nums">24+</div>
-                <div class="text-xs sm:text-sm font-bold text-offWhite mt-1">Jimicsi Dhaqdhaqaaqaya</div>
-                <div class="text-xs text-offWhite/55 mt-0.5">Guriga, garoonka ama gym-ka</div>
+                <div class="font-display text-2xl sm:text-4xl font-extrabold text-emeraldBrand tabular-nums">24+</div>
+                <div class="text-xs sm:text-sm font-bold text-offWhite mt-0.5 sm:mt-1">Jimicsi Dhaqdhaqaaqaya</div>
+                <div class="text-[11px] sm:text-xs text-offWhite/55 mt-0.5">Guriga, garoonka ama gym-ka</div>
               </div>
               <div>
-                <div class="font-display text-3xl sm:text-4xl font-extrabold text-offWhite tabular-nums">4 Waqti</div>
-                <div class="text-xs sm:text-sm font-bold text-offWhite mt-1">Cuntooyinka Soomaalida</div>
-                <div class="text-xs text-offWhite/55 mt-0.5">Garaam &amp; koob cad oo fudud</div>
+                <div class="font-display text-2xl sm:text-4xl font-extrabold text-offWhite tabular-nums">4 Waqti</div>
+                <div class="text-xs sm:text-sm font-bold text-offWhite mt-0.5 sm:mt-1">Cuntooyinka Soomaalida</div>
+                <div class="text-[11px] sm:text-xs text-offWhite/55 mt-0.5">Garaam &amp; koob cad oo fudud</div>
               </div>
               <div>
-                <div class="font-display text-3xl sm:text-4xl font-extrabold text-amberBrand tabular-nums">30–180</div>
-                <div class="text-xs sm:text-sm font-bold text-offWhite mt-1">Maalmood Buug &amp; App</div>
-                <div class="text-xs text-offWhite/55 mt-0.5">1 Bil, 3 Bilood ama 6 Bilood</div>
+                <div class="font-display text-2xl sm:text-4xl font-extrabold text-amberBrand tabular-nums">30–180</div>
+                <div class="text-xs sm:text-sm font-bold text-offWhite mt-0.5 sm:mt-1">Maalmood Buug &amp; App</div>
+                <div class="text-[11px] sm:text-xs text-offWhite/55 mt-0.5">1 Bil, 3 Bilood ama 6 Bilood</div>
               </div>
               <div>
-                <div class="font-display text-3xl sm:text-4xl font-extrabold text-offWhite tabular-nums">1–5 Min</div>
-                <div class="text-xs sm:text-sm font-bold text-offWhite mt-1">Xaqiijinta Lacagta</div>
-                <div class="text-xs text-offWhite/55 mt-0.5">EVC Plus, eDahab &amp; Premier</div>
+                <div class="font-display text-2xl sm:text-4xl font-extrabold text-offWhite tabular-nums">1–5 Min</div>
+                <div class="text-xs sm:text-sm font-bold text-offWhite mt-0.5 sm:mt-1">Xaqiijinta Lacagta</div>
+                <div class="text-[11px] sm:text-xs text-offWhite/55 mt-0.5">EVC Plus, eDahab &amp; Premier</div>
               </div>
             </div>
           </section>
 
           <!-- Section 2: Asymmetric Bento Product Capabilities -->
-          <section id="sec-preview" class="space-y-6">
-            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <section id="sec-preview" class="space-y-5 sm:space-y-6">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5 sm:gap-3">
               <div>
-                <div class="text-xs font-extrabold uppercase tracking-widest text-emeraldBrand">01 · Gudaha Buugga &amp; App-ka</div>
+                <div class="text-[11px] sm:text-xs font-extrabold uppercase tracking-widest text-emeraldBrand">01 · Gudaha Buugga &amp; App-ka</div>
                 <h2 class="font-display text-2xl sm:text-4xl font-extrabold text-offWhite mt-1 tracking-tight" style="text-wrap: balance;">
                   Waxa Aad Helayso Marka Qorshahaagu Furmo
                 </h2>
               </div>
-              <p class="text-xs sm:text-sm text-offWhite/65 max-w-md">
+              <p class="text-xs sm:text-sm text-offWhite/65 max-w-md leading-relaxed">
                 Qof kasta buuggiisu wuu ka duwan yahay qofka kale — ku salaysan da’da, miisaanka, goobta tababarka, iyo cuntadaada.
               </p>
             </div>
 
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
               <!-- Marquee Motion Bento Card -->
               <div class="lg:col-span-7 rounded-2xl bg-navyLight border border-offWhite/12 overflow-hidden flex flex-col justify-between">
-                <div class="p-5 sm:p-6 space-y-2 border-b border-offWhite/10">
-                  <div class="text-xs font-extrabold text-amberBrand uppercase tracking-wider">Muuqaalka Jimicsiga + Saacadda</div>
-                  <h3 class="font-display text-xl sm:text-2xl font-extrabold text-offWhite">
+                <div class="p-4 sm:p-6 space-y-2 border-b border-offWhite/10">
+                  <div class="text-[11px] sm:text-xs font-extrabold text-amberBrand uppercase tracking-wider">Muuqaalka Jimicsiga + Saacadda</div>
+                  <h3 class="font-display text-xl sm:text-2xl font-extrabold text-offWhite leading-tight">
                     Jimicsi Labada Dhinac U Dhaqdhaqaaqaya Oo Leh Saacad Nasasho
                   </h3>
                   <p class="text-xs sm:text-sm text-offWhite/70 leading-relaxed">
@@ -9422,18 +9930,18 @@
                 </div>
 
                 <div class="grid grid-cols-2 divide-x divide-slate-200 bg-white">
-                  <div class="relative h-48 sm:h-56 overflow-hidden">
-                    <img src="/assets/exercises/pushup.jpg" alt="Pushup start" class="w-full h-full object-contain object-center pb-10" />
-                    <img src="/assets/exercises/pushup_b.jpg" alt="Pushup motion" class="fp-ex-frame-b absolute inset-0 w-full h-full object-contain object-center pb-10" />
-                    <div class="absolute inset-x-0 bottom-0 px-3 py-2 bg-[#0A1522]/95 text-white flex items-center justify-between text-[11px] font-bold">
+                  <div class="relative h-40 sm:h-56 overflow-hidden">
+                    <img src="/assets/exercises/pushup.jpg" alt="Pushup start" class="w-full h-full object-contain object-center pb-9" />
+                    <img src="/assets/exercises/pushup_b.jpg" alt="Pushup motion" class="fp-ex-frame-b absolute inset-0 w-full h-full object-contain object-center pb-9" />
+                    <div class="absolute inset-x-0 bottom-0 px-2.5 sm:px-3 py-2 bg-[#0A1522]/95 text-white flex items-center justify-between text-[11px] font-bold">
                       <span>Push-ups</span>
                       <span class="text-emeraldBrand tabular-nums">3 × 10</span>
                     </div>
                   </div>
-                  <div class="relative h-48 sm:h-56 overflow-hidden">
-                    <img src="/assets/exercises/plank.jpg" alt="Plank hold" class="w-full h-full object-contain object-center pb-10" />
-                    <img src="/assets/exercises/plank_b.jpg" alt="Plank tension" class="fp-ex-frame-b absolute inset-0 w-full h-full object-contain object-center pb-10" />
-                    <div class="absolute inset-x-0 bottom-0 px-3 py-2 bg-[#0A1522]/95 text-white flex items-center justify-between text-[11px] font-bold">
+                  <div class="relative h-40 sm:h-56 overflow-hidden">
+                    <img src="/assets/exercises/plank.jpg" alt="Plank hold" class="w-full h-full object-contain object-center pb-9" />
+                    <img src="/assets/exercises/plank_b.jpg" alt="Plank tension" class="fp-ex-frame-b absolute inset-0 w-full h-full object-contain object-center pb-9" />
+                    <div class="absolute inset-x-0 bottom-0 px-2.5 sm:px-3 py-2 bg-[#0A1522]/95 text-white flex items-center justify-between text-[11px] font-bold">
                       <span>Plank Core</span>
                       <span class="text-amberBrand tabular-nums">45s Hold</span>
                     </div>
@@ -9441,13 +9949,13 @@
                 </div>
               </div>
 
-              <!-- Side Stacked Bento Cards -->
-              <div class="lg:col-span-5 grid grid-cols-1 gap-5">
-                <div class="rounded-2xl bg-navyLight border border-offWhite/12 overflow-hidden grid grid-cols-12 items-stretch">
-                  <div class="col-span-5 relative min-h-[155px] overflow-hidden">
-                    <img src="/src/assets/images/meal_oats_beans_1797265052025.jpg" alt="Cuntada FitPlan" class="w-full h-full object-cover" />
+              <!-- Side Stacked Bento Cards (Full-Width Stack on Mobile, Side-by-Side on sm+) -->
+              <div class="lg:col-span-5 grid grid-cols-1 gap-4 sm:gap-5">
+                <div class="rounded-2xl bg-navyLight border border-offWhite/12 overflow-hidden grid grid-cols-1 sm:grid-cols-12 items-stretch">
+                  <div class="h-44 sm:h-auto sm:min-h-[160px] sm:col-span-5 relative overflow-hidden">
+                    <img src="/src/assets/images/meal_oats_beans_1797265052025.jpg" alt="Cuntada FitPlan" class="w-full h-full object-cover object-center" />
                   </div>
-                  <div class="col-span-7 p-4 sm:p-5 flex flex-col justify-center space-y-1.5">
+                  <div class="sm:col-span-7 p-4 sm:p-5 flex flex-col justify-center space-y-1.5">
                     <div class="text-[11px] font-extrabold text-emeraldBrand uppercase tracking-wider">Cuntada &amp; Suuqa</div>
                     <h3 class="text-base font-extrabold text-offWhite leading-snug">4 Waqti Oo Cunto Ah + Liiska Suuqa</h3>
                     <p class="text-xs text-offWhite/70 leading-relaxed">
@@ -9456,11 +9964,11 @@
                   </div>
                 </div>
 
-                <div class="rounded-2xl bg-navyLight border border-offWhite/12 overflow-hidden grid grid-cols-12 items-stretch">
-                  <div class="col-span-5 relative min-h-[155px] overflow-hidden">
-                    <img src="/src/assets/images/onboard_expert_coach_1797161459886.jpg" alt="Khabiirka FitPlan iyo QR Check-in" class="w-full h-full object-cover" />
+                <div class="rounded-2xl bg-navyLight border border-offWhite/12 overflow-hidden grid grid-cols-1 sm:grid-cols-12 items-stretch">
+                  <div class="h-44 sm:h-auto sm:min-h-[160px] sm:col-span-5 relative overflow-hidden">
+                    <img src="/src/assets/images/onboard_expert_coach_1797161459886.jpg" alt="Khabiirka FitPlan iyo QR Check-in" class="w-full h-full object-cover object-center" />
                   </div>
-                  <div class="col-span-7 p-4 sm:p-5 flex flex-col justify-center space-y-1.5">
+                  <div class="sm:col-span-7 p-4 sm:p-5 flex flex-col justify-center space-y-1.5">
                     <div class="text-[11px] font-extrabold text-amberBrand uppercase tracking-wider">Offline App &amp; QR Pass</div>
                     <h3 class="text-base font-extrabold text-offWhite leading-snug">Tracker Maalinle Ah &amp; Dib-u-Habayn</h3>
                     <p class="text-xs text-offWhite/70 leading-relaxed">
@@ -9473,37 +9981,37 @@
           </section>
 
           <!-- Section 3: How To Use (4-Step Timeline) -->
-          <section id="sec-how" class="space-y-6 pt-4 border-t border-offWhite/12">
+          <section id="sec-how" class="space-y-5 sm:space-y-6 pt-4 border-t border-offWhite/12">
             <div>
-              <div class="text-xs font-extrabold uppercase tracking-widest text-amberBrand">02 · Hagaha Isticmaalka</div>
+              <div class="text-[11px] sm:text-xs font-extrabold uppercase tracking-widest text-amberBrand">02 · Hagaha Isticmaalka</div>
               <h2 class="font-display text-2xl sm:text-4xl font-extrabold text-offWhite mt-1 tracking-tight" style="text-wrap: balance;">
                 Sida FitPlan Loo Isticmaalo 4 Tallaabo Oo Kaliya
               </h2>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-              <div class="pt-4 border-t-2 border-emeraldBrand space-y-2">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+              <div class="pt-3.5 sm:pt-4 border-t-2 border-emeraldBrand space-y-1.5 sm:space-y-2">
                 <div class="text-sm font-extrabold text-emeraldBrand tabular-nums">01</div>
                 <h3 class="text-base font-extrabold text-offWhite">Buuxi Su’aalaha (2 Daqiiqo)</h3>
                 <p class="text-xs text-offWhite/70 leading-relaxed">
                   Geli da’daada, miisaankaaga, goobta tababarka, caafimaadka jilbaha/dhabarka, iyo cuntooyinka aad jeceshahay.
                 </p>
               </div>
-              <div class="pt-4 border-t-2 border-offWhite/25 space-y-2">
+              <div class="pt-3.5 sm:pt-4 border-t-2 border-offWhite/25 space-y-1.5 sm:space-y-2">
                 <div class="text-sm font-extrabold text-amberBrand tabular-nums">02</div>
                 <h3 class="text-base font-extrabold text-offWhite">Arag Xisaabta Jirkaaga</h3>
                 <p class="text-xs text-offWhite/70 leading-relaxed">
                   Nidaamku isla markiiba wuxuu kuu xisaabinayaa kalooriyadaada, borotiinka, biyaha maalinlaha ah, iyo xirmada kugu habboon.
                 </p>
               </div>
-              <div class="pt-4 border-t-2 border-offWhite/25 space-y-2">
+              <div class="pt-3.5 sm:pt-4 border-t-2 border-offWhite/25 space-y-1.5 sm:space-y-2">
                 <div class="text-sm font-extrabold text-emeraldBrand tabular-nums">03</div>
                 <h3 class="text-base font-extrabold text-offWhite">Bixi EVC / eDahab / Premier</h3>
                 <p class="text-xs text-offWhite/70 leading-relaxed">
                   Dir lacagta xirmada ($5/$10/$15), geli lambarka aad ka soo dirtay — maamulka ayaa 1–5 daqiiqo ku fasaxaya.
                 </p>
               </div>
-              <div class="pt-4 border-t-2 border-amberBrand space-y-2">
+              <div class="pt-3.5 sm:pt-4 border-t-2 border-amberBrand space-y-1.5 sm:space-y-2">
                 <div class="text-sm font-extrabold text-amberBrand tabular-nums">04</div>
                 <h3 class="text-base font-extrabold text-offWhite">Fur Buugga &amp; Offline App</h3>
                 <p class="text-xs text-offWhite/70 leading-relaxed">
@@ -9514,10 +10022,10 @@
           </section>
 
           <!-- Section 4: Pricing Plans ($5 / $10 / $15) -->
-          <section id="sec-pricing" class="space-y-6 pt-4 border-t border-offWhite/12">
+          <section id="sec-pricing" class="space-y-5 sm:space-y-6 pt-4 border-t border-offWhite/12">
             <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
               <div>
-                <div class="text-xs font-extrabold uppercase tracking-widest text-emeraldBrand">03 · Qiimaha Xirmooyinka</div>
+                <div class="text-[11px] sm:text-xs font-extrabold uppercase tracking-widest text-emeraldBrand">03 · Qiimaha Xirmooyinka</div>
                 <h2 class="font-display text-2xl sm:text-4xl font-extrabold text-offWhite mt-1 tracking-tight" style="text-wrap: balance;">
                   Dooro Muddada Qorshahaaga
                 </h2>
@@ -9527,15 +10035,15 @@
               </div>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
               ${tierList.map(tier => `
-                <div class="rounded-2xl p-6 flex flex-col justify-between transition ${
+                <div class="rounded-2xl p-5 sm:p-6 flex flex-col justify-between transition ${
                   tier.popular
                     ? 'bg-gradient-to-b from-[#163147] to-[#0E1E2E] border-2 border-emeraldBrand shadow-xl shadow-emeraldBrand/15'
                     : 'bg-navyLight border border-offWhite/15 hover:border-offWhite/35'
                 }">
                   <div>
-                    <div class="flex items-center justify-between gap-2 mb-3">
+                    <div class="flex items-center justify-between gap-2 mb-2.5 sm:mb-3">
                       <span class="text-base font-extrabold text-offWhite">${tier.label}</span>
                       ${tier.popular ? `<span class="text-[11px] font-extrabold uppercase tracking-wider text-emeraldBrand">Ugu Caansan</span>` : ''}
                     </div>
@@ -9543,9 +10051,9 @@
                       <span class="font-display text-4xl font-extrabold text-amberBrand tabular-nums">$${tier.priceUsd}</span>
                       <span class="text-xs text-offWhite/60 tabular-nums">/ ${tier.totalDays} maalmood</span>
                     </div>
-                    <div class="text-xs text-emeraldBrand font-semibold mb-5">${tier.tagline}</div>
+                    <div class="text-xs text-emeraldBrand font-semibold mb-4 sm:mb-5">${tier.tagline}</div>
 
-                    <ul class="space-y-2.5 mb-6 text-xs text-offWhite/85 border-t border-offWhite/10 pt-4">
+                    <ul class="space-y-2.5 mb-5 sm:mb-6 text-xs text-offWhite/85 border-t border-offWhite/10 pt-4">
                       ${tier.highlights.map(h => `
                         <li class="flex items-start gap-2.5">
                           <span class="text-emeraldBrand font-bold shrink-0">✓</span>
@@ -9569,15 +10077,15 @@
           </section>
 
           <!-- Section 5: FAQ & Final Conversion -->
-          <section id="sec-faq" class="space-y-6 pt-4 border-t border-offWhite/12">
+          <section id="sec-faq" class="space-y-5 sm:space-y-6 pt-4 border-t border-offWhite/12">
             <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
               <div>
-                <div class="text-xs font-extrabold uppercase tracking-widest text-amberBrand">04 · Su’aalaha Badanaa La Isweydiiyo</div>
+                <div class="text-[11px] sm:text-xs font-extrabold uppercase tracking-widest text-amberBrand">04 · Su’aalaha Badanaa La Isweydiiyo</div>
                 <h2 class="font-display text-2xl sm:text-3xl font-extrabold text-offWhite mt-1 tracking-tight" style="text-wrap: balance;">
                   Wax Walba Oo Aad U Baahan Tahay Inaad Ogaato
                 </h2>
               </div>
-              <button type="button" class="open-support-modal self-start sm:self-auto px-4 py-2.5 rounded-xl bg-navyLight border border-emeraldBrand/45 text-emeraldBrand hover:bg-emeraldBrand hover:text-navy font-extrabold text-xs transition whitespace-nowrap">
+              <button type="button" class="open-support-modal self-start sm:self-auto min-h-[40px] px-4 py-2 rounded-xl bg-navyLight border border-emeraldBrand/45 text-emeraldBrand hover:bg-emeraldBrand hover:text-navy font-extrabold text-xs transition whitespace-nowrap">
                 La Xiriir Adeegga Macaamiisha →
               </button>
             </div>
@@ -9588,12 +10096,12 @@
                 return `
                   <div class="rounded-2xl bg-navyLight border ${isOpen ? 'border-emeraldBrand/45' : 'border-offWhite/12'} overflow-hidden transition">
                     <button type="button" data-faq-idx="${idx}"
-                      class="home-faq-toggle w-full px-5 py-4 text-left flex items-center justify-between gap-4 font-extrabold text-xs sm:text-sm text-offWhite">
+                      class="home-faq-toggle w-full min-h-[48px] px-4 sm:px-5 py-3.5 sm:py-4 text-left flex items-center justify-between gap-4 font-extrabold text-xs sm:text-sm text-offWhite">
                       <span>${item.q}</span>
                       <span class="text-emeraldBrand text-lg shrink-0">${isOpen ? '−' : '+'}</span>
                     </button>
                     ${isOpen ? `
-                      <div class="px-5 pb-4 text-xs sm:text-sm text-offWhite/75 leading-relaxed border-t border-offWhite/10 pt-3">
+                      <div class="px-4 sm:px-5 pb-4 text-xs sm:text-sm text-offWhite/75 leading-relaxed border-t border-offWhite/10 pt-3">
                         ${item.a}
                       </div>
                     ` : ''}
@@ -9602,7 +10110,7 @@
               }).join('')}
             </div>
 
-            <div class="rounded-2xl bg-gradient-to-r from-[#132B3E] to-[#0D1A29] border border-emeraldBrand/35 p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
+            <div class="rounded-2xl bg-gradient-to-r from-[#132B3E] to-[#0D1A29] border border-emeraldBrand/35 p-5 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 sm:gap-5">
               <div class="space-y-1.5 max-w-xl">
                 <div class="font-display text-2xl sm:text-3xl font-extrabold text-offWhite tracking-tight">
                   Diyaar Ma U Tahay Qorshahaaga Shakhsi Ah?
@@ -9612,7 +10120,7 @@
                 </p>
               </div>
               <div class="flex flex-col sm:flex-row gap-3 w-full md:w-auto shrink-0">
-                <button type="button" class="home-start-onboard-btn min-h-[48px] px-6 py-3 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-sm transition whitespace-nowrap">
+                <button type="button" class="home-start-onboard-btn w-full sm:w-auto min-h-[48px] px-6 py-3 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-sm transition whitespace-nowrap">
                   Bilow Hadda →
                 </button>
               </div>
@@ -10180,18 +10688,21 @@
     async function pollPendingOrderStatus(showFeedbackOnPending) {
       if (!state.pendingOrderRef || state.isPaid) return;
       try {
-        const res = await fetch(`/api/payments/status/${encodeURIComponent(state.pendingOrderRef)}`, { cache: 'no-store' });
+        const headers = {};
+        if (state.orderToken) headers['x-order-token'] = state.orderToken;
+        const url = state.orderToken
+          ? `/api/payments/status/${encodeURIComponent(state.pendingOrderRef)}?ot=${encodeURIComponent(state.orderToken)}`
+          : `/api/payments/status/${encodeURIComponent(state.pendingOrderRef)}`;
+        const res = await fetch(url, { cache: 'no-store', headers });
         if (!res.ok) return;
         const data = await res.json();
-        if (data.approved) {
+        if (data.approved && data.pass) {
           const activePlan = getSelectedPlanInfo();
           state.isPaid = true;
           state.pendingOrderStatus = 'APPROVED';
           state.txCode = data.referenceId || state.pendingOrderRef;
-          state.passInfo = data.pass || null;
-          if (state.passInfo) {
-            syncPassProfileSnapshot(state.passInfo, state.txCode);
-          }
+          state.passInfo = data.pass;
+          syncPassProfileSnapshot(state.passInfo, state.txCode);
           trackFitPlanTikTokEvent('Purchase', activePlan);
           render();
           return;
@@ -10299,11 +10810,12 @@
       const params = new URLSearchParams(window.location.search);
       getStoredReferralCode();
       const passParam = (params.get('pass') || '').trim();
+      const passTokenParam = (params.get('t') || '').trim();
       if (passParam) {
         state.showHome = false;
         state.showOnboarding = false;
         try { sessionStorage.removeItem('fitplan_manual_restart'); } catch (_e) {}
-        restoreFromPassCodeParam(passParam);
+        restoreFromPassCodeParam(passParam, passTokenParam);
         return;
       }
 

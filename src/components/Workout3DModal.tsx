@@ -160,7 +160,9 @@ export function Workout3DModal({
             <div className="text-xs font-semibold text-[#0D9488] flex items-center gap-1.5 truncate">
               <span>Maalinta {payload.dayNum}</span>
               <span aria-hidden="true">·</span>
-              <span className="text-slate-500 font-medium">{exercise.reps || `${timerPresetSec}s`}</span>
+              <span className="text-slate-500 font-medium">{exercise.setsReps || exercise.reps || `${timerPresetSec}s`}</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-slate-400 font-normal">Tilmaam 2-Sawir ah</span>
             </div>
             <h3 className="text-base sm:text-lg font-extrabold text-[#13202E] leading-snug truncate">
               {exercise.title}
@@ -317,10 +319,16 @@ export function Workout3DModal({
 
             {activeTab === 'howto' && (
               <div className="p-4 sm:p-5 space-y-3 bg-[#F8FAFC]">
+                {exercise.warmupNote && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-xs text-amber-950">
+                    <span className="font-extrabold">Diyaarin (Warm-up): </span>
+                    <span>{exercise.warmupNote}</span>
+                  </div>
+                )}
                 <div className="text-xs font-extrabold text-[#0D9488]">
                   Tallaabooyinka Sida Loo Sameeyo
                 </div>
-                <ol className="space-y-3 text-sm text-slate-700 leading-relaxed">
+                <ol className="space-y-2.5 text-sm text-slate-700 leading-relaxed">
                   {exercise.steps.map((st, idx) => (
                     <li key={idx} className="flex items-start gap-3">
                       <span className="w-6 h-6 rounded-full bg-[#0D9488] text-white text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
@@ -330,6 +338,12 @@ export function Workout3DModal({
                     </li>
                   ))}
                 </ol>
+                {exercise.cooldownNote && (
+                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 text-xs text-emerald-950">
+                    <span className="font-extrabold">Dejin (Cool-down): </span>
+                    <span>{exercise.cooldownNote}</span>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -433,12 +447,34 @@ export function Workout3DModal({
             </div>
           </div>
 
-          {/* Instruction & Focus Summary */}
+          {/* Instruction, Equipment, Rest, Alternatives & Safety */}
           <div className="space-y-2.5 pt-0.5">
             <div>
               <div className="text-xs font-bold text-slate-500 mb-1">Tilmaanta Jimicsiga</div>
               <p className="text-sm text-slate-700 leading-relaxed">{exercise.instruction}</p>
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
+                <div className="font-bold text-slate-500">Qalabka &amp; Nasashada</div>
+                <div className="font-semibold text-[#13202E] mt-0.5">
+                  {exercise.equipment || 'Qalab la’aan'} · Naso: {exercise.restPeriod || '45–60 ilbiriqsi'}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
+                <div className="font-bold text-slate-500">Beddelka (Bilow / Sare · Guri / Gym)</div>
+                <div className="font-semibold text-[#13202E] mt-0.5 leading-snug">
+                  {exercise.beginnerAlt || 'Qab fudud'} · {exercise.homeAlt || 'Guriga'} / {exercise.gymAlt || 'Gym'}
+                </div>
+              </div>
+            </div>
+
+            {exercise.safetyLimit && (
+              <div className="rounded-xl bg-red-50 border border-red-200 p-2.5 text-xs text-red-900 leading-relaxed">
+                <span className="font-extrabold">Digniinta Ammaanka: </span>
+                <span>{exercise.safetyLimit}</span>
+              </div>
+            )}
 
             <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 border-t border-slate-100">
               <span className="font-bold text-[#B91C1C]">Murqaha:</span>

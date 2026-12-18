@@ -41,6 +41,16 @@ export interface WorkoutExerciseItem {
   index: number;
   title: string;
   reps: string;
+  setsReps?: string;
+  restPeriod?: string;
+  equipment?: string;
+  warmupNote?: string;
+  cooldownNote?: string;
+  beginnerAlt?: string;
+  advancedAlt?: string;
+  homeAlt?: string;
+  gymAlt?: string;
+  safetyLimit?: string;
   cue: string;
   instruction: string;
   steps: string[];

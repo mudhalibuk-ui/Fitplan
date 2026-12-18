@@ -10,6 +10,16 @@ import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
 import QRCode from 'qrcode';
 import { createFitPlanDb } from './db';
+import {
+  calculateAdultMetrics,
+  computeRecipeBreakdown,
+  getSafeReplacementExercise,
+  sanitizeWorkoutLineForSafety,
+  stripHtmlTags,
+  validateAndNormalizePlanResponse,
+  validateAndNormalizeRecalibration,
+  validateProfileAdultEligibility,
+} from './src/lib/fitplanClinical';
 
 dotenv.config();
 
@@ -113,18 +123,119 @@ function sanitizeReferralCode(raw: unknown): string {
   return cleaned.length >= 2 ? cleaned.slice(0, 40) : '';
 }
 
-async function startServer() {
+function maskPhone(phone: string): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length <= 4) return '****';
+  return `${'*'.repeat(Math.min(8, digits.length - 4))}${digits.slice(-4)}`;
+}
+
+function getClientIp(req: Request): string {
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return xff || req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+export async function createFitPlanApp(options?: { dataDir?: string; disableExternalAi?: boolean }) {
+  if (options?.dataDir) {
+    process.env.FITPLAN_DATA_DIR = options.dataDir;
+  }
   const app = express();
-  const PORT = process.env.PORT || 3000;
+  app.set('trust proxy', 1);
   const db = await createFitPlanDb(__dirname);
+
+  // Baseline Security Headers (allow AI Studio preview iframe on UI routes; lock down /api routes)
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (req.path.startsWith('/api/')) {
+      res.setHeader('X-Frame-Options', 'DENY');
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+    } else {
+      res.setHeader(
+        'Content-Security-Policy',
+        "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.usercontent.goog https://*.cloud.google.com",
+      );
+    }
+    next();
+  });
+
+  // Never store customer/API responses in shared browser or proxy caches
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    next();
+  });
 
   app.use(express.json({ limit: '256kb' }));
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  // In-memory rate limiters & admin brute-force lockout
+  const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+  function rateLimitMiddleware(bucketPrefix: string, maxRequests: number, windowMs: number) {
+    return (req: Request, res: Response, next: NextFunction) => {
+      const now = Date.now();
+      if (rateBuckets.size > 5000) {
+        for (const [k, v] of rateBuckets.entries()) {
+          if (v.resetAt <= now) rateBuckets.delete(k);
+        }
+      }
+      const key = `${bucketPrefix}:${getClientIp(req)}`;
+      const entry = rateBuckets.get(key);
+      if (!entry || entry.resetAt <= now) {
+        rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+        return next();
+      }
+      if (entry.count >= maxRequests) {
+        const retrySec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+        res.setHeader('Retry-After', String(retrySec));
+        return res.status(429).json({
+          success: false,
+          message: `Codsiyo badan ayaad dirtay. Fadlan sug ${retrySec} ilbiriqsi ka dibna mar kale isku day.`,
+        });
+      }
+      entry.count += 1;
+      return next();
+    };
+  }
+
+  const adminFailures = new Map<string, { fails: number; lockedUntil: number }>();
+  const ADMIN_MAX_FAILS = 5;
+  const ADMIN_LOCK_MS = 15 * 60 * 1000;
+
+  function checkAdminLockout(ip: string): { locked: boolean; retrySec: number } {
+    const rec = adminFailures.get(ip);
+    if (!rec) return { locked: false, retrySec: 0 };
+    const now = Date.now();
+    if (rec.lockedUntil > now) {
+      return { locked: true, retrySec: Math.ceil((rec.lockedUntil - now) / 1000) };
+    }
+    if (rec.lockedUntil && rec.lockedUntil <= now) {
+      adminFailures.delete(ip);
+    }
+    return { locked: false, retrySec: 0 };
+  }
+
+  function recordAdminFailure(ip: string): void {
+    const now = Date.now();
+    const rec = adminFailures.get(ip) || { fails: 0, lockedUntil: 0 };
+    rec.fails += 1;
+    if (rec.fails >= ADMIN_MAX_FAILS) {
+      rec.lockedUntil = now + ADMIN_LOCK_MS;
+    }
+    adminFailures.set(ip, rec);
+  }
+
+  function clearAdminFailure(ip: string): void {
+    adminFailures.delete(ip);
+  }
+
+  const apiKey = options?.disableExternalAi ? '' : process.env.GEMINI_API_KEY;
   const ai = apiKey
     ? new GoogleGenAI({
         apiKey,
         httpOptions: {
+          timeout: 15000,
           headers: {
             'User-Agent': 'aistudio-build',
           },
@@ -152,15 +263,118 @@ async function startServer() {
   async function generateUniquePassCode(): Promise<string> {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     for (let attempt = 0; attempt < 10; attempt++) {
-      const bytes = crypto.randomBytes(8);
+      const bytes = crypto.randomBytes(12);
       let code = 'FP-';
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 12; i++) {
         code += alphabet[bytes[i] % alphabet.length];
       }
       const existing = await db.get('SELECT pass_code FROM plan_passes WHERE pass_code = ?', [code]);
       if (!existing) return code;
     }
-    return `FP-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+    return `FP-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+  }
+
+  let cachedWrappingKey: Buffer | null = null;
+  async function getTokenWrappingKey(): Promise<Buffer> {
+    if (cachedWrappingKey) return cachedWrappingKey;
+    const envSecret = (process.env.FITPLAN_TOKEN_SECRET || '').trim();
+    if (envSecret.length >= 16) {
+      cachedWrappingKey = crypto.createHash('sha256').update(envSecret).digest();
+      return cachedWrappingKey;
+    }
+    let hex = await getSetting('server_token_wrapping_key', '');
+    if (!hex || hex.length !== 64) {
+      hex = crypto.randomBytes(32).toString('hex');
+      await setSetting('server_token_wrapping_key', hex);
+    }
+    cachedWrappingKey = Buffer.from(hex, 'hex');
+    return cachedWrappingKey;
+  }
+
+  async function encryptSecretToken(rawToken: string): Promise<string> {
+    const key = await getTokenWrappingKey();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const enc = Buffer.concat([cipher.update(rawToken, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `${iv.toString('hex')}.${tag.toString('hex')}.${enc.toString('hex')}`;
+  }
+
+  async function decryptSecretToken(payload: string): Promise<string> {
+    const parts = String(payload || '').split('.');
+    if (parts.length !== 3) return '';
+    try {
+      const key = await getTokenWrappingKey();
+      const iv = Buffer.from(parts[0], 'hex');
+      const tag = Buffer.from(parts[1], 'hex');
+      const data = Buffer.from(parts[2], 'hex');
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+    } catch {
+      return '';
+    }
+  }
+
+  async function issueOrderAccessToken(referenceId: string): Promise<string> {
+    const raw = crypto.randomBytes(24).toString('base64url');
+    await setSetting(`order_token_hash:${referenceId}`, sha256Hex(raw));
+    return raw;
+  }
+
+  async function verifyOrderAccessToken(referenceId: string, candidateToken: string): Promise<{ hasHash: boolean; valid: boolean }> {
+    const storedHash = await getSetting(`order_token_hash:${referenceId}`, '');
+    if (!storedHash) return { hasHash: false, valid: false };
+    if (!candidateToken || candidateToken.length < 16) return { hasHash: true, valid: false };
+    return {
+      hasHash: true,
+      valid: timingSafeComparePlaintext(sha256Hex(candidateToken), storedHash),
+    };
+  }
+
+  async function ensurePassAccessToken(passCode: string): Promise<string> {
+    const cleanCode = passCode.toUpperCase();
+    const existingHash = await getSetting(`pass_token_hash:${cleanCode}`, '');
+    const existingEnc = await getSetting(`pass_token_enc:${cleanCode}`, '');
+    if (existingHash && existingEnc) {
+      const unwrapped = await decryptSecretToken(existingEnc);
+      if (unwrapped && timingSafeComparePlaintext(sha256Hex(unwrapped), existingHash)) {
+        return unwrapped;
+      }
+    }
+    const rawToken = crypto.randomBytes(24).toString('base64url');
+    await setSetting(`pass_token_hash:${cleanCode}`, sha256Hex(rawToken));
+    await setSetting(`pass_token_enc:${cleanCode}`, await encryptSecretToken(rawToken));
+    return rawToken;
+  }
+
+  async function verifyPassAccessToken(passCode: string, candidateToken: string): Promise<{ hasHash: boolean; valid: boolean }> {
+    const cleanCode = passCode.toUpperCase();
+    const storedHash = await getSetting(`pass_token_hash:${cleanCode}`, '');
+    if (!storedHash) return { hasHash: false, valid: false };
+    if (!candidateToken || candidateToken.length < 16) return { hasHash: true, valid: false };
+    return {
+      hasHash: true,
+      valid: timingSafeComparePlaintext(sha256Hex(candidateToken), storedHash),
+    };
+  }
+
+  function extractPassTokenFromRequest(req: Request): string {
+    const fromHeader = String(req.headers['x-pass-token'] || '').trim();
+    if (fromHeader) return fromHeader;
+    const fromQuery = typeof req.query?.t === 'string' ? req.query.t.trim() : '';
+    if (fromQuery) return fromQuery;
+    const fromBody = typeof req.body?.passToken === 'string' ? req.body.passToken.trim() : '';
+    return fromBody;
+  }
+
+  function extractOrderTokenFromRequest(req: Request): string {
+    const fromHeader = String(req.headers['x-order-token'] || '').trim();
+    if (fromHeader) return fromHeader;
+    const fromQuery = typeof req.query?.ot === 'string' ? req.query.ot.trim() : '';
+    if (fromQuery) return fromQuery;
+    const fromBody = typeof req.body?.orderToken === 'string' ? req.body.orderToken.trim() : '';
+    return fromBody;
   }
 
   function sanitizeProfileSnapshot(raw: unknown): Record<string, unknown> | null {
@@ -296,17 +510,23 @@ async function startServer() {
       ]
     );
 
+    await ensurePassAccessToken(passCode);
     return (await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [passCode])) || null;
   }
 
-  async function buildPassPayload(req: Request, pass: PlanPassRow) {
+  async function buildPassPayload(req: Request, pass: PlanPassRow, includeAccessToken = true) {
     const origin = getPublicOrigin(req);
-    const checkinUrl = `${origin}/checkin/${encodeURIComponent(pass.pass_code)}`;
-    const qrDataUrl = await QRCode.toDataURL(checkinUrl, {
-      width: 240,
-      margin: 1,
-      color: { dark: '#0F1E2E', light: '#FFFFFF' },
-    });
+    const passToken = includeAccessToken ? await ensurePassAccessToken(pass.pass_code) : '';
+    const checkinUrl = includeAccessToken && passToken
+      ? `${origin}/checkin/${encodeURIComponent(pass.pass_code)}?t=${encodeURIComponent(passToken)}`
+      : `${origin}/checkin/${encodeURIComponent(pass.pass_code)}`;
+    const qrDataUrl = includeAccessToken
+      ? await QRCode.toDataURL(checkinUrl, {
+          width: 240,
+          margin: 1,
+          color: { dark: '#0F1E2E', light: '#FFFFFF' },
+        })
+      : '';
     const remainingDays = computeRemainingDays(pass.expires_at, pass.total_days);
     const isExpired = remainingDays <= 0;
     const maxRecal = Number(pass.max_recalibrations) || 6;
@@ -315,11 +535,9 @@ async function startServer() {
 
     return {
       passCode: pass.pass_code,
-      orderReferenceId: pass.order_reference_id,
+      ...(includeAccessToken ? { passToken, orderReferenceId: pass.order_reference_id, customerName: pass.customer_name, goal: pass.goal, checkinUrl, qrDataUrl } : {}),
       planId: pass.plan_id,
       planLabel: tier.label,
-      customerName: pass.customer_name,
-      goal: pass.goal,
       totalDays: pass.total_days,
       remainingDays,
       isExpired,
@@ -329,8 +547,6 @@ async function startServer() {
       maxRecalibrations: maxRecal,
       recalibrationsRemaining: Math.max(0, maxRecal - usedRecal),
       lastRecalibratedAt: pass.last_recalibrated_at,
-      checkinUrl,
-      qrDataUrl,
     };
   }
 
@@ -528,71 +744,103 @@ async function startServer() {
     }
   });
 
-  // AI Plan Generation
-  app.post('/api/generate-plan', async (req, res) => {
+  // Deterministic + AI-assisted Plan Generation (Adult 18+ DOB required; server locks calories/macros)
+  app.post('/api/generate-plan', rateLimitMiddleware('gen-plan', 15, 60 * 1000), async (req, res) => {
     try {
       const { profile, goal, health, diet, planId } = req.body || {};
       const selectedTier = PLAN_TIERS_SERVER[String(planId || '3m')] || PLAN_TIERS_SERVER['3m'];
 
-      if (!ai) {
-        return res.json({
-          success: true,
-          isAi: false,
-          message: 'API Key not found. Using science-calibrated FitPlan template.',
-          planData: generateFallbackPlan(profile, goal, health, diet, selectedTier.totalDays)
+      const dobCheck = validateProfileAdultEligibility(profile || {});
+      if (!dobCheck.valid) {
+        return res.status(400).json({
+          success: false,
+          adultOnlyError: true,
+          message: dobCheck.reason,
         });
       }
 
-      const prompt = `
-You are an expert clinical nutritionist and sports fitness trainer. Create a personalized ${selectedTier.totalDays}-Day FitPlan in Somali for the following user profile:
-- Name: ${profile?.name || 'Macmiil'}
-- Age: ${profile?.age || 28}, Height: ${profile?.height || 175}cm, Weight: ${profile?.weight || 75}kg, Daily Activity/Job: ${profile?.job || 'moderate'}
-- Goal: ${goal?.type || 'lean'} (lean, loss, footballer, or gain)
-- Health & Equipment: Conditions: ${health?.joints || 'none'}, Location: ${health?.location || 'home'}
-- Diet Preferences: Morning: ${diet?.morning || ''}, Lunch: ${diet?.lunch || ''}, Dinner: ${diet?.dinner || ''}, Avoid: ${diet?.avoid || ''}
+      const rawBarriers: string[] = Array.isArray(health?.barriers)
+        ? health.barriers.map((x: unknown) => String(x))
+        : [];
+      const jointsText = String(health?.joints || '').toLowerCase();
+      if (jointsText.includes('knee')) rawBarriers.push('knee_pain');
+      if (jointsText.includes('back')) rawBarriers.push('back_pain');
+      if (jointsText.includes('heart')) rawBarriers.push('heart_condition');
+      const femaleStatus = String(profile?.femaleStatus || 'none');
 
-Return valid JSON only with structure:
+      const metrics = calculateAdultMetrics({
+        dob: dobCheck.dob,
+        gender: profile?.gender || 'rag',
+        weightKg: profile?.weight || profile?.weightKg,
+        heightCm: profile?.height || profile?.heightCm,
+        activityLevel: profile?.job || profile?.activityLevel || 'light',
+        goal: goal?.type || profile?.goal || 'dhimis',
+        femaleStatus,
+        barriers: rawBarriers,
+      });
+
+      if (!ai) {
+        const validated = validateAndNormalizePlanResponse({}, metrics, rawBarriers, femaleStatus);
+        return res.json({
+          success: true,
+          isAi: false,
+          message: 'Using deterministic evidence-calibrated FitPlan calculations.',
+          planData: validated,
+        });
+      }
+
+      const safeName = stripHtmlTags(profile?.name, 80) || 'Macmiil';
+      const prompt = `
+You are a Somali sports nutrition and fitness educator organizing a ${selectedTier.totalDays}-day FitPlan in clear Somali.
+IMPORTANT SAFETY LOCK — YOU MUST OBEY THESE DETERMINISTIC TARGETS EXACTLY (do not alter numbers or invent clinical prescriptions):
+- Client Adult Age: ${metrics.ageYears} (18+ verified)
+- Locked Daily Calories: ${metrics.targetCalories} kcal
+- Locked Macros: Protein ${metrics.proteinGrams}g, Carbs ${metrics.carbGrams}g, Fats ${metrics.fatGrams}g, Fiber ${metrics.fiberGrams}g
+- Locked Water Target: ${metrics.waterLiters} L/day
+- Health/Barriers: ${rawBarriers.join(', ') || 'none'} | Female Status: ${femaleStatus} | Location: ${stripHtmlTags(health?.location, 40) || 'home'}
+- Food preferences: Morning: ${stripHtmlTags(diet?.morning, 120)}, Lunch: ${stripHtmlTags(diet?.lunch, 120)}, Dinner: ${stripHtmlTags(diet?.dinner, 120)}, Avoid: ${stripHtmlTags(diet?.avoid, 120)}
+- Rules: ${metrics.clinicalNotices.join(' ')} Never prescribe high-intensity drills if heart_condition, back_pain, knee_pain, or pregnancy is present. Include warm-up and cool-down.
+
+Return strict JSON matching:
 {
-  "summary": "Short encouraging intro in Somali",
-  "targetCalories": 2200,
-  "macros": { "protein": "155g", "carbs": "210g", "fats": "62g", "fiber": "30g" },
-  "avoidList": ["Sonkorta cad", "Soodhaha"],
-  "days": [
-    {
-      "day": 1,
-      "title": "Maalinta 1: Aasaaska iyo Dhismaha",
-      "workout": "35 mins tababar + core",
-      "workoutCals": 320,
-      "meals": { "morning": "...", "lunch": "...", "dinner": "..." },
-      "mealCals": 2200
-    }
-  ]
+  "coachAdviceSomali": "...",
+  "mealPlan": [
+    { "day": "Isniin", "breakfast": "...", "lunch": "...", "dinner": "...", "snack": "..." }
+  ],
+  "workoutPlan": [
+    { "day": "Isniin", "focus": "...", "durationMinutes": 25, "exercises": ["..."] }
+  ],
+  "weeklyGoals": ["..."]
 }
 `;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-        }
-      });
+      let rawParsed: unknown = {};
+      let usedAi = false;
+      try {
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+          },
+        });
+        rawParsed = JSON.parse(response.text || '{}');
+        usedAi = true;
+      } catch (aiErr) {
+        console.error('Gemini generate-plan error, falling back to deterministic plan:', aiErr);
+      }
 
-      const text = response.text;
-      const parsed = JSON.parse(text || '{}');
-
+      const validatedPlan = validateAndNormalizePlanResponse(rawParsed, metrics, rawBarriers, femaleStatus);
       res.json({
         success: true,
-        isAi: true,
-        planData: parsed
+        isAi: usedAi,
+        planData: validatedPlan,
       });
     } catch (error: any) {
-      console.error('Gemini AI error:', error);
-      const selectedTier = PLAN_TIERS_SERVER[String(req.body?.planId || '3m')] || PLAN_TIERS_SERVER['3m'];
-      res.status(500).json({
+      console.error('Generate-plan error:', error);
+      res.status(400).json({
         success: false,
-        error: error.message || 'Failed to generate plan',
-        planData: generateFallbackPlan(req.body?.profile, req.body?.goal, req.body?.health, req.body?.diet, selectedTier.totalDays)
+        message: error?.message || 'Dejinta qorshaha way fashilantay.',
       });
     }
   });
@@ -623,7 +871,7 @@ Return valid JSON only with structure:
   });
 
   // Hormuud EVC Plus API Checkout Endpoint
-  app.post('/api/payments/hormuud/evc-pay', async (req, res) => {
+  app.post('/api/payments/hormuud/evc-pay', rateLimitMiddleware('pay-submit', 12, 5 * 60 * 1000), async (req, res) => {
     try {
       const { phone, planId, customerName, goal, profileSnapshot, refCode } = req.body || {};
       const cleanPhone = sanitizePhone(phone);
@@ -644,51 +892,94 @@ Return valid JSON only with structure:
         });
       }
 
+      const cleanProfile = sanitizeProfileSnapshot(profileSnapshot);
+      const dobCheck = validateProfileAdultEligibility(cleanProfile);
+      if (!dobCheck.valid) {
+        return res.status(400).json({
+          success: false,
+          adultOnlyError: true,
+          message: dobCheck.reason,
+        });
+      }
+
+      // Prevent rapid duplicate submissions for the exact same phone & plan within 2 minutes
+      const recentCutoff = new Date(Date.now() - 120 * 1000).toISOString();
+      const existingPending = await db.get<PaymentOrderRow>(
+        `SELECT * FROM payment_orders
+         WHERE sender_phone = ? AND plan_id = ? AND status = 'PENDING_VERIFICATION' AND created_at >= ?
+         ORDER BY created_at DESC LIMIT 1`,
+        [cleanPhone, planKey, recentCutoff]
+      );
+      if (existingPending) {
+        return res.json({
+          success: true,
+          duplicate: true,
+          approved: false,
+          pending: true,
+          mode: existingPending.payment_method === 'evc_api' ? (getEvcApiConfig().configured ? 'live' : 'sandbox') : 'manual',
+          verificationMode: getEvcApiConfig().configured ? 'automatic_gateway' : 'manual_admin_verification',
+          referenceId: existingPending.reference_id,
+          transactionId: existingPending.reference_id,
+          receiverNumber: existingPending.receiver_number,
+          amountUsd: existingPending.amount_usd,
+          status: existingPending.status,
+          message: `Codsi hore oo sugaya xaqiijin ayaa ku jira (${existingPending.reference_id}). Fadlan sug xaqiijinta.`,
+        });
+      }
+
       const safeName = sanitizeText(customerName, 100) || 'Macmiilka FitPlan';
       const safeGoal = sanitizeText(goal, 40);
       const safeRefCode = sanitizeReferralCode(refCode);
-      const cleanProfile = sanitizeProfileSnapshot(profileSnapshot);
-      const profileJsonStr = cleanProfile ? JSON.stringify(cleanProfile) : '{}';
+      const profileJsonStr = cleanProfile ? JSON.stringify({ ...cleanProfile, dob: dobCheck.dob, birthYear: dobCheck.birthYear }) : '{}';
       const numericAmount = canonicalTier.priceUsd;
       const receiverNumber = await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'));
-      const referenceId = `EVC-${canonicalTier.months}M-${Date.now().toString().slice(-6)}${crypto.randomInt(10, 99)}`;
+      const referenceId = `EVC-${canonicalTier.months}M-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
       const orderId = crypto.randomUUID();
       const now = new Date().toISOString();
 
       const evcConfig = getEvcApiConfig();
 
       if (evcConfig.configured) {
-        const evcResponse = await fetch(evcConfig.apiUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': evcConfig.evcApiKey
-          },
-          body: JSON.stringify({
-            schemaVersion: '1.0',
-            requestId: referenceId,
-            timestamp: now,
-            channelName: 'WEB',
-            serviceName: 'API_PURCHASE',
-            serviceParams: {
-              merchantUid: evcConfig.merchantUid,
-              apiUserId: evcConfig.apiUserId,
-              apiKey: evcConfig.evcApiKey,
-              paymentMethod: 'MWALLET_ACCOUNT',
-              payerInfo: { accountNo: cleanPhone },
-              transactionInfo: {
-                referenceId,
-                invoiceId: referenceId,
-                amount: numericAmount,
-                currency: 'USD',
-                description: `FitPlan ${canonicalTier.label}`
+        let evcResponse: globalThis.Response;
+        try {
+          evcResponse = await fetch(evcConfig.apiUrl, {
+            method: 'POST',
+            signal: AbortSignal.timeout(12000),
+            headers: {
+              'Content-Type': 'application/json',
+              'x-api-key': evcConfig.evcApiKey
+            },
+            body: JSON.stringify({
+              schemaVersion: '1.0',
+              requestId: referenceId,
+              timestamp: now,
+              channelName: 'WEB',
+              serviceName: 'API_PURCHASE',
+              serviceParams: {
+                merchantUid: evcConfig.merchantUid,
+                apiUserId: evcConfig.apiUserId,
+                apiKey: evcConfig.evcApiKey,
+                paymentMethod: 'MWALLET_ACCOUNT',
+                payerInfo: { accountNo: cleanPhone },
+                transactionInfo: {
+                  referenceId,
+                  invoiceId: referenceId,
+                  amount: numericAmount,
+                  currency: 'USD',
+                  description: `FitPlan ${canonicalTier.label}`
+                }
               }
-            }
-          })
-        });
+            })
+          });
+        } catch (fetchErr: any) {
+          return res.status(504).json({
+            success: false,
+            message: 'Xiriirka EVC Gateway waqtigii wuu ka dhammaaday. Fadlan mar kale isku day ama dooro Manual EVC Transfer.',
+          });
+        }
 
         const evcData: any = await evcResponse.json().catch(() => ({}));
-        const approved = evcData?.responseCode === '2001' || evcData?.params?.state === 'APPROVED' || evcData?.approved === true;
+        const approved = evcResponse.ok && (evcData?.responseCode === '2001' || evcData?.params?.state === 'APPROVED');
         const txId = sanitizeText(evcData?.params?.transactionId || evcData?.transactionId || referenceId, 80);
         const orderStatus: PaymentOrderRow['status'] = approved ? 'APPROVED' : 'PENDING_VERIFICATION';
 
@@ -718,6 +1009,7 @@ Return valid JSON only with structure:
           ]
         );
 
+        const orderToken = await issueOrderAccessToken(referenceId);
         let passPayload = null;
         if (approved) {
           const insertedOrder = await db.get<PaymentOrderRow & { profile_snapshot?: string }>(
@@ -727,7 +1019,7 @@ Return valid JSON only with structure:
           if (insertedOrder) {
             const passRow = await ensurePlanPassForOrder(insertedOrder, cleanProfile);
             if (passRow) {
-              passPayload = await buildPassPayload(req, passRow);
+              passPayload = await buildPassPayload(req, passRow, true);
             }
           }
         }
@@ -737,7 +1029,9 @@ Return valid JSON only with structure:
           approved,
           pending: !approved,
           mode: 'live',
+          verificationMode: 'automatic_gateway',
           referenceId,
+          orderToken,
           transactionId: txId,
           status: orderStatus,
           receiverNumber,
@@ -749,7 +1043,7 @@ Return valid JSON only with structure:
         });
       }
 
-      // When live EVC API credentials are not configured, register a tracked order awaiting verification
+      // When live EVC API credentials are not configured, register a tracked order awaiting manual admin verification
       await db.run(
         `INSERT INTO payment_orders (
           id, reference_id, plan_id, amount_usd, payment_method, customer_name,
@@ -764,7 +1058,7 @@ Return valid JSON only with structure:
           safeName,
           cleanPhone,
           receiverNumber,
-          'EVC API Request (Pending Admin/Gateway Confirmation)',
+          'EVC Request (Awaiting Admin Verification)',
           safeGoal,
           referenceId,
           profileJsonStr,
@@ -774,17 +1068,20 @@ Return valid JSON only with structure:
         ]
       );
 
+      const orderToken = await issueOrderAccessToken(referenceId);
       return res.json({
         success: true,
         approved: false,
         pending: true,
         mode: 'sandbox',
+        verificationMode: 'manual_admin_verification',
         referenceId,
+        orderToken,
         transactionId: referenceId,
         receiverNumber,
         amountUsd: numericAmount,
         status: 'PENDING_VERIFICATION',
-        message: `Codsiga EVC API ($${numericAmount}) waa la diiwaangeliyey (${referenceId}). Haddii uusan toos u furmin, ku dir $${numericAmount} lambarka ${receiverNumber} ama sug xaqiijinta maamulka.`
+        message: `Codsiga EVC ($${numericAmount}) waa la diiwaangeliyey (${referenceId}) wuxuuna sugayaa xaqiijinta gacanta ee maamulka (Manual Verification). Ku dir $${numericAmount} lambarka ${receiverNumber}.`
       });
     } catch (err: any) {
       res.status(500).json({
@@ -795,7 +1092,7 @@ Return valid JSON only with structure:
   });
 
   // Manual Payment Submission Endpoint (Customer sends money to merchant number, then reports sender phone)
-  app.post('/api/payments/manual/submit', async (req, res) => {
+  app.post('/api/payments/manual/submit', rateLimitMiddleware('pay-submit', 12, 5 * 60 * 1000), async (req, res) => {
     try {
       const { planId, senderPhone, customerName, customerNote, externalTxId, goal, profileSnapshot, refCode } = req.body || {};
       const planKey = String(planId || '3m');
@@ -816,15 +1113,61 @@ Return valid JSON only with structure:
         });
       }
 
+      const cleanProfile = sanitizeProfileSnapshot(profileSnapshot);
+      const dobCheck = validateProfileAdultEligibility(cleanProfile);
+      if (!dobCheck.valid) {
+        return res.status(400).json({
+          success: false,
+          adultOnlyError: true,
+          message: dobCheck.reason,
+        });
+      }
+
+      const safeExternalTx = sanitizeText(externalTxId, 80);
+      if (safeExternalTx) {
+        const dupTx = await db.get<{ reference_id: string }>(
+          "SELECT reference_id FROM payment_orders WHERE external_tx_id = ? AND external_tx_id <> '' LIMIT 1",
+          [safeExternalTx]
+        );
+        if (dupTx) {
+          return res.status(409).json({
+            success: false,
+            message: `Tixraaca lacagta (${safeExternalTx}) hore ayaa loo isticmaalay dalabka ${dupTx.reference_id}.`,
+          });
+        }
+      }
+
+      const recentCutoff = new Date(Date.now() - 120 * 1000).toISOString();
+      const existingPending = await db.get<PaymentOrderRow>(
+        `SELECT * FROM payment_orders
+         WHERE sender_phone = ? AND plan_id = ? AND status = 'PENDING_VERIFICATION' AND created_at >= ?
+         ORDER BY created_at DESC LIMIT 1`,
+        [cleanSenderPhone, planKey, recentCutoff]
+      );
+      if (existingPending) {
+        return res.json({
+          success: true,
+          duplicate: true,
+          approved: false,
+          pending: true,
+          verificationMode: 'manual_admin_verification',
+          status: existingPending.status,
+          referenceId: existingPending.reference_id,
+          planId: existingPending.plan_id,
+          amountUsd: existingPending.amount_usd,
+          senderPhone: maskPhone(existingPending.sender_phone),
+          receiverNumber: existingPending.receiver_number,
+          message: `Dalab sugaya xaqiijin ayaa hore kuu diiwaangashanaa (${existingPending.reference_id}).`,
+        });
+      }
+
       const safeName = sanitizeText(customerName, 100) || 'Macmiilka FitPlan';
       const safeNote = sanitizeText(customerNote, 200);
-      const safeExternalTx = sanitizeText(externalTxId, 80);
       const safeGoal = sanitizeText(goal, 40);
       const safeRefCode = sanitizeReferralCode(refCode);
-      const cleanProfile = sanitizeProfileSnapshot(profileSnapshot);
-      const profileJsonStr = cleanProfile ? JSON.stringify(cleanProfile) : '{}';
+      const profileJsonStr = cleanProfile ? JSON.stringify({ ...cleanProfile, dob: dobCheck.dob, birthYear: dobCheck.birthYear }) : '{}';
       const receiverNumber = await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'));
-      const referenceId = `MAN-${canonicalTier.months}M-${Date.now().toString().slice(-6)}${crypto.randomInt(10, 99)}`;
+      const referenceId = `MAN-${canonicalTier.months}M-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
       const orderId = crypto.randomUUID();
       const now = new Date().toISOString();
 
@@ -852,17 +1195,20 @@ Return valid JSON only with structure:
         ]
       );
 
+      const orderToken = await issueOrderAccessToken(referenceId);
       res.json({
         success: true,
         approved: false,
         pending: true,
+        verificationMode: 'manual_admin_verification',
         status: 'PENDING_VERIFICATION',
         referenceId,
+        orderToken,
         planId: planKey,
         amountUsd: canonicalTier.priceUsd,
-        senderPhone: cleanSenderPhone,
+        senderPhone: maskPhone(cleanSenderPhone),
         receiverNumber,
-        message: `Xogta lacag-diristaada waa la helay (${referenceId}). Maamulka ayaa hubinaya in lambarka ${cleanSenderPhone} soo diray $${canonicalTier.priceUsd}, ka dibna isla markiiba waa laguu fasaxayaa.`
+        message: `Xogta lacag-diristaada waa la helay (${referenceId}). Maamulka ayaa gacanta ku hubinaya in lambarku soo diray $${canonicalTier.priceUsd}, ka dibna isla markiiba waa laguu fasaxayaa.`
       });
     } catch (err: any) {
       res.status(500).json({
@@ -873,7 +1219,7 @@ Return valid JSON only with structure:
   });
 
   // Live Status Check Endpoint for Customer Waiting on Manual/EVC Verification
-  app.get('/api/payments/status/:referenceId', async (req, res) => {
+  app.get('/api/payments/status/:referenceId', rateLimitMiddleware('pay-status', 60, 60 * 1000), async (req, res) => {
     try {
       const cleanRef = sanitizeText(req.params.referenceId, 80);
       if (!cleanRef) {
@@ -883,10 +1229,9 @@ Return valid JSON only with structure:
       const row = await db.get<PaymentOrderRow & { profile_snapshot?: string }>(
         `SELECT *
          FROM payment_orders
-         WHERE reference_id = ? OR external_tx_id = ?
-         ORDER BY created_at DESC
+         WHERE reference_id = ?
          LIMIT 1`,
-        [cleanRef, cleanRef]
+        [cleanRef]
       );
 
       if (!row) {
@@ -897,11 +1242,34 @@ Return valid JSON only with structure:
         });
       }
 
+      const orderToken = extractOrderTokenFromRequest(req);
+      const tokenCheck = await verifyOrderAccessToken(row.reference_id, orderToken);
+      const phone4Param = sanitizePhone(req.query?.phone4).slice(-4);
+      const phoneMatches = Boolean(phone4Param && phone4Param.length === 4 && row.sender_phone.endsWith(phone4Param));
+      const isAuthorized = tokenCheck.valid || (!tokenCheck.hasHash && phoneMatches);
+
+      if (!isAuthorized) {
+        return res.json({
+          found: true,
+          requiresOrderToken: true,
+          referenceId: row.reference_id,
+          planId: row.plan_id,
+          amountUsd: row.amount_usd,
+          paymentMethod: row.payment_method,
+          verificationMode: row.payment_method === 'evc_api' ? 'automatic_gateway' : 'manual_admin_verification',
+          status: row.status,
+          approved: row.status === 'APPROVED',
+          pending: row.status === 'PENDING_VERIFICATION',
+          rejected: row.status === 'REJECTED',
+          updatedAt: row.updated_at,
+        });
+      }
+
       let passPayload = null;
       if (row.status === 'APPROVED') {
         const passRow = await ensurePlanPassForOrder(row);
         if (passRow) {
-          passPayload = await buildPassPayload(req, passRow);
+          passPayload = await buildPassPayload(req, passRow, true);
         }
       }
 
@@ -911,7 +1279,8 @@ Return valid JSON only with structure:
         planId: row.plan_id,
         amountUsd: row.amount_usd,
         paymentMethod: row.payment_method,
-        senderPhone: row.sender_phone,
+        verificationMode: row.payment_method === 'evc_api' ? 'automatic_gateway' : 'manual_admin_verification',
+        senderPhone: maskPhone(row.sender_phone),
         receiverNumber: row.receiver_number,
         status: row.status,
         approved: row.status === 'APPROVED',
@@ -927,10 +1296,10 @@ Return valid JSON only with structure:
     }
   });
 
-  // Verify Reference/Transaction ID Endpoint (only unlocks APPROVED orders matching plan)
-  app.post('/api/payments/hormuud/verify', async (req, res) => {
+  // Verify Reference/Transaction ID Endpoint (only unlocks APPROVED orders matching plan + verified ownership)
+  app.post('/api/payments/hormuud/verify', rateLimitMiddleware('pay-verify', 15, 5 * 60 * 1000), async (req, res) => {
     try {
-      const { txCode, planId, profileSnapshot } = req.body || {};
+      const { txCode, planId, profileSnapshot, senderPhone } = req.body || {};
       const cleanTx = sanitizeText(txCode, 80);
       const planKey = String(planId || '3m');
       const canonicalTier = PLAN_TIERS_SERVER[planKey];
@@ -955,7 +1324,7 @@ Return valid JSON only with structure:
 
       const order = await db.get<PaymentOrderRow & { profile_snapshot?: string }>(
         `SELECT * FROM payment_orders
-         WHERE reference_id = ? OR external_tx_id = ?
+         WHERE reference_id = ? OR (external_tx_id <> '' AND external_tx_id = ?)
          ORDER BY created_at DESC
          LIMIT 1`,
         [cleanTx, cleanTx]
@@ -966,7 +1335,7 @@ Return valid JSON only with structure:
           success: false,
           verified: false,
           approved: false,
-          message: `Tixraaca "${cleanTx}" lama helin. Marka hore dir codsiga EVC API ama gudbi lambarka aad lacagta ka soo dirtay (Manual Payment).`
+          message: `Tixraaca "${cleanTx}" lama helin. Marka hore dir codsiga EVC ama gudbi lambarka aad lacagta ka soo dirtay.`
         });
       }
 
@@ -979,17 +1348,48 @@ Return valid JSON only with structure:
         });
       }
 
+      // Require either valid orderToken or matching senderPhone (last 4+ digits)
+      const orderToken = extractOrderTokenFromRequest(req);
+      const tokenCheck = await verifyOrderAccessToken(order.reference_id, orderToken);
+      const cleanPhoneCandidate = sanitizePhone(senderPhone);
+      const phoneMatches = Boolean(
+        cleanPhoneCandidate.length >= 4 &&
+          order.sender_phone &&
+          order.sender_phone.endsWith(cleanPhoneCandidate.slice(-4))
+      );
+      if (tokenCheck.hasHash && !tokenCheck.valid && !phoneMatches) {
+        return res.status(403).json({
+          success: false,
+          verified: false,
+          approved: false,
+          message: 'Si aad u xaqiijiso dalabkan, fadlan geli lambarka telefoonka ee lacagta soo diray ama isticmaal isla browser-ka dalabka.',
+        });
+      }
+
       if (order.status === 'APPROVED') {
         const cleanProfile = sanitizeProfileSnapshot(profileSnapshot);
+        if (cleanProfile) {
+          const dobCheck = validateProfileAdultEligibility(cleanProfile, { allowLegacyBirthYear: true });
+          if (!dobCheck.valid) {
+            return res.status(400).json({
+              success: false,
+              verified: false,
+              approved: false,
+              adultOnlyError: true,
+              message: dobCheck.reason,
+            });
+          }
+        }
         const passRow = await ensurePlanPassForOrder(order, cleanProfile);
-        const passPayload = passRow ? await buildPassPayload(req, passRow) : null;
+        const passPayload = passRow ? await buildPassPayload(req, passRow, true) : null;
         return res.json({
           success: true,
           verified: true,
           approved: true,
+          verificationMode: order.payment_method === 'evc_api' ? 'automatic_gateway' : 'manual_admin_verification',
           txCode: order.reference_id,
           transactionId: order.reference_id,
-          senderPhone: order.sender_phone,
+          senderPhone: maskPhone(order.sender_phone),
           pass: passPayload,
           message: `Bixinta $${canonicalTier.priceUsd} waa la xaqiijiyey! Buugga FitPlan waa kuu furan yahay.`
         });
@@ -1013,7 +1413,7 @@ Return valid JSON only with structure:
         approved: false,
         pending: true,
         referenceId: order.reference_id,
-        message: `Tixraaca ${order.reference_id} (${order.sender_phone}) wali wuxuu sugayaa xaqiijinta maamulka. Marka la xaqiijiyo isla boggan ayuu toos ugu furmayaa.`
+        message: `Tixraaca ${order.reference_id} (${maskPhone(order.sender_phone)}) wali wuxuu sugayaa xaqiijinta maamulka. Marka la xaqiijiyo isla boggan ayuu toos ugu furmayaa.`
       });
     } catch (err: any) {
       res.status(500).json({
@@ -1025,19 +1425,44 @@ Return valid JSON only with structure:
     }
   });
 
-  // Attach/sync user baseline profile onto an active pass
-  app.post('/api/passes/attach-profile', async (req, res) => {
+  // Attach/sync user baseline profile onto an active pass (requires passToken or legacy referenceId match)
+  app.post('/api/passes/attach-profile', rateLimitMiddleware('pass-write', 30, 5 * 60 * 1000), async (req, res) => {
     try {
       const passCode = sanitizeText(req.body?.passCode, 40).toUpperCase();
       const referenceId = sanitizeText(req.body?.referenceId, 80);
       const cleanProfile = sanitizeProfileSnapshot(req.body?.profileSnapshot);
-      if (!passCode || !referenceId || !cleanProfile) {
+      if (!passCode || !cleanProfile) {
         return res.status(400).json({ success: false, message: 'Xogta pass-ka ma dhammaystirna.' });
       }
+      const dobCheck = validateProfileAdultEligibility(cleanProfile);
+      if (!dobCheck.valid) {
+        return res.status(400).json({
+          success: false,
+          adultOnlyError: true,
+          message: dobCheck.reason,
+        });
+      }
+
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [passCode]);
+      if (!pass) {
+        return res.status(404).json({ success: false, message: 'Pass Code-ka lama helin.' });
+      }
+
+      const passToken = extractPassTokenFromRequest(req);
+      const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
+      const legacyRefAuthorized = !tokenCheck.hasHash && Boolean(referenceId && referenceId === pass.order_reference_id);
+      if (!tokenCheck.valid && !legacyRefAuthorized) {
+        return res.status(401).json({
+          success: false,
+          message: 'Furaha sirta ah ee Pass-ka (passToken) waa khalad ama waa maqan yahay.',
+        });
+      }
+
       const now = new Date().toISOString();
+      const normalizedProfile = { ...cleanProfile, dob: dobCheck.dob, birthYear: dobCheck.birthYear };
       const info = await db.run(
-        'UPDATE plan_passes SET profile_json = ?, updated_at = ? WHERE pass_code = ? AND order_reference_id = ?',
-        [JSON.stringify(cleanProfile), now, passCode, referenceId]
+        'UPDATE plan_passes SET profile_json = ?, updated_at = ? WHERE pass_code = ?',
+        [JSON.stringify(normalizedProfile), now, pass.pass_code]
       );
       res.json({ success: Number(info.changes) > 0 });
     } catch (err) {
@@ -1046,33 +1471,72 @@ Return valid JSON only with structure:
     }
   });
 
-  // Sync live daily food, water & workout tracker records for a QR Pass holder
-  app.post('/api/passes/sync-progress', async (req, res) => {
+  // Sync live daily food, water & workout tracker records for an authorized QR Pass holder
+  app.post('/api/passes/sync-progress', rateLimitMiddleware('pass-sync', 60, 5 * 60 * 1000), async (req, res) => {
     try {
       const passCode = sanitizeText(req.body?.passCode, 40).toUpperCase();
       const sanitized = sanitizeTrackerProgress(req.body?.progress);
       if (!passCode || !sanitized) {
         return res.status(400).json({ success: false, message: 'Xogta diiwaanka maalinta ma saxna.' });
       }
-      const pass = await db.get<{ pass_code: string }>('SELECT pass_code FROM plan_passes WHERE pass_code = ?', [passCode]);
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [passCode]);
       if (!pass) {
         return res.status(404).json({ success: false, message: 'Pass Code-ka lama helin.' });
       }
 
-      let existingMap: Record<string, Record<string, unknown>> = {};
+      const passToken = extractPassTokenFromRequest(req);
+      const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
+      const legacyRef = sanitizeText(req.body?.orderReferenceId, 80);
+      const legacyAuthorized = !tokenCheck.hasHash && Boolean(legacyRef && legacyRef === pass.order_reference_id);
+      if (!tokenCheck.valid && !legacyAuthorized) {
+        return res.status(401).json({
+          success: false,
+          message: 'Looma oggola kaydinta diiwaanka Pass-kan adigoon haysan Pass Token sax ah.',
+        });
+      }
+
+      let existingMap: Record<string, Record<string, any>> = {};
       try {
         const rawExisting = await getSetting(`progress:${pass.pass_code}`, '');
         if (rawExisting) {
           const parsed = JSON.parse(rawExisting);
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            existingMap = parsed as Record<string, Record<string, unknown>>;
+            existingMap = parsed as Record<string, Record<string, any>>;
           }
         }
       } catch {
         existingMap = {};
       }
 
-      const merged = { ...existingMap, ...sanitized };
+      // Safe day-level merge: preserve prior completed true flags & water highs on multi-device reconnect unless explicitReset flag sent
+      const merged: Record<string, Record<string, unknown>> = { ...existingMap };
+      for (const [dayKey, incomingDay] of Object.entries(sanitized)) {
+        const prev = existingMap[dayKey];
+        if (!prev || req.body?.overwrite === true) {
+          merged[dayKey] = incomingDay;
+          continue;
+        }
+        const prevEx = Array.isArray(prev.exerciseDone) ? prev.exerciseDone : [];
+        const incEx = Array.isArray(incomingDay.exerciseDone) ? incomingDay.exerciseDone : [];
+        const mergedExLen = Math.max(prevEx.length, incEx.length);
+        const mergedEx: boolean[] = [];
+        for (let i = 0; i < mergedExLen; i++) {
+          mergedEx.push(Boolean(prevEx[i]) || Boolean(incEx[i]));
+        }
+        merged[dayKey] = {
+          breakfast: Boolean(prev.breakfast) || Boolean(incomingDay.breakfast),
+          lunch: Boolean(prev.lunch) || Boolean(incomingDay.lunch),
+          dinner: Boolean(prev.dinner) || Boolean(incomingDay.dinner),
+          snacks: Boolean(prev.snacks) || Boolean(incomingDay.snacks),
+          workout: Boolean(prev.workout) || Boolean(incomingDay.workout),
+          sleep: Boolean(prev.sleep) || Boolean(incomingDay.sleep),
+          sleepHours: Number(incomingDay.sleepHours) > 0 ? incomingDay.sleepHours : Number(prev.sleepHours) || 0,
+          sleepSource: incomingDay.sleepSource === 'google_fit' || prev.sleepSource === 'google_fit' ? 'google_fit' : 'manual',
+          waterGlasses: Math.max(Number(prev.waterGlasses) || 0, Number(incomingDay.waterGlasses) || 0),
+          exerciseDone: mergedEx,
+        };
+      }
+
       await setSetting(`progress:${pass.pass_code}`, JSON.stringify(merged));
       res.json({ success: true, savedDays: Object.keys(merged).length });
     } catch (err) {
@@ -1084,27 +1548,80 @@ Return valid JSON only with structure:
   // ========================
   // FITPLAN CHECK-IN & RECALIBRATION API
   // ========================
-  app.get('/api/checkin/:code', async (req, res) => {
+  app.post('/api/checkin/:code/unlock', rateLimitMiddleware('checkin-unlock', 6, 15 * 60 * 1000), async (req, res) => {
+    try {
+      const rawCode = sanitizeText(req.params.code, 80).toUpperCase();
+      if (!rawCode) {
+        return res.status(400).json({ success: false, message: 'Koodhka Check-in waa waajib.' });
+      }
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [rawCode]);
+      if (!pass) {
+        return res.status(404).json({ success: false, message: 'Pass Code-ka lama helin.' });
+      }
+
+      const candidateProof = sanitizeText(req.body?.proof || req.body?.orderReferenceId || '', 80);
+      const candidatePhone4 = sanitizePhone(req.body?.phoneLast4 || req.body?.proof).slice(-4);
+
+      const linkedOrder = await db.get<{ sender_phone: string }>(
+        'SELECT sender_phone FROM payment_orders WHERE reference_id = ? LIMIT 1',
+        [pass.order_reference_id]
+      );
+
+      const refMatches = Boolean(
+        candidateProof &&
+          pass.order_reference_id &&
+          timingSafeComparePlaintext(candidateProof.toUpperCase(), pass.order_reference_id.toUpperCase())
+      );
+      const phoneMatches = Boolean(
+        candidatePhone4 &&
+          candidatePhone4.length === 4 &&
+          linkedOrder?.sender_phone &&
+          linkedOrder.sender_phone.endsWith(candidatePhone4)
+      );
+
+      if (!refMatches && !phoneMatches) {
+        return res.status(403).json({
+          success: false,
+          message: 'Tixraaca dalabka ama 4-ta lambar ee u dambaysa telefoonka lacag-bixinta waa khalad.',
+        });
+      }
+
+      const passToken = await ensurePassAccessToken(pass.pass_code);
+      res.json({ success: true, passToken });
+    } catch (err) {
+      console.error('Checkin unlock error:', err);
+      res.status(500).json({ success: false, message: 'Xaqiijinta Pass-ka way fashilantay.' });
+    }
+  });
+
+  app.get('/api/checkin/:code', rateLimitMiddleware('checkin-read', 40, 5 * 60 * 1000), async (req, res) => {
     try {
       const rawCode = sanitizeText(req.params.code, 80).toUpperCase();
       if (!rawCode) {
         return res.status(400).json({ found: false, message: 'Fadlan geli koodhkaaga Check-in (tusaale: FP-...).' });
       }
 
-      let pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [rawCode]);
-      if (!pass) {
-        // Also support lookup if customer enters their approved Order Reference ID
-        pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE UPPER(order_reference_id) = ?', [rawCode]);
-      }
-
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [rawCode]);
       if (!pass) {
         return res.status(404).json({
           found: false,
-          message: 'Koodhkan lama helin. Fadlan hubi koodhka QR-ka ama tixraaca dalabka la ansixiyey.'
+          message: 'Pass Code-kan lama helin. Fadlan hubi koodhka QR-ka.'
         });
       }
 
-      const passPayload = await buildPassPayload(req, pass);
+      const passToken = extractPassTokenFromRequest(req);
+      const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
+      if (!tokenCheck.valid) {
+        const publicPass = await buildPassPayload(req, pass, false);
+        return res.json({
+          found: true,
+          requiresToken: true,
+          pass: publicPass,
+          message: 'Xogta gaarka ah waa la xiray. Fadlan geli Tixraaca Dalabka (MAN-... / EVC-...) ama 4-ta lambar ee u dambaysa telefoonka lacag-bixinta.',
+        });
+      }
+
+      const passPayload = await buildPassPayload(req, pass, true);
       let parsedProfile: Record<string, unknown> = {};
       try {
         parsedProfile = JSON.parse(pass.profile_json || '{}');
@@ -1160,6 +1677,7 @@ Return valid JSON only with structure:
 
       res.json({
         found: true,
+        requiresToken: false,
         pass: passPayload,
         profile: parsedProfile,
         progress: savedProgress,
@@ -1173,7 +1691,7 @@ Return valid JSON only with structure:
     }
   });
 
-  app.post('/api/checkin/:code/recalibrate', async (req, res) => {
+  app.post('/api/checkin/:code/recalibrate', rateLimitMiddleware('checkin-recal', 10, 5 * 60 * 1000), async (req, res) => {
     try {
       const rawCode = sanitizeText(req.params.code, 80).toUpperCase();
       if (!rawCode) {
@@ -1183,6 +1701,16 @@ Return valid JSON only with structure:
       const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [rawCode]);
       if (!pass) {
         return res.status(404).json({ success: false, message: 'Koodhkan Check-in lama helin.' });
+      }
+
+      const passToken = extractPassTokenFromRequest(req);
+      const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
+      if (!tokenCheck.valid) {
+        return res.status(401).json({
+          success: false,
+          requiresToken: true,
+          message: 'Fadlan marka hore xaqiiji lahaanshaha Pass-ka (Pass Token waa waajib).',
+        });
       }
 
       const remainingDays = computeRemainingDays(pass.expires_at, pass.total_days);
@@ -1217,19 +1745,41 @@ Return valid JSON only with structure:
       const energySleep = sanitizeText(req.body?.energySleep, 40) || 'moderate';
       const notes = sanitizeText(req.body?.notes, 400);
 
-      if (!ai) {
-        return res.status(503).json({
-          success: false,
-          message: 'Adeegga dib-u-habaynta FitPlan weli laguma xirin server-ka.'
-        });
-      }
-
       let baselineProfile: Record<string, any> = {};
       try {
         baselineProfile = JSON.parse(pass.profile_json || '{}');
       } catch {
         baselineProfile = {};
       }
+
+      // Enforce Adult (18+) eligibility even on stored profiles (allow grandfathered legacy birthYear only when no explicit under-18 dob exists)
+      const dobCheck = validateProfileAdultEligibility(baselineProfile, { allowLegacyBirthYear: true });
+      if (!dobCheck.valid) {
+        return res.status(400).json({
+          success: false,
+          adultOnlyError: true,
+          message: dobCheck.reason,
+        });
+      }
+
+      const barriers: string[] = Array.isArray(baselineProfile.barriers)
+        ? baselineProfile.barriers.map((x: unknown) => String(x))
+        : [];
+      const femaleStatus = String(baselineProfile.femaleStatus || 'none');
+
+      // Deterministic calculation locks updated targets BEFORE any AI narration
+      const metrics = calculateAdultMetrics({
+        dob: dobCheck.dob,
+        birthYear: dobCheck.birthYear,
+        allowLegacyBirthYear: true,
+        gender: baselineProfile.gender || 'rag',
+        weightKg: currentWeightKg,
+        heightCm: baselineProfile.height || 170,
+        activityLevel: baselineProfile.activityLevel || baselineProfile.job || 'light',
+        goal: baselineProfile.goal || pass.goal || 'dhimis',
+        femaleStatus,
+        barriers,
+      });
 
       const elapsedDays = Math.max(0, pass.total_days - remainingDays);
       const initialWeightKg = Number(baselineProfile.weight) || currentWeightKg;
@@ -1245,121 +1795,168 @@ Return valid JSON only with structure:
         not_gaining: 'Miisaanka iyo murqaha ma kordhin',
       };
 
-      const prompt = `You are a board-certified clinical sports nutritionist and strength coach writing exclusively in clear, natural Somali.
-A FitPlan client scanned their expiring QR pass to recalibrate their plan for the REMAINING DAYS.
+      const bBreakfast = computeRecipeBreakdown('canjeero_ukun', 'quraac', metrics.targetCalories * 0.3);
+      const bLunch = computeRecipeBreakdown('bariis_digaag', 'qado', metrics.targetCalories * 0.4);
+      const bDinner = computeRecipeBreakdown('kalluun_digir', 'casho', metrics.targetCalories * 0.3);
+      const safeMove = getSafeReplacementExercise(barriers, femaleStatus);
 
-CLIENT BASELINE & PROGRESS:
-- Customer Name: ${pass.customer_name}
-- Gender: ${baselineProfile.gender || 'not specified'}
-- Female Status: ${baselineProfile.femaleStatus || 'none'}${baselineProfile.femaleStatus === 'firming' ? ` (Loose Skin & Stretch Marks / Jir jilcay & Jeex-jeex — Focus: ${baselineProfile.firmingFocus || 'full_body'})` : ''}${baselineProfile.femaleStatus === 'pregnant' && baselineProfile.pregnancyTrimester ? ` (${baselineProfile.pregnancyTrimester === 't1' ? '1st Trimester (Bilaha 1-3)' : baselineProfile.pregnancyTrimester === 't3' ? '3rd Trimester (Bilaha 7-9)' : '2nd Trimester (Bilaha 4-6)'})` : ''}${baselineProfile.femaleStatus === 'breastfeeding' ? ` (${baselineProfile.postpartumStage || '0-6m'}, ${baselineProfile.birthRecoveryType === 'csection' ? 'C-Section Recovery' : 'Vaginal Birth'}, Core Separation: ${baselineProfile.coreSeparationConcern || 'yes'})` : ''}
-- Goal: ${baselineProfile.goal || pass.goal || 'general fitness'}
-- Age / Birth Year: ${baselineProfile.birthYear || 'not specified'}
-- Height (cm): ${baselineProfile.height || 'not specified'}
-- Starting Weight (kg): ${initialWeightKg}
-- Current Weight Now (kg): ${currentWeightKg} (Delta: ${weightDeltaKg >= 0 ? '+' : ''}${weightDeltaKg} kg)
-- Target Weight (kg): ${targetWeightKg}
-- Package: ${pass.total_days} total days | Elapsed: ${elapsedDays} days | REMAINING DAYS: ${remainingDays} days
-- Workout Location: ${baselineProfile.location || 'home'}
-- Medical Barriers: ${Array.isArray(baselineProfile.barriers) ? baselineProfile.barriers.join(', ') : 'none'}
-- Selected Supplements: ${Array.isArray(baselineProfile.supplements) && baselineProfile.supplements.length ? baselineProfile.supplements.join(', ') : 'none'}
-- Baseline Sleep & Water Intake: Sleep ${baselineProfile.sleepHours || 'not specified'}, Water habit ${baselineProfile.currentWater || 'not specified'}
+      let aiRaw: any = null;
+      if (ai) {
+        const prompt = `You are a Somali sports nutrition & fitness educator writing clear, accurate Somali for a FitPlan client check-in.
+LOCKED DETERMINISTIC METRICS (DO NOT ALTER THESE NUMBERS):
+- Client Adult Age: ${metrics.ageYears} (18+ verified)
+- Gender: ${metrics.gender} | Female Status: ${femaleStatus}
+- Barriers: ${barriers.join(', ') || 'none'} | Location: ${baselineProfile.location || 'home'}
+- Current Weight: ${currentWeightKg} kg (Start: ${initialWeightKg} kg, Delta: ${weightDeltaKg >= 0 ? '+' : ''}${weightDeltaKg} kg, Target: ${targetWeightKg} kg)
+- Elapsed: ${elapsedDays} days | REMAINING DAYS: ${remainingDays} days
+- LOCKED TARGET CALORIES: ${metrics.targetCalories} kcal/day
+- LOCKED BURN GOAL: ${metrics.burnGoal} kcal/day
+- LOCKED MACROS: Protein ${metrics.proteinGrams}g, Carbs ${metrics.carbGrams}g, Fat ${metrics.fatGrams}g, Fiber ${metrics.fiberGrams}g
+- LOCKED WATER: ${metrics.waterLiters} L/day
+- Check-in struggle: ${struggleLabels[mainStruggle] || mainStruggle} | Adherence: ${adherenceLevel} | Sleep/Water: ${energySleep} | Notes: ${notes || 'None'}
+- Clinical Notices: ${metrics.clinicalNotices.join(' ')}
 
-CHECK-IN DIAGNOSTIC INPUTS:
-- Adherence to previous schedule: ${adherenceLevel}
-- Primary challenge / what went wrong: ${struggleLabels[mainStruggle] || mainStruggle}
-- Sleep & hydration quality: ${energySleep}
-- Customer notes: ${notes || 'None'}
+Rules:
+1. Build 3 structured phases inside remainingSchedulePhases spanning ${remainingDays} remaining days using real Somali foods.
+2. NEVER prescribe calorie deficits for pregnancy or active breastfeeding, and never include jumping/heavy spinal/HIIT drills when barriers or pregnancy exist.
+3. Return strictly valid JSON matching the schema in clear Somali.`;
 
-CLINICAL RULES:
-1. If femaleStatus is 'pregnant', NEVER assign calorie deficits; respect pregnancy trimester (${baselineProfile.pregnancyTrimester || 't2'}), prioritize Folic Acid (600mcg), Iron (27mg), Calcium (1000mg), protein, hydration, strictly exclude jumping/prone/supine exercises, and explicitly advise consulting her doctor/midwife ("La tasho dhakhtarkaaga ama umulisada").
-2. If femaleStatus is 'breastfeeding', protect milk supply (never crash-diet; preserve +200 to +400 kcal for 0-6m stage), emphasize high protein (~1.65g/kg) for skin/muscle firming, extra water (+0.6-0.7L), Calcium/Iron, strictly replace crunches/sit-ups/jumping with diastasis-safe deep core recovery (diaphragmatic breathing, heel slides, pelvic tilts, glute bridges, bird-dog, Kegel) especially if C-Section or core separation is noted, and advise doctor clearance.
-3. If femaleStatus is 'firming' (loose skin / flabbiness & stretch marks — "jir jilcay & jeex-jeex"), NEVER prescribe crash diets or excessive steady-state cardio (which worsen skin laxity); use gentle recomposition or mild deficit (-160 to -300 kcal max), high protein (~1.65g/kg), Vitamin C + Zinc + Collagen-supporting foods, extra hydration, very low added sugar, topical skin moisturizing (olive oil/shea butter/Vitamin E), and structured resistance/toning workouts (glute bridges, squats, upper-arm & core firming).
-4. Respect medical barriers (e.g., heart_condition -> low intensity only; knee_pain/back_pain -> joint-safe exercises).
-5. Calculate realistic daily calories, protein, carbs, fats, fiber, and water specifically recalibrated for their CURRENT weight (${currentWeightKg} kg) and the exact ${remainingDays} remaining days.
-6. Build 3 structured phases inside remainingSchedulePhases that span the exact ${remainingDays} remaining days cleanly (using Somali food options like canjeero qamadi, ukun, bariis, digaag, kalluun, hilib ari, oats, khudaar, and realistic portions).
-7. All text fields MUST be in natural, encouraging, clinically accurate Somali.`;
-
-      const aiResponse = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          systemInstruction:
-            'Return strictly valid JSON matching the schema. All explanations, meal plans, and workout instructions must be written in clear Somali tailored to Somali cuisine and FitPlan metrics.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              diagnosisTitle: { type: Type.STRING, description: 'Short Somali headline summarizing the clinical adjustment' },
-              diagnosisSummary: { type: Type.STRING, description: '2-3 Somali sentences diagnosing why progress stalled and how this update fixes it' },
-              rootCauses: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: '2-4 specific reasons identified from the check-in',
-              },
-              updatedMetrics: {
+        try {
+          const aiResponse = await ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: prompt,
+            config: {
+              systemInstruction:
+                'Return strictly valid JSON matching the schema. All explanations must be clear Somali and obey the server-locked calories/macros and safety rules.',
+              responseMimeType: 'application/json',
+              responseSchema: {
                 type: Type.OBJECT,
                 properties: {
-                  targetCalories: { type: Type.INTEGER },
-                  burnGoal: { type: Type.INTEGER },
-                  proteinGrams: { type: Type.INTEGER },
-                  carbGrams: { type: Type.INTEGER },
-                  fatGrams: { type: Type.INTEGER },
-                  fiberGrams: { type: Type.INTEGER },
-                  waterLiters: { type: Type.STRING },
-                },
-                required: ['targetCalories', 'burnGoal', 'proteinGrams', 'carbGrams', 'fatGrams', 'fiberGrams', 'waterLiters'],
-              },
-              mealAdjustments: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: '3-4 concrete Somali diet modifications',
-              },
-              workoutAdjustments: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: '3-4 concrete workout modifications respecting location and barriers',
-              },
-              supplementAdvice: { type: Type.STRING, description: 'Targeted Somali supplement & hydration guidance' },
-              remainingSchedulePhases: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    phaseLabel: { type: Type.STRING },
-                    dayRange: { type: Type.STRING },
-                    focusGoal: { type: Type.STRING },
-                    sampleMorning: { type: Type.STRING },
-                    sampleLunch: { type: Type.STRING },
-                    sampleDinner: { type: Type.STRING },
-                    workoutRoutine: { type: Type.STRING },
+                  diagnosisTitle: { type: Type.STRING },
+                  diagnosisSummary: { type: Type.STRING },
+                  rootCauses: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  mealAdjustments: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  workoutAdjustments: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  supplementAdvice: { type: Type.STRING },
+                  remainingSchedulePhases: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        phaseLabel: { type: Type.STRING },
+                        dayRange: { type: Type.STRING },
+                        focusGoal: { type: Type.STRING },
+                        sampleMorning: { type: Type.STRING },
+                        sampleLunch: { type: Type.STRING },
+                        sampleDinner: { type: Type.STRING },
+                        workoutRoutine: { type: Type.STRING },
+                      },
+                      required: ['phaseLabel', 'dayRange', 'focusGoal', 'sampleMorning', 'sampleLunch', 'sampleDinner', 'workoutRoutine'],
+                    },
                   },
-                  required: ['phaseLabel', 'dayRange', 'focusGoal', 'sampleMorning', 'sampleLunch', 'sampleDinner', 'workoutRoutine'],
                 },
+                required: [
+                  'diagnosisTitle',
+                  'diagnosisSummary',
+                  'rootCauses',
+                  'mealAdjustments',
+                  'workoutAdjustments',
+                  'supplementAdvice',
+                  'remainingSchedulePhases',
+                ],
               },
             },
-            required: [
-              'diagnosisTitle',
-              'diagnosisSummary',
-              'rootCauses',
-              'updatedMetrics',
-              'mealAdjustments',
-              'workoutAdjustments',
-              'supplementAdvice',
-              'remainingSchedulePhases',
-            ],
-          },
-        },
-      });
-
-      const rawText = (aiResponse.text ?? '').trim();
-      if (!rawText) {
-        return res.status(502).json({
-          success: false,
-          message: 'Nidaamka FitPlan jawaab sax ah kama soo saarin. Fadlan mar kale isku day.'
-        });
+          });
+          const rawText = (aiResponse.text ?? '').trim();
+          if (rawText) {
+            aiRaw = JSON.parse(rawText);
+          }
+        } catch (aiErr) {
+          console.error('Gemini recalibration fallback triggered:', aiErr);
+        }
       }
 
-      const diagnosis = JSON.parse(rawText);
+      const validatedCore = validateAndNormalizeRecalibration(
+        aiRaw ? {
+          headlineSomali: aiRaw.diagnosisTitle,
+          diagnosisSomali: aiRaw.diagnosisSummary,
+          mealAdjustments: aiRaw.mealAdjustments,
+          workoutAdjustments: aiRaw.workoutAdjustments,
+          coachMessageSomali: aiRaw.supplementAdvice,
+        } : {},
+        metrics,
+        remainingDays,
+        barriers,
+        femaleStatus
+      );
+
+      const phaseLen = Math.max(1, Math.ceil(remainingDays / 3));
+      const fallbackPhases = [
+        {
+          phaseLabel: 'Wajiga 1: Xasillinta & Joogteynta',
+          dayRange: `Maalmaha 1–${Math.min(remainingDays, phaseLen)}`,
+          focusGoal: 'Qiyaasta cuntada iyo hurdo joogto ah',
+          sampleMorning: `${bBreakfast.mealName} (${bBreakfast.kcal} kcal)`,
+          sampleLunch: `${bLunch.mealName} (${bLunch.kcal} kcal)`,
+          sampleDinner: `${bDinner.mealName} (${bDinner.kcal} kcal)`,
+          workoutRoutine: safeMove,
+        },
+        {
+          phaseLabel: 'Wajiga 2: Horumarinta Dhexdhexaadka ah',
+          dayRange: `Maalmaha ${Math.min(remainingDays, phaseLen + 1)}–${Math.min(remainingDays, phaseLen * 2)}`,
+          focusGoal: 'Ilaalinta borotiinka iyo biyo-cabidda',
+          sampleMorning: `${bBreakfast.mealName} (${bBreakfast.kcal} kcal)`,
+          sampleLunch: `${bLunch.mealName} (${bLunch.kcal} kcal)`,
+          sampleDinner: `${bDinner.mealName} (${bDinner.kcal} kcal)`,
+          workoutRoutine: safeMove,
+        },
+        {
+          phaseLabel: 'Wajiga 3: Dhammaystirka Xirmada',
+          dayRange: `Maalmaha ${Math.min(remainingDays, phaseLen * 2 + 1)}–${remainingDays}`,
+          focusGoal: 'Dhisidda caado joogto ah',
+          sampleMorning: `${bBreakfast.mealName} (${bBreakfast.kcal} kcal)`,
+          sampleLunch: `${bLunch.mealName} (${bLunch.kcal} kcal)`,
+          sampleDinner: `${bDinner.mealName} (${bDinner.kcal} kcal)`,
+          workoutRoutine: safeMove,
+        },
+      ];
+
+      const aiPhases = Array.isArray(aiRaw?.remainingSchedulePhases) && aiRaw.remainingSchedulePhases.length > 0
+        ? aiRaw.remainingSchedulePhases.slice(0, 4).map((p: any, idx: number) => ({
+            phaseLabel: stripHtmlTags(p?.phaseLabel, 80) || fallbackPhases[idx % 3].phaseLabel,
+            dayRange: stripHtmlTags(p?.dayRange, 60) || fallbackPhases[idx % 3].dayRange,
+            focusGoal: stripHtmlTags(p?.focusGoal, 120) || fallbackPhases[idx % 3].focusGoal,
+            sampleMorning: stripHtmlTags(p?.sampleMorning, 180) || fallbackPhases[idx % 3].sampleMorning,
+            sampleLunch: stripHtmlTags(p?.sampleLunch, 180) || fallbackPhases[idx % 3].sampleLunch,
+            sampleDinner: stripHtmlTags(p?.sampleDinner, 180) || fallbackPhases[idx % 3].sampleDinner,
+            workoutRoutine: sanitizeWorkoutLineForSafety(stripHtmlTags(p?.workoutRoutine, 180), barriers, femaleStatus).text || safeMove,
+          }))
+        : fallbackPhases;
+
+      const diagnosis = {
+        diagnosisTitle: validatedCore.headlineSomali,
+        diagnosisSummary: validatedCore.diagnosisSomali,
+        rootCauses: Array.isArray(aiRaw?.rootCauses) && aiRaw.rootCauses.length > 0
+          ? aiRaw.rootCauses.slice(0, 4).map((x: unknown) => stripHtmlTags(x, 160)).filter(Boolean)
+          : [struggleLabels[mainStruggle] || 'Isbeddelka miisaanka iyo joogteynta', `Heerka hurdada: ${energySleep}`],
+        updatedMetrics: {
+          targetCalories: validatedCore.updatedDailyCalories,
+          burnGoal: validatedCore.updatedBurnGoal,
+          proteinGrams: validatedCore.updatedProteinGrams,
+          carbGrams: validatedCore.updatedCarbGrams,
+          fatGrams: validatedCore.updatedFatGrams,
+          fiberGrams: metrics.fiberGrams,
+          waterLiters: `${validatedCore.updatedWaterLiters} L`,
+        },
+        mealAdjustments: validatedCore.mealAdjustments,
+        workoutAdjustments: validatedCore.workoutAdjustments,
+        supplementAdvice:
+          stripHtmlTags(aiRaw?.supplementAdvice, 280) ||
+          `Cab ${metrics.waterLiters}L biyo maalintii. Supplements-ku waa ikhtiyaari oo keliya; hubi tayada iyo talada dhakhtar haddii aad xaalad caafimaad qabto.`,
+        remainingSchedulePhases: aiPhases,
+        clinicalWarnings: validatedCore.clinicalWarnings,
+      };
+
       const recalId = crypto.randomUUID();
       const now = new Date().toISOString();
 
@@ -1392,7 +1989,7 @@ CLINICAL RULES:
       );
 
       const updatedPass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [pass.pass_code]);
-      const passPayload = updatedPass ? await buildPassPayload(req, updatedPass) : null;
+      const passPayload = updatedPass ? await buildPassPayload(req, updatedPass, true) : null;
 
       res.json({
         success: true,
@@ -1436,7 +2033,7 @@ CLINICAL RULES:
   });
 
   // First-run admin setup when ADMIN_PASSCODE env var is unset & no hash exists yet
-  app.post('/api/admin/setup', async (req, res) => {
+  app.post('/api/admin/setup', rateLimitMiddleware('admin-setup', 8, 15 * 60 * 1000), async (req, res) => {
     try {
       if (await isAdminPasscodeConfigured()) {
         return res.status(403).json({
@@ -1461,8 +2058,19 @@ CLINICAL RULES:
     }
   });
 
-  app.post('/api/admin/login', async (req, res) => {
+  app.post('/api/admin/login', rateLimitMiddleware('admin-login', 20, 15 * 60 * 1000), async (req, res) => {
     try {
+      const clientIp = getClientIp(req);
+      const lock = checkAdminLockout(clientIp);
+      if (lock.locked) {
+        res.setHeader('Retry-After', String(lock.retrySec));
+        return res.status(429).json({
+          success: false,
+          locked: true,
+          message: `Isku dayo badan oo khaldan awgood waa la xiray muddo ${Math.ceil(lock.retrySec / 60)} daqiiqo.`
+        });
+      }
+
       if (!(await isAdminPasscodeConfigured())) {
         return res.status(400).json({
           success: false,
@@ -1472,11 +2080,22 @@ CLINICAL RULES:
       }
       const passcode = String(req.body?.passcode || '').trim();
       if (!passcode || !(await verifyAdminCredentials(passcode))) {
+        recordAdminFailure(clientIp);
+        const afterLock = checkAdminLockout(clientIp);
+        if (afterLock.locked) {
+          res.setHeader('Retry-After', String(afterLock.retrySec));
+          return res.status(429).json({
+            success: false,
+            locked: true,
+            message: 'Isku dayo badan oo khaldan. Fadlan sug 15 daqiiqo ka hor intaadan mar kale isku dayin.'
+          });
+        }
         return res.status(401).json({
           success: false,
           message: 'Furaha sirta ah waa khalad.'
         });
       }
+      clearAdminFailure(clientIp);
       const token = await issueAdminSessionToken();
       res.json({ success: true, token });
     } catch (err) {
@@ -2312,6 +2931,12 @@ CLINICAL RULES:
     }
   });
 
+  return { app, db };
+}
+
+export async function startServer() {
+  const PORT = process.env.PORT || 3000;
+  const { app } = await createFitPlanApp();
   const httpServer = http.createServer(app);
 
   // Setup Vite middleware in development or serve static files in production
@@ -2352,44 +2977,7 @@ CLINICAL RULES:
   });
 }
 
-function generateFallbackPlan(profile: any, goal: any, _health: any, _diet: any, totalDays = 90) {
-  const name = profile?.name || 'Macmiil';
-  const goalName = goal?.type || 'Jir Fudud / Caafimaad';
-  const weight = Number(profile?.weight) || 75;
-  const height = Number(profile?.height) || 175;
-  const age = Number(profile?.age) || 28;
-  const bmr = (10 * weight) + (6.25 * height) - (5 * age) + 5;
-  const tdee = Math.round(bmr * 1.48);
-  const targetCals = goalName === 'loss' ? Math.max(1500, tdee - 420) : (goalName === 'gain' ? tdee + 320 : tdee - 180);
-  const proteinG = Math.round(weight * 1.6);
-  const fatG = Math.round((targetCals * 0.26) / 9);
-  const carbsG = Math.max(80, Math.round((targetCals - proteinG * 4 - fatG * 9) / 4));
-  const fiberG = Math.max(25, Math.round((targetCals / 1000) * 14));
-
-  const days = [];
-  for (let i = 1; i <= Math.min(30, totalDays); i++) {
-    days.push({
-      day: i,
-      title: `Maalinta ${i}: ${goalName} - Horumar joogto ah`,
-      workout: i % 2 === 1 ? '45 daqiiqo tababarka murqaha & core + socod 15 daqiiqo' : '30 daqiiqo cardio & kala-bixin',
-      workoutCals: Math.round(weight * 4.5),
-      meals: {
-        profileName: name,
-        morning: 'Quraac: Oats + caano + miro ama canjeero qamadi + ukun',
-        lunch: 'Qado: Bariis qiyaasan + digaag/kalluun + saladh khudaar leh',
-        dinner: 'Habeen: Digaag ama kalluun fudud + khudaar'
-      },
-      mealCals: targetCals
-    });
-  }
-
-  return {
-    summary: `Salaan ${name}! Halkan waxaa ah qorshahaaga ${totalDays}-maalmood ee ku salaysan yoolkaaga (${goalName}) iyo baahida tamarta jirkaaga.`,
-    targetCalories: targetCals,
-    macros: { protein: `${proteinG}g`, carbs: `${carbsG}g`, fats: `${fatG}g`, fiber: `${fiberG}g` },
-    avoidList: ['Sokorta cad', 'Cuntada saliidda badan leh (Deep fried)', 'Cabitaannada macaan ee sonkortu ku badan tahay'],
-    days
-  };
+if (process.env.FITPLAN_NO_LISTEN !== '1' && process.env.NODE_ENV !== 'test') {
+  startServer();
 }
 
-startServer();

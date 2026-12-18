@@ -323,6 +323,7 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
   fs.mkdirSync(dataDir, { recursive: true });
   const dbPath = path.join(dataDir, 'fitplan.db');
   const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS app_settings (

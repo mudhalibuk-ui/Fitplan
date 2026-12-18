@@ -20,11 +20,12 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface PassPayload {
   passCode: string;
-  orderReferenceId: string;
+  passToken?: string;
+  orderReferenceId?: string;
   planId: string;
   planLabel: string;
-  customerName: string;
-  goal: string;
+  customerName?: string;
+  goal?: string;
   totalDays: number;
   remainingDays: number;
   isExpired: boolean;
@@ -34,8 +35,8 @@ interface PassPayload {
   maxRecalibrations: number;
   recalibrationsRemaining: number;
   lastRecalibratedAt: string;
-  checkinUrl: string;
-  qrDataUrl: string;
+  checkinUrl?: string;
+  qrDataUrl?: string;
 }
 
 interface UpdatedMetrics {
@@ -67,6 +68,7 @@ interface AiDiagnosis {
   workoutAdjustments: string[];
   supplementAdvice: string;
   remainingSchedulePhases: SchedulePhase[];
+  clinicalWarnings?: string[];
 }
 
 interface RecalibrationItem {
@@ -93,8 +95,9 @@ interface BaselineProfile {
 
 interface AiCheckinPortalProps {
   initialCode?: string;
+  initialToken?: string;
   onBackToApp: () => void;
-  onOpenBookApp?: (passCode: string) => void;
+  onOpenBookApp?: (passCode: string, passToken?: string) => void;
 }
 
 const GOAL_LABELS: Record<string, string> = {
@@ -137,9 +140,14 @@ function formatDateSo(iso: string): string {
   });
 }
 
-export default function AiCheckinPortal({ initialCode = '', onBackToApp, onOpenBookApp }: AiCheckinPortalProps) {
+export default function AiCheckinPortal({ initialCode = '', initialToken = '', onBackToApp, onOpenBookApp }: AiCheckinPortalProps) {
   const [codeInput, setCodeInput] = useState<string>(initialCode.trim().toUpperCase());
   const [activeCode, setActiveCode] = useState<string>(initialCode.trim().toUpperCase());
+  const [passToken, setPassToken] = useState<string>(initialToken.trim());
+  const [requiresUnlock, setRequiresUnlock] = useState<boolean>(false);
+  const [unlockProof, setUnlockProof] = useState<string>('');
+  const [unlockError, setUnlockError] = useState<string>('');
+  const [unlocking, setUnlocking] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(Boolean(initialCode.trim()));
   const [lookupError, setLookupError] = useState<string>('');
 
@@ -156,24 +164,41 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp, onOpenB
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string>('');
 
-  const loadPassData = useCallback(async (codeToLoad: string) => {
+  const loadPassData = useCallback(async (codeToLoad: string, tokenOverride?: string) => {
     const cleaned = codeToLoad.trim().toUpperCase();
     if (!cleaned) {
       setLoading(false);
       setPassInfo(null);
+      setRequiresUnlock(false);
       return;
     }
+    const effectiveToken = (tokenOverride !== undefined ? tokenOverride : passToken).trim();
     setLoading(true);
     setLookupError('');
+    setUnlockError('');
     try {
-      const res = await fetch(`/api/checkin/${encodeURIComponent(cleaned)}`, { cache: 'no-store' });
+      const url = `/api/checkin/${encodeURIComponent(cleaned)}${effectiveToken ? `?t=${encodeURIComponent(effectiveToken)}` : ''}`;
+      const res = await fetch(url, {
+        cache: 'no-store',
+        headers: effectiveToken ? { 'x-pass-token': effectiveToken } : undefined,
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.found || !data.pass) {
         setPassInfo(null);
+        setRequiresUnlock(false);
         setLookupError(data.message || 'Koodhkan Check-in lama helin. Fadlan hubi lambarka QR-ka.');
         return;
       }
       setPassInfo(data.pass);
+      if (data.requiresToken) {
+        setRequiresUnlock(true);
+        setProfile({});
+        setHistory([]);
+        setSelectedRecal(null);
+        return;
+      }
+      setRequiresUnlock(false);
+      if (data.pass.passToken) setPassToken(data.pass.passToken);
       setProfile(data.profile || {});
       const hist = Array.isArray(data.history) ? (data.history as RecalibrationItem[]) : [];
       setHistory(hist);
@@ -186,7 +211,7 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp, onOpenB
     } finally {
       setLoading(false);
     }
-  }, [currentWeightInput]);
+  }, [currentWeightInput, passToken]);
 
   useEffect(() => {
     if (activeCode) {
@@ -198,11 +223,41 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp, onOpenB
     e.preventDefault();
     const cleaned = codeInput.trim().toUpperCase();
     if (!cleaned || cleaned.length < 4) {
-      setLookupError('Fadlan geli Pass Code-ka (tusaale: FP-8K4M2P9Q) ama Reference ID.');
+      setLookupError('Fadlan geli Pass Code-ka (tusaale: FP-8K4M2P9Q).');
       return;
     }
+    setPassToken('');
     window.history.pushState(null, '', `/checkin/${encodeURIComponent(cleaned)}`);
     setActiveCode(cleaned);
+  }
+
+  async function handleUnlockSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeCode || !unlockProof.trim()) {
+      setUnlockError('Fadlan geli Tixraaca Dalabka (MAN-... / EVC-...) ama 4-ta lambar ee u dambaysa telefoonka.');
+      return;
+    }
+    setUnlocking(true);
+    setUnlockError('');
+    try {
+      const res = await fetch(`/api/checkin/${encodeURIComponent(activeCode)}/unlock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ proof: unlockProof.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success || !data.passToken) {
+        setUnlockError(data.message || 'Xaqiijintu ma shaqayn.');
+        return;
+      }
+      setPassToken(data.passToken);
+      window.history.replaceState(null, '', `/checkin/${encodeURIComponent(activeCode)}?t=${encodeURIComponent(data.passToken)}`);
+      await loadPassData(activeCode, data.passToken);
+    } catch {
+      setUnlockError('Xiriirka server-ka ayaan shaqayn.');
+    } finally {
+      setUnlocking(false);
+    }
   }
 
   async function handleRecalibrateSubmit(e: React.FormEvent) {
@@ -220,8 +275,12 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp, onOpenB
     try {
       const res = await fetch(`/api/checkin/${encodeURIComponent(passInfo.passCode)}/recalibrate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(passToken ? { 'x-pass-token': passToken } : {}),
+        },
         body: JSON.stringify({
+          passToken,
           currentWeightKg: parsedWeight,
           adherenceLevel,
           mainStruggle,
@@ -367,13 +426,15 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp, onOpenB
                     </span>
                   </div>
                   <h2 className="text-lg sm:text-xl font-extrabold text-[#F8FAFC] print:text-slate-900">
-                    {passInfo.customerName}
+                    {passInfo.customerName || 'Macmiilka FitPlan'}
                   </h2>
-                  <p className="text-xs text-slate-300 mt-0.5 print:text-slate-600">
-                    Yoolka: <strong>{GOAL_LABELS[passInfo.goal] || 'Qorshaha FitPlan'}</strong>
-                    {startWeight ? ` • Miisaankii bilowga: ${startWeight} kg` : ''}
-                    {targetWeight ? ` → Bartilmaameedka: ${targetWeight} kg` : ''}
-                  </p>
+                  {!requiresUnlock && (
+                    <p className="text-xs text-slate-300 mt-0.5 print:text-slate-600">
+                      Yoolka: <strong>{GOAL_LABELS[passInfo.goal || ''] || 'Qorshaha FitPlan'}</strong>
+                      {startWeight ? ` • Miisaankii bilowga: ${startWeight} kg` : ''}
+                      {targetWeight ? ` → Bartilmaameedka: ${targetWeight} kg` : ''}
+                    </p>
+                  )}
                 </div>
 
                 <div className="bg-[#0F1E2E] border border-[#10B981]/40 rounded-2xl px-4 py-3 text-center shrink-0 print:bg-white print:border-slate-300">
@@ -412,19 +473,19 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp, onOpenB
                     <RefreshCw className="w-3.5 h-3.5 text-[#10B981]" /> Tixraaca Dalabka
                   </div>
                   <div className="font-mono font-bold text-slate-200 mt-1 truncate print:text-slate-900">
-                    {passInfo.orderReferenceId}
+                    {passInfo.orderReferenceId || 'Waa La Xaqiijinayaa'}
                   </div>
                 </div>
               </div>
 
-              {onOpenBookApp && !passInfo.isExpired && (
+              {onOpenBookApp && !passInfo.isExpired && !requiresUnlock && (
                 <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-t border-slate-700/60 print:hidden">
                   <div className="text-xs text-slate-300">
                     <strong className="text-[#10B981]">Buuggaagii Maalinlaha Ahaa (App Mode):</strong> Fur jadwalka maanta &amp; buuggaaga buuxa isagoo diyaar ah.
                   </div>
                   <button
                     type="button"
-                    onClick={() => onOpenBookApp(passInfo.passCode)}
+                    onClick={() => onOpenBookApp(passInfo.passCode, passToken)}
                     className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] font-extrabold text-xs sm:text-sm transition min-h-[44px] shrink-0"
                   >
                     <BookOpen className="w-4 h-4 shrink-0" />
@@ -434,8 +495,48 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp, onOpenB
               )}
             </section>
 
-            {/* Expired State */}
-            {passInfo.isExpired ? (
+            {/* Ownership verification prompt when accessed via Pass Code without ?t= token */}
+            {requiresUnlock ? (
+              <form
+                onSubmit={handleUnlockSubmit}
+                className="bg-[#152639] border border-amber-500/40 rounded-2xl p-5 sm:p-6 space-y-4 print:hidden"
+              >
+                <div>
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#F59E0B]">
+                    Xaqiijinta Ammaanka Pass-ka
+                  </span>
+                  <h3 className="text-base sm:text-lg font-extrabold text-[#F8FAFC] mt-0.5">
+                    Xaqiiji Lahaanshahaaga si Aad u Aragto Xogtaada Gaarka ah
+                  </h3>
+                  <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                    Xogta caafimaadka, miisaanka iyo dib-u-habaynta waa la ilaaliyey. Fadlan geli{' '}
+                    <strong>Tixraaca Dalabka</strong> (tusaale: <span className="font-mono">MAN-...</span> ama{' '}
+                    <span className="font-mono">EVC-...</span>) ama <strong>4-ta lambar ee u dambaysa telefoonka</strong> aad lacagta ka dirtay.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    type="text"
+                    value={unlockProof}
+                    onChange={(e) => setUnlockProof(e.target.value)}
+                    placeholder="Geli Tixraaca Dalabka ama 4-ta lambar ee telefoonka..."
+                    className="flex-1 bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-3 text-sm font-mono text-[#F8FAFC] outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={unlocking}
+                    className="px-5 py-3 rounded-xl bg-[#10B981] hover:bg-[#059669] disabled:opacity-60 text-[#0F1E2E] font-extrabold text-sm transition whitespace-nowrap"
+                  >
+                    {unlocking ? 'Waa la xaqiijinayaa...' : 'Fur Xogtayda →'}
+                  </button>
+                </div>
+                {unlockError && (
+                  <div className="p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-200 text-xs">
+                    {unlockError}
+                  </div>
+                )}
+              </form>
+            ) : passInfo.isExpired ? (
               <section className="bg-red-500/10 border-2 border-red-400/40 rounded-2xl p-6 text-center space-y-3 print:hidden">
                 <AlertTriangle className="w-10 h-10 text-[#F59E0B] mx-auto" />
                 <h3 className="text-lg font-extrabold text-[#F8FAFC]">
@@ -721,6 +822,15 @@ export default function AiCheckinPortal({ initialCode = '', onBackToApp, onOpenB
                     <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-slate-200 print:bg-slate-50 print:text-slate-800 print:border-slate-300">
                       <strong className="text-[#10B981]">Talada Supplements &amp; Kabashada: </strong>
                       {activeDiagnosis.supplementAdvice}
+                    </div>
+                  )}
+
+                  {Array.isArray(activeDiagnosis.clinicalWarnings) && activeDiagnosis.clinicalWarnings.length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs text-amber-100 space-y-1 print:bg-slate-50 print:text-slate-800 print:border-slate-300">
+                      <strong className="text-[#F59E0B] block">Ogeysiiska Caafimaadka &amp; Qiyaasta:</strong>
+                      {activeDiagnosis.clinicalWarnings.map((warn, idx) => (
+                        <div key={idx}>• {warn}</div>
+                      ))}
                     </div>
                   )}
                 </div>

@@ -56,15 +56,21 @@ function getCheckinCodeFromLocation(): string | null {
   return null;
 }
 
+function getCheckinTokenFromLocation(): string {
+  if (typeof window === 'undefined') return '';
+  return (new URLSearchParams(window.location.search).get('t') || '').trim();
+}
+
 function getInitialEntryParamsFromLocation(): {
   pass: string;
+  passToken: string;
   start: boolean;
   quiz: boolean;
   home: boolean;
   ref: string;
 } {
   if (typeof window === 'undefined') {
-    return { pass: '', start: false, quiz: false, home: false, ref: '' };
+    return { pass: '', passToken: '', start: false, quiz: false, home: false, ref: '' };
   }
   const sp = new URLSearchParams(window.location.search);
   const path = (window.location.pathname || '').replace(/\/+$/, '').toLowerCase();
@@ -100,8 +106,9 @@ function getInitialEntryParamsFromLocation(): {
   const quiz = sp.get('quiz') === '1' || path === '/quiz';
   const home = sp.get('home') === '1';
   const pass = (sp.get('pass') || '').trim();
+  const passToken = (sp.get('t') || '').trim();
 
-  return { pass, start, quiz, home, ref: storedRef };
+  return { pass, passToken, start, quiz, home, ref: storedRef };
 }
 
 class ViewErrorBoundary extends React.Component<
@@ -147,6 +154,7 @@ class ViewErrorBoundary extends React.Component<
 export default function App() {
   const [showAdmin, setShowAdmin] = useState<boolean>(isAdminLocation);
   const [checkinCode, setCheckinCode] = useState<string | null>(getCheckinCodeFromLocation);
+  const [checkinToken, setCheckinToken] = useState<string>(getCheckinTokenFromLocation);
   const [entryParams, setEntryParams] = useState(getInitialEntryParamsFromLocation);
   const [adminToken, setAdminToken] = useState<string>('');
   const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
@@ -238,6 +246,7 @@ export default function App() {
     const onHashOrPop = () => {
       setShowAdmin(isAdminLocation());
       setCheckinCode(getCheckinCodeFromLocation());
+      setCheckinToken(getCheckinTokenFromLocation());
       setEntryParams(getInitialEntryParamsFromLocation());
     };
 
@@ -249,10 +258,13 @@ export default function App() {
         setCheckinCode(null);
       } else if (ev.data && ev.data.type === 'FITPLAN_OPEN_CHECKIN') {
         const code = String(ev.data.passCode || '').trim();
-        const nextUrl = code ? `/checkin/${encodeURIComponent(code)}` : '/checkin';
+        const pToken = String(ev.data.passToken || '').trim();
+        const basePath = code ? `/checkin/${encodeURIComponent(code)}` : '/checkin';
+        const nextUrl = code && pToken ? `${basePath}?t=${encodeURIComponent(pToken)}` : basePath;
         window.history.pushState(null, '', nextUrl);
         setShowAdmin(false);
         setCheckinCode(code);
+        setCheckinToken(pToken);
       } else if (ev.data && ev.data.type === 'FITPLAN_QUERY_PWA_STATE') {
         postPwaStateToIframe();
       } else if (ev.data && ev.data.type === 'FITPLAN_TRIGGER_INSTALL') {
@@ -288,6 +300,7 @@ export default function App() {
   const showingSubView = showAdmin || checkinCode !== null;
   const iframeQuery = new URLSearchParams();
   if (entryParams.pass) iframeQuery.set('pass', entryParams.pass);
+  if (entryParams.passToken) iframeQuery.set('t', entryParams.passToken);
   if (entryParams.start) iframeQuery.set('start', '1');
   if (entryParams.quiz) iframeQuery.set('quiz', '1');
   if (entryParams.home) iframeQuery.set('home', '1');
@@ -329,15 +342,19 @@ export default function App() {
           >
             <AiCheckinPortal
               initialCode={checkinCode}
+              initialToken={checkinToken}
               onBackToApp={() => {
                 window.history.pushState(null, '', '/');
                 setCheckinCode(null);
               }}
-              onOpenBookApp={(passCode: string) => {
+              onOpenBookApp={(passCode: string, passToken?: string) => {
                 const clean = String(passCode || '').trim();
-                const nextUrl = clean ? `/?pass=${encodeURIComponent(clean)}` : '/';
+                const cleanTok = String(passToken || '').trim();
+                const nextUrl = clean
+                  ? `/?pass=${encodeURIComponent(clean)}${cleanTok ? `&t=${encodeURIComponent(cleanTok)}` : ''}`
+                  : '/';
                 window.history.pushState(null, '', nextUrl);
-                setEntryParams((prev) => ({ ...prev, pass: clean, start: false, quiz: false, home: false }));
+                setEntryParams((prev) => ({ ...prev, pass: clean, passToken: cleanTok, start: false, quiz: false, home: false }));
                 setCheckinCode(null);
               }}
             />
