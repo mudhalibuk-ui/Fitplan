@@ -13,6 +13,7 @@ import {
 import {
   getExerciseAssetManifest,
   getExerciseFrameSpec,
+  is3DModelFormat,
   MUSCLE_SOMALI_DETAILS,
   type AthleteGender,
   type Workout3DModalPayload,
@@ -42,10 +43,13 @@ interface Workout3DModalProps {
 type ModalTab = 'motion' | 'muscle' | 'howto';
 type SpeedKey = 'slow' | 'normal' | 'fast';
 
-const SPEED_CONFIG: Record<SpeedKey, { ms: number; label: string; next: SpeedKey }> = {
-  slow: { ms: 1650, label: 'Tartiib', next: 'normal' },
-  normal: { ms: 1050, label: 'Caadi', next: 'fast' },
-  fast: { ms: 720, label: 'Degdeg', next: 'slow' },
+const SPEED_CONFIG: Record<
+  SpeedKey,
+  { ms: number; multiplier: number; label: string; next: SpeedKey }
+> = {
+  slow: { ms: 1650, multiplier: 0.6, label: 'Tartiib', next: 'normal' },
+  normal: { ms: 1050, multiplier: 1.0, label: 'Caadi', next: 'fast' },
+  fast: { ms: 720, multiplier: 1.5, label: 'Degdeg', next: 'slow' },
 };
 
 function formatSeconds(sec: number): string {
@@ -107,15 +111,15 @@ export function Workout3DModal({
     setImgFailed(false);
   }, [activeIdx, exercise?.poseKey, exercise?.defaultSec]);
 
-  // Smooth 2-stage anatomical loop interval
+  // Smooth 2-stage placeholder loop interval (only when real 3D/video asset is not active)
   useEffect(() => {
-    if (!isPlaying || activeTab !== 'motion') return;
+    if (!isPlaying || activeTab !== 'motion' || assetSpec.assetStatus === 'ready') return;
     const ms = SPEED_CONFIG[speedKey].ms;
     const id = window.setInterval(() => {
       setActiveFrame((f) => (f === 0 ? 1 : 0));
     }, ms);
     return () => window.clearInterval(id);
-  }, [isPlaying, speedKey, activeTab, activeIdx]);
+  }, [isPlaying, speedKey, activeTab, activeIdx, assetSpec.assetStatus]);
 
   // Countdown timer interval
   useEffect(() => {
@@ -187,8 +191,12 @@ export function Workout3DModal({
               <span aria-hidden="true">·</span>
               <span className="text-slate-500 font-medium">{exercise.setsReps || exercise.reps || `${timerPresetSec}s`}</span>
               <span aria-hidden="true">·</span>
-              <span className="text-amber-700 font-semibold">
-                {assetSpec.assetStatus === 'pending_external_asset' ? '2-Sawir Ku-Meel-Gaar' : '3D / Video Diyaar'}
+              <span className={assetSpec.assetStatus === 'pending_external_asset' ? 'text-amber-700 font-semibold' : 'text-[#0D9488] font-semibold'}>
+                {assetSpec.assetStatus === 'pending_external_asset'
+                  ? '2-Sawir Ku-Meel-Gaar'
+                  : is3DModelFormat(assetSpec.mediaType)
+                    ? `3D (${assetSpec.mediaType.toUpperCase()})`
+                    : 'Video'}
               </span>
             </div>
             <h3 className="text-base sm:text-lg font-extrabold text-[#13202E] leading-snug truncate">
@@ -243,6 +251,7 @@ export function Workout3DModal({
                 activeFrame={activeFrame}
                 isPlaying={isPlaying}
                 speedLabel={SPEED_CONFIG[speedKey].label}
+                speedMultiplier={SPEED_CONFIG[speedKey].multiplier}
                 isZoomed={isZoomed}
                 imgFailed={imgFailed}
                 onImgError={() => setImgFailed(true)}

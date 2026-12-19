@@ -10,6 +10,13 @@ import AiCheckinPortal from './components/AiCheckinPortal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { GoogleSleepConnectModal } from './components/GoogleSleepConnectModal';
 import { Workout3DModal } from './components/Workout3DModal';
+import {
+  FOOD_CATALOG_STORAGE_KEY,
+  SomaliFoodCatalogModal,
+  type FoodCatalogInitialPayload,
+  type SavedFoodCatalogState,
+} from './components/SomaliFoodCatalogModal';
+import { buildSyncedMealPlanFromCatalog } from './lib/fitplanDomain';
 import type { Workout3DModalPayload } from './components/workout3d/types';
 import {
   getCurrentGoogleFitUser,
@@ -168,6 +175,7 @@ export default function App() {
   const [adminToken, setAdminToken] = useState<string>('');
   const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
   const [workout3DPayload, setWorkout3DPayload] = useState<Workout3DModalPayload | null>(null);
+  const [foodCatalogPayload, setFoodCatalogPayload] = useState<FoodCatalogInitialPayload | null>(null);
   const [googleSleepModalRange, setGoogleSleepModalRange] = useState<{
     startIsoDate?: string;
     endIsoDate?: string;
@@ -212,6 +220,53 @@ export default function App() {
       },
       window.location.origin
     );
+    win.postMessage(
+      {
+        type: 'FITPLAN_FOOD_CATALOG_READY',
+      },
+      window.location.origin
+    );
+    // Hydrate saved catalog snapshot from localStorage (supports offline reload & legacy saved records)
+    try {
+      const rawCatalog = localStorage.getItem(FOOD_CATALOG_STORAGE_KEY);
+      if (rawCatalog) {
+        const parsed = JSON.parse(rawCatalog) as SavedFoodCatalogState;
+        if (parsed && typeof parsed === 'object') {
+          const snapshot =
+            parsed.resolvedPlanSnapshot && Array.isArray(parsed.resolvedPlanSnapshot.daySlots)
+              ? parsed.resolvedPlanSnapshot
+              : buildSyncedMealPlanFromCatalog(
+                  {
+                    selectionMode: parsed.selectionMode === 'automatic' ? 'automatic' : 'my_food_choice',
+                    frequency: parsed.frequency || 3,
+                    dinnerPreference: parsed.dinnerPreference || 'light',
+                    allergies: Array.isArray(parsed.allergies) ? parsed.allergies : [],
+                    otherAllergyText: parsed.otherAllergyText || '',
+                    intolerances: Array.isArray(parsed.intolerances) ? parsed.intolerances : [],
+                    likedIds: Array.isArray(parsed.likedIds) ? parsed.likedIds : [],
+                    dislikedIds: Array.isArray(parsed.dislikedIds) ? parsed.dislikedIds : [],
+                    unavailableIds: Array.isArray(parsed.unavailableIds) ? parsed.unavailableIds : [],
+                    selectedItems: Array.isArray(parsed.selectedItems) ? parsed.selectedItems : [],
+                  },
+                );
+          const hydrated: SavedFoodCatalogState = {
+            ...parsed,
+            totals: snapshot.dailyTotals,
+            resolvedPlanSnapshot: snapshot,
+          };
+          localStorage.setItem(FOOD_CATALOG_STORAGE_KEY, JSON.stringify(hydrated));
+          win.postMessage(
+            {
+              type: 'FITPLAN_FOOD_CATALOG_HYDRATED',
+              saved: hydrated,
+            },
+            window.location.origin,
+          );
+        }
+      }
+    } catch {
+      // ignore malformed local storage
+    }
     postGoogleSleepStateToIframe();
   };
 
@@ -293,6 +348,9 @@ export default function App() {
           startIsoDate: typeof ev.data.startIsoDate === 'string' ? ev.data.startIsoDate : undefined,
           endIsoDate: typeof ev.data.endIsoDate === 'string' ? ev.data.endIsoDate : undefined,
         });
+      } else if (ev.data && ev.data.type === 'FITPLAN_OPEN_FOOD_CATALOG') {
+        const p = (ev.data.payload || {}) as FoodCatalogInitialPayload;
+        setFoodCatalogPayload(p);
       }
     };
 
@@ -513,6 +571,27 @@ export default function App() {
                     email: '',
                   },
                   window.location.origin
+                );
+              }
+            }}
+          />
+        </ViewErrorBoundary>
+      )}
+
+      {foodCatalogPayload && (
+        <ViewErrorBoundary onReset={() => setFoodCatalogPayload(null)}>
+          <SomaliFoodCatalogModal
+            payload={foodCatalogPayload}
+            onClose={() => setFoodCatalogPayload(null)}
+            onSave={(saved) => {
+              const win = iframeRef.current?.contentWindow;
+              if (win) {
+                win.postMessage(
+                  {
+                    type: 'FITPLAN_FOOD_CATALOG_SAVED',
+                    saved,
+                  },
+                  window.location.origin,
                 );
               }
             }}

@@ -451,8 +451,193 @@
           ? `✓ Google Fit waxaa laga helay hurdada ${syncedDays} maalmood — si otomaatig ah ayaa loogu buuxiyey!`
           : 'Google Fit waa la xiray, laakiin xog hurdo ah laguma helin maalmahan — si gacan ah u calaamadee.';
         render();
+      } else if ((ev.data && (ev.data.type === 'FITPLAN_FOOD_CATALOG_SAVED' || ev.data.type === 'FITPLAN_FOOD_CATALOG_HYDRATED')) && ev.data.saved) {
+        try {
+          localStorage.setItem('fitplan_food_catalog_v1', JSON.stringify(ev.data.saved));
+        } catch (_e) {}
+        state.foodCatalogPlan = ev.data.saved;
+        if (ev.data.saved.frequency && [2, 3, 4, 5, 6].includes(Number(ev.data.saved.frequency))) {
+          state.mealsPerDay = Number(ev.data.saved.frequency);
+        }
+        if (ev.data.type === 'FITPLAN_FOOD_CATALOG_SAVED') {
+          const snap = ev.data.saved.resolvedPlanSnapshot;
+          const modeLbl = ev.data.saved.selectionMode === 'automatic' ? 'Otomaatig' : 'Doorashadayda';
+          const totalKcal = Math.round((snap && snap.dailyTotals && snap.dailyTotals.kcal) || (ev.data.saved.totals && ev.data.saved.totals.kcal) || 0);
+          showFoodCatalogToast(
+            `✓ Qorshahaaga cuntada (${modeLbl} · ${ev.data.saved.frequency || 3} waqti · ${totalKcal} kcal) waa lagu xiray App-ka & PDF-ka!`
+          );
+        }
+        if (typeof render === 'function') render();
       }
     });
+
+    function getSavedFoodCatalogState() {
+      if (state && state.foodCatalogPlan && state.foodCatalogPlan.resolvedPlanSnapshot) {
+        return state.foodCatalogPlan;
+      }
+      try {
+        const raw = localStorage.getItem('fitplan_food_catalog_v1');
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.resolvedPlanSnapshot && Array.isArray(parsed.resolvedPlanSnapshot.daySlots)) {
+          if (state) state.foodCatalogPlan = parsed;
+          return parsed;
+        }
+      } catch (_e) {}
+      return null;
+    }
+
+    function getActiveSyncedCatalogSnapshot() {
+      const saved = getSavedFoodCatalogState();
+      return (saved && saved.resolvedPlanSnapshot) ? saved.resolvedPlanSnapshot : null;
+    }
+
+    function buildLegacyMealStatsFromCatalogEntry(entry) {
+      if (!entry) return null;
+      const statusText = entry.dataQualityStatus === 'provisional'
+        ? 'provisional_measurements_required'
+        : (entry.dataQualityStatus === 'estimated' ? 'estimated_reference' : 'reference');
+      const qualityBadge = entry.dataQualityStatus === 'provisional'
+        ? ' (qiyaas ku-meel-gaar)'
+        : (entry.dataQualityStatus === 'estimated' ? ' (qiyaas)' : '');
+      return {
+        found: true,
+        status: statusText,
+        dataQualityStatus: entry.dataQualityStatus || 'estimated',
+        cookedWeightMeasured: false,
+        mainGrams: Math.round(Number(entry.totalGrams) || 0),
+        totalCookedWeightG: Math.round(Number(entry.totalGrams) || 0),
+        totalEstimatedIngredientWeightG: Math.round(Number(entry.totalGrams) || 0),
+        addedOilGrams: Math.round((Number(entry.addedOilGrams) || 0) * 10) / 10,
+        pGrams: Math.round((Number(entry.pGrams) || 0) * 10) / 10,
+        cGrams: Math.round((Number(entry.cGrams) || 0) * 10) / 10,
+        fGrams: Math.round((Number(entry.fGrams) || 0) * 10) / 10,
+        fiberGrams: Math.round((Number(entry.fiberGrams) || 0) * 10) / 10,
+        kcalApprox: Math.round(Number(entry.kcalApprox) || 0),
+        portionGuide: `${Math.round(Number(entry.totalGrams) || 0)}g wadarta maaddooyinka${qualityBadge}`,
+        cookingMethod: entry.cookingMethod || 'Lama cayimin',
+        oilAssumption: entry.oilAssumption || '0g saliid lagu daray',
+        sourceSummary: entry.sourceSummary || 'FitPlan Somali Catalog',
+        ingredientRows: Array.isArray(entry.ingredientRows) ? entry.ingredientRows : [],
+        breakdownLines: Array.isArray(entry.breakdownLines) ? entry.breakdownLines : []
+      };
+    }
+
+    function mapCatalogEntryToLegacyMeal(entry) {
+      if (!entry) return null;
+      return {
+        id: String(entry.id || entry.key),
+        key: String(entry.key || entry.id),
+        plateType: entry.plateType || 'rice_chicken',
+        title: entry.title || 'Cunto Soomaali',
+        englishName: entry.englishName || '',
+        desc: entry.englishName || '',
+        isCustomCatalog: true,
+        isEmptySlot: false,
+        dataQualityStatus: entry.dataQualityStatus || 'estimated',
+        catalogStats: buildLegacyMealStatsFromCatalogEntry(entry),
+        warnings: Array.isArray(entry.warnings) ? entry.warnings : []
+      };
+    }
+
+    function buildEmptyCatalogMealPlaceholder(labelSo, mode) {
+      const msg = mode === 'my_food_choice'
+        ? `Waqtigan (${labelSo}) cunto ma aadan dooran — laguma beddelin cunto kale.`
+        : `Doorasho ammaan ah oo ${labelSo} ah laguma helin shuruudahaaga.`;
+      return {
+        id: `empty_${labelSo}`,
+        plateType: 'light_chicken',
+        title: `Lama dooran — ${labelSo}`,
+        desc: msg,
+        isCustomCatalog: true,
+        isEmptySlot: true,
+        dataQualityStatus: 'reference',
+        catalogStats: {
+          found: false,
+          status: 'empty_slot',
+          dataQualityStatus: 'reference',
+          cookedWeightMeasured: false,
+          mainGrams: 0,
+          totalCookedWeightG: 0,
+          totalEstimatedIngredientWeightG: 0,
+          addedOilGrams: 0,
+          pGrams: 0,
+          cGrams: 0,
+          fGrams: 0,
+          fiberGrams: 0,
+          kcalApprox: 0,
+          portionGuide: '0g',
+          cookingMethod: '—',
+          oilAssumption: '0g',
+          sourceSummary: 'Doorashada macmiilka',
+          ingredientRows: [],
+          breakdownLines: [msg]
+        }
+      };
+    }
+
+    function formatCatalogQualitySuffix(stats) {
+      if (!stats) return '';
+      if (stats.dataQualityStatus === 'provisional' || stats.status === 'provisional_measurements_required') {
+        return ' • ku-meel-gaar';
+      }
+      if (stats.dataQualityStatus === 'estimated') return ' • qiyaas';
+      return '';
+    }
+
+    function formatMacroLine(stats) {
+      if (!stats) return '0g P • 0g C • 0g F • 0 kcal';
+      const p = Math.round((Number(stats.pGrams) || 0) * 10) / 10;
+      const c = Math.round((Number(stats.cGrams) || 0) * 10) / 10;
+      const f = Math.round((Number(stats.fGrams) || 0) * 10) / 10;
+      const k = Math.round(Number(stats.kcalApprox) || 0);
+      return `${p}g P • ${c}g C • ${f}g F • ${k} kcal${formatCatalogQualitySuffix(stats)}`;
+    }
+
+    function showFoodCatalogToast(msg) {
+      let el = document.getElementById('fpFoodCatalogToast');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'fpFoodCatalogToast';
+        el.className = 'fixed bottom-4 left-1/2 -translate-x-1/2 z-[90] max-w-[92vw] px-4 py-3 rounded-xl bg-emerald-500 text-[#0F1E2E] font-extrabold text-xs sm:text-sm shadow-2xl transition-opacity duration-300';
+        document.body.appendChild(el);
+      }
+      el.textContent = msg;
+      el.style.opacity = '1';
+      el.style.display = 'block';
+      clearTimeout(window.__fpFoodToastTimer);
+      window.__fpFoodToastTimer = setTimeout(() => {
+        if (el) {
+          el.style.opacity = '0';
+          setTimeout(() => { if (el) el.style.display = 'none'; }, 300);
+        }
+      }, 3600);
+    }
+
+    function openSomaliFoodCatalogModal(initialCategory) {
+      try {
+        if (window.parent && window.parent !== window) {
+          const m = typeof calculateScienceMetrics === 'function' ? calculateScienceMetrics() : null;
+          window.parent.postMessage(
+            {
+              type: 'FITPLAN_OPEN_FOOD_CATALOG',
+              payload: {
+                targetCalories: m ? m.targetCalories : 2000,
+                proteinGrams: m ? m.proteinGrams : 120,
+                carbsGrams: m ? m.carbGrams : 220,
+                fatGrams: m ? m.fatGrams : 65,
+                initialCategory: initialCategory || 'breakfast',
+                dinnerPreference: typeof isHeavyDinnerBlocked === 'function' && isHeavyDinnerBlocked() ? 'light' : 'any',
+                avoidText: state.avoid || ''
+              }
+            },
+            window.location.origin
+          );
+          return;
+        }
+      } catch (_e) {}
+      showFoodCatalogToast('Fadlan bogga FitPlan ku fur browser-ka si aad u isticmaasho liiska buuxa.');
+    }
 
     function parseClientDobParts(day, month, year) {
       const dNum = Number(day);
@@ -1414,9 +1599,9 @@
           cPct: 0.48,
           fPct: 0.22,
           unitType: 'cup',
-          title: 'Digir / Misir / Cambuulo + Hilib / Kalluun + Khudaar',
-          ingredients: ['Digir / Misir / Cambuulo', 'Hilib / Kalluun', 'Khudaar'],
-          desc: 'Qani ku ah borotiinka iyo faybarka dabiiciga ah'
+          title: 'Qamadi Jajaban (Bulgur) + Hilib Geel + Khudaar',
+          ingredients: ['Qamadi jajaban (bulgur)', 'Hilib geel', 'Khudaar & suugo'],
+          desc: 'Qamadi jajaban oo karsan (NOT cambuulo/digir) + hilib geel'
         },
         {
           id: '4',
@@ -1428,9 +1613,9 @@
           cPct: 0.42,
           fPct: 0.22,
           unitType: 'plate',
-          title: 'Khudaar (Baradho/Karooto/Kaabash) + Digaag / Kalluun + Saladh',
-          ingredients: ['Khudaar & suugo/maraq', 'Digaag / Kalluun', 'Saladh'],
-          desc: 'Khudaar badan iyo borotiin nadiif ah oo kalooriyo yar'
+          title: 'Baradho Karsan + Digaag Duban + Khudaar / Saladh',
+          ingredients: ['Baradho karsan', 'Digaag duban', 'Khudaar & saladh'],
+          desc: 'Baradho karsan iyo borotiin nadiif ah oo kalooriyo yar'
         }
       ],
       dinner: [
@@ -1505,9 +1690,9 @@
           cPct: 0.47,
           fPct: 0.22,
           unitType: 'cup',
-          title: 'Digir / Misir / Cambuulo + Hilib / Digaag + Khudaar',
-          ingredients: ['Digir / Misir / Cambuulo', 'Hilib / Digaag', 'Khudaar'],
-          desc: 'Casho nafaqo badan leh'
+          title: 'Qamadi Jajaban (Bulgur) + Hilib Geel + Khudaar',
+          ingredients: ['Qamadi jajaban (bulgur)', 'Hilib geel', 'Khudaar'],
+          desc: 'Casho nafaqo badan oo qamadi jajaban & hilib geel leh (NOT cambuulo)'
         }
       ],
       snacks: [
@@ -2917,6 +3102,11 @@
     };
 
     function getMealGramBreakdown(mealItem, metrics, mealSlot, drinkLabelOverride) {
+      // Single source of truth: exact saved catalog selection (zero silent rescaling or substitution!)
+      if (mealItem && mealItem.isCustomCatalog && mealItem.catalogStats) {
+        return mealItem.catalogStats;
+      }
+
       const hasSnacks = metrics && metrics.hasSnacks;
       const slotShareMap = hasSnacks
         ? { breakfast: 0.25, lunch: 0.35, dinner: 0.25 }
@@ -3054,6 +3244,20 @@
     }
 
     function getSelectedMeals(mealKey) {
+      const snap = getActiveSyncedCatalogSnapshot();
+      if (snap && snap.pools && Object.prototype.hasOwnProperty.call(snap.pools, mealKey)) {
+        const list = Array.isArray(snap.pools[mealKey]) ? snap.pools[mealKey] : [];
+        if (list.length > 0) {
+          return list.map(mapCatalogEntryToLegacyMeal).filter(Boolean);
+        }
+        // In My Food Choice (or when Auto yields no safe option), NEVER silently substitute unrelated fixed meals!
+        if (mealKey === 'breakfast' || mealKey === 'lunch' || mealKey === 'dinner') {
+          const labelMap = { breakfast: 'Quraac', lunch: 'Qado', dinner: 'Casho' };
+          return [buildEmptyCatalogMealPlaceholder(labelMap[mealKey], snap.selectionMode)];
+        }
+        return [];
+      }
+
       const ids = Array.isArray(state[mealKey]) ? state[mealKey] : [];
       let pool = mealDatabase[mealKey] || [];
       if (mealKey === 'dinner' && isHeavyDinnerBlocked()) {
@@ -3546,6 +3750,10 @@
             `;
           }).join('')}
         </div>
+        <button type="button" data-food-cat="${escapeAttr(mealKey)}"
+          class="open-food-catalog-btn w-full mb-3 min-h-[46px] px-4 py-2.5 rounded-2xl bg-navyLight border border-emeraldBrand/50 hover:border-emeraldBrand text-emeraldBrand font-extrabold text-xs sm:text-sm transition flex items-center justify-center gap-2">
+          <span>🔍 Fur Liiska Cuntooyinka Soomaaliga (Raadi &amp; Garaam)</span>
+        </button>
         <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
         <div class="flex gap-3">
           <button type="button" id="btnBack" class="w-1/3 py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
@@ -3644,6 +3852,10 @@
           </div>
         </div>
 
+        <button type="button" data-food-cat="dinner"
+          class="open-food-catalog-btn w-full mb-3 min-h-[46px] px-4 py-2.5 rounded-2xl bg-navyLight border border-emeraldBrand/50 hover:border-emeraldBrand text-emeraldBrand font-extrabold text-xs sm:text-sm transition flex items-center justify-center gap-2">
+          <span>🔍 Fur Liiska Cuntooyinka &amp; Cashooyinka (Fudud / Culus)</span>
+        </button>
         <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
         <div class="flex gap-3">
           <button type="button" id="btnBack" class="w-1/3 py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
@@ -4900,6 +5112,11 @@
       const workoutRows = [];
       let activeWorkoutCounter = 0;
 
+      const snap = getActiveSyncedCatalogSnapshot();
+      const catalogSnacks = snap && snap.pools && Array.isArray(snap.pools.snacks) ? snap.pools.snacks.map(mapCatalogEntryToLegacyMeal).filter(Boolean) : [];
+      const catalogDrinks = snap && snap.pools && Array.isArray(snap.pools.drinks) ? snap.pools.drinks.map(mapCatalogEntryToLegacyMeal).filter(Boolean) : [];
+      const catalogSides = snap && snap.pools && Array.isArray(snap.pools.sides) ? snap.pools.sides.map(mapCatalogEntryToLegacyMeal).filter(Boolean) : [];
+
       for (let day = startDay; day <= endDay; day++) {
         const dayInfo = getScheduleDayInfo(day);
         const bMeal = bPool[(day - 1) % bPool.length];
@@ -4909,6 +5126,38 @@
         const bGrams = getMealGramBreakdown(bMeal, metrics, 'breakfast', primaryDrinkShort);
         const lGrams = getMealGramBreakdown(lMeal, metrics, 'lunch', primaryDrinkShort);
         const dGrams = getMealGramBreakdown(dMeal, metrics, 'dinner', primaryDrinkShort);
+
+        const daySnacks = snap ? catalogSnacks : [];
+        const dayDrinks = snap ? catalogDrinks : [];
+        const daySides = snap ? catalogSides : [];
+
+        const snackStatsSum = daySnacks.reduce((acc, s) => {
+          const st = s.catalogStats || {};
+          return {
+            kcalApprox: acc.kcalApprox + (Number(st.kcalApprox) || 0),
+            pGrams: acc.pGrams + (Number(st.pGrams) || 0),
+            cGrams: acc.cGrams + (Number(st.cGrams) || 0),
+            fGrams: acc.fGrams + (Number(st.fGrams) || 0),
+            fiberGrams: acc.fiberGrams + (Number(st.fiberGrams) || 0)
+          };
+        }, { kcalApprox: 0, pGrams: 0, cGrams: 0, fGrams: 0, fiberGrams: 0 });
+
+        const extrasStatsSum = [...dayDrinks, ...daySides].reduce((acc, s) => {
+          const st = s.catalogStats || {};
+          return {
+            kcalApprox: acc.kcalApprox + (Number(st.kcalApprox) || 0),
+            pGrams: acc.pGrams + (Number(st.pGrams) || 0),
+            cGrams: acc.cGrams + (Number(st.cGrams) || 0),
+            fGrams: acc.fGrams + (Number(st.fGrams) || 0),
+            fiberGrams: acc.fiberGrams + (Number(st.fiberGrams) || 0)
+          };
+        }, { kcalApprox: 0, pGrams: 0, cGrams: 0, fGrams: 0, fiberGrams: 0 });
+
+        const dayTotalKcal = Math.round(bGrams.kcalApprox + lGrams.kcalApprox + dGrams.kcalApprox + snackStatsSum.kcalApprox + extrasStatsSum.kcalApprox);
+        const dayTotalP = Math.round((bGrams.pGrams + lGrams.pGrams + dGrams.pGrams + snackStatsSum.pGrams + extrasStatsSum.pGrams) * 10) / 10;
+        const dayTotalC = Math.round((bGrams.cGrams + lGrams.cGrams + dGrams.cGrams + snackStatsSum.cGrams + extrasStatsSum.cGrams) * 10) / 10;
+        const dayTotalF = Math.round(((bGrams.fGrams || 0) + (lGrams.fGrams || 0) + (dGrams.fGrams || 0) + snackStatsSum.fGrams + extrasStatsSum.fGrams) * 10) / 10;
+        const dayTotalFiber = Math.round(((bGrams.fiberGrams || 0) + (lGrams.fiberGrams || 0) + (dGrams.fiberGrams || 0) + snackStatsSum.fiberGrams + extrasStatsSum.fiberGrams) * 10) / 10;
 
         const isFridayHoliday = dayInfo.isFriday;
         const posInCycle = (day - 1) % 7;
@@ -4920,21 +5169,35 @@
           shortDate: dayInfo.shortDate,
           dateLabel: dayInfo.formattedDate,
           isFridayHoliday,
+          isCatalogSynced: Boolean(snap),
+          selectionMode: snap ? snap.selectionMode : 'legacy',
+          frequency: snap ? snap.frequency : (metrics && metrics.hasSnacks ? 4 : 3),
+          daySlots: snap && Array.isArray(snap.daySlots) ? snap.daySlots : null,
           breakfastMeal: bMeal,
           breakfastPhoto: REAL_FOOD_PHOTOS[bMeal.plateType] || REAL_FOOD_PHOTOS.canjeero_eggs,
           breakfastStats: bGrams,
-          breakfastText: `${bGrams.breakdownLines.join(' • ')} • ${bGrams.pGrams}g P • ${bGrams.kcalApprox} kcal`,
+          breakfastText: `${bGrams.breakdownLines.join(' • ')} • ${formatMacroLine(bGrams)}`,
           breakfastTime: '07:30 – 08:30 AM',
           lunchMeal: lMeal,
           lunchPhoto: REAL_FOOD_PHOTOS[lMeal.plateType] || REAL_FOOD_PHOTOS.rice_chicken,
           lunchStats: lGrams,
-          lunchText: `${lGrams.breakdownLines.join(' • ')} • ${lGrams.pGrams}g P • ${lGrams.kcalApprox} kcal`,
+          lunchText: `${lGrams.breakdownLines.join(' • ')} • ${formatMacroLine(lGrams)}`,
           lunchTime: '01:00 – 02:00 PM',
           dinnerMeal: dMeal,
           dinnerPhoto: REAL_FOOD_PHOTOS[dMeal.plateType] || REAL_FOOD_PHOTOS.light_chicken,
           dinnerStats: dGrams,
-          dinnerText: `${dGrams.breakdownLines.join(' • ')} • ${dGrams.pGrams}g P • ${dGrams.kcalApprox} kcal`,
-          dinnerTime: '07:00 – 08:30 PM'
+          dinnerText: `${dGrams.breakdownLines.join(' • ')} • ${formatMacroLine(dGrams)}`,
+          dinnerTime: '07:00 – 08:30 PM',
+          extraSnacks: daySnacks,
+          extraDrinks: dayDrinks,
+          extraSides: daySides,
+          snackStatsSum,
+          extrasStatsSum,
+          dayTotalKcal,
+          dayTotalP,
+          dayTotalC,
+          dayTotalF,
+          dayTotalFiber
         });
 
         if (isFridayHoliday) {
@@ -4998,24 +5261,52 @@
 
     function computeDailyTrackerSummaryStats(allTrackersMap, m, mealRow, dayNum, totalPlanDays, isFridayHoliday) {
       const tracker = getDayTracker(dayNum);
-      const bStats = (mealRow && mealRow.breakfastStats) ? mealRow.breakfastStats : { kcalApprox: 0, pGrams: 0, cGrams: 0 };
-      const lStats = (mealRow && mealRow.lunchStats) ? mealRow.lunchStats : { kcalApprox: 0, pGrams: 0, cGrams: 0 };
-      const dStats = (mealRow && mealRow.dinnerStats) ? mealRow.dinnerStats : { kcalApprox: 0, pGrams: 0, cGrams: 0 };
+      const bStats = (mealRow && mealRow.breakfastStats) ? mealRow.breakfastStats : { kcalApprox: 0, pGrams: 0, cGrams: 0, fGrams: 0 };
+      const lStats = (mealRow && mealRow.lunchStats) ? mealRow.lunchStats : { kcalApprox: 0, pGrams: 0, cGrams: 0, fGrams: 0 };
+      const dStats = (mealRow && mealRow.dinnerStats) ? mealRow.dinnerStats : { kcalApprox: 0, pGrams: 0, cGrams: 0, fGrams: 0 };
 
-      const snackTotalKcal = (m.hasSnacks ? m.snackDrinkCalories : 0) + (m.hasSupplements ? m.suppCalories : 0);
-      const snackTotalProtein = m.hasSupplements ? m.suppProteinGrams : 0;
+      const customSnackSum = mealRow && mealRow.isCatalogSynced && mealRow.snackStatsSum ? mealRow.snackStatsSum : null;
+      const customExtrasSum = mealRow && mealRow.isCatalogSynced && mealRow.extrasStatsSum ? mealRow.extrasStatsSum : null;
+      const snackTotalKcal = customSnackSum
+        ? Math.round(customSnackSum.kcalApprox + (customExtrasSum ? customExtrasSum.kcalApprox : 0))
+        : (m.hasSnacks ? m.snackDrinkCalories : 0) + (m.hasSupplements ? m.suppCalories : 0);
+      const snackTotalProtein = customSnackSum
+        ? Math.round((customSnackSum.pGrams + (customExtrasSum ? customExtrasSum.pGrams : 0)) * 10) / 10
+        : (m.hasSupplements ? m.suppProteinGrams : 0);
+      const snackTotalCarbs = customSnackSum
+        ? Math.round((customSnackSum.cGrams + (customExtrasSum ? customExtrasSum.cGrams : 0)) * 10) / 10
+        : 0;
+      const snackTotalFat = customSnackSum
+        ? Math.round((customSnackSum.fGrams + (customExtrasSum ? customExtrasSum.fGrams : 0)) * 10) / 10
+        : 0;
 
-      const consumedKcal =
+      const consumedKcal = Math.round(
         (tracker.breakfast ? bStats.kcalApprox : 0) +
         (tracker.lunch ? lStats.kcalApprox : 0) +
         (tracker.dinner ? dStats.kcalApprox : 0) +
-        (tracker.snacks ? snackTotalKcal : 0);
+        (tracker.snacks ? snackTotalKcal : 0)
+      );
 
-      const consumedProtein =
+      const consumedProtein = Math.round((
         (tracker.breakfast ? bStats.pGrams : 0) +
         (tracker.lunch ? lStats.pGrams : 0) +
         (tracker.dinner ? dStats.pGrams : 0) +
-        (tracker.snacks ? snackTotalProtein : 0);
+        (tracker.snacks ? snackTotalProtein : 0)
+      ) * 10) / 10;
+
+      const consumedCarbs = Math.round((
+        (tracker.breakfast ? (bStats.cGrams || 0) : 0) +
+        (tracker.lunch ? (lStats.cGrams || 0) : 0) +
+        (tracker.dinner ? (dStats.cGrams || 0) : 0) +
+        (tracker.snacks ? snackTotalCarbs : 0)
+      ) * 10) / 10;
+
+      const consumedFat = Math.round((
+        (tracker.breakfast ? (bStats.fGrams || 0) : 0) +
+        (tracker.lunch ? (lStats.fGrams || 0) : 0) +
+        (tracker.dinner ? (dStats.fGrams || 0) : 0) +
+        (tracker.snacks ? snackTotalFat : 0)
+      ) * 10) / 10;
 
       const waterLitersDone = Math.round(tracker.waterGlasses * 0.25 * 100) / 100;
       const exDoneArr = Array.isArray(tracker.exerciseDone) ? tracker.exerciseDone : [];
@@ -5055,6 +5346,8 @@
         dStats,
         consumedKcal,
         consumedProtein,
+        consumedCarbs,
+        consumedFat,
         waterLitersDone,
         burnedKcalDone,
         burnTarget,
@@ -5088,19 +5381,31 @@
               : `Waxaad cunaysaa <strong>${m.targetCalories} kcal</strong> (${m.proteinGrams}g Borotiin dhisaya murqaha), tababarkana waxaad ku gubaysaa <strong>-${m.burnGoal} kcal</strong>, biyuhuna waa <strong>${escapeHtmlText(m.waterLiters)}</strong> → Yoolkaaga (<strong>${m.targetWeightKg} KG</strong>) waxaad ku gaaraysaa <strong>${escapeHtmlText(m.estimatedTimelineText)}</strong>!`)));
 
       if (variant === 'pdf') {
+        const snap = getActiveSyncedCatalogSnapshot();
+        const pdfTotalKcal = snap ? Math.round(snap.dailyTotals.kcal) : m.targetCalories;
+        const pdfTotalP = snap ? Math.round(snap.dailyTotals.proteinG * 10) / 10 : m.proteinGrams;
+        const pdfTotalC = snap ? Math.round(snap.dailyTotals.carbsG * 10) / 10 : m.carbGrams;
+        const pdfTotalF = snap ? Math.round(snap.dailyTotals.fatG * 10) / 10 : m.fatGrams;
+        const modeTag = snap
+          ? `${snap.selectionMode === 'automatic' ? 'Otomaatig (Automatic)' : 'Doorashadayda (My Food Choice)'} • ${snap.frequency} waqti/maalin`
+          : `Jadwalka guud • ${m.hasSnacks ? '4 waqti' : '3 waqti'}`;
+        const extrasKcal = snap
+          ? Math.round([...(snap.pools.snacks || []), ...(snap.pools.drinks || []), ...(snap.pools.sides || [])].reduce((s, x) => s + (Number(x.kcalApprox) || 0), 0))
+          : (m.hasSnacks ? m.snackDrinkCalories : 0);
         return `
           <div class="daily-info-pdf-box">
-            <h3>Daily Information — Xogta Maalinlaha Ah (Cunto, Biyo, Cabitaan &amp; Jimicsi)</h3>
+            <h3>Daily Information — Xogta Maalinlaha Ah (${escapeHtmlText(modeTag)})</h3>
             <div class="daily-info-pdf-grid">
-              <div><strong>Quraac:</strong> ${bSampleStats.kcalApprox} kcal (${bSampleStats.pGrams}g P) + ${escapeHtmlText(getPrimaryDrinkShortLabel())}</div>
-              <div><strong>Qado:</strong> ${lSampleStats.kcalApprox} kcal (${lSampleStats.pGrams}g P)</div>
-              <div><strong>Casho:</strong> ${dSampleStats.kcalApprox} kcal (${dSampleStats.pGrams}g P)</div>
-              <div><strong>Kale:</strong> ${escapeHtmlText(snacksLine)}${escapeHtmlText(suppLine)}</div>
-              <div><strong>Wadarta La Cunay:</strong> ${m.targetCalories} kcal • ${m.proteinGrams}g P • ${m.carbGrams}g C • ${m.fatGrams}g F</div>
+              <div><strong>Quraac:</strong> ${escapeHtmlText(formatMacroLine(bSampleStats))}</div>
+              <div><strong>Qado:</strong> ${escapeHtmlText(formatMacroLine(lSampleStats))}</div>
+              <div><strong>Casho:</strong> ${escapeHtmlText(formatMacroLine(dSampleStats))}</div>
+              <div><strong>Snacks / Ku-daris / Cabitaan:</strong> ${snap ? `${extrasKcal} kcal` : escapeHtmlText(snacksLine)}${escapeHtmlText(suppLine)}</div>
+              <div><strong>Wadarta Maalinta (Plan Total):</strong> ${pdfTotalKcal} kcal • ${pdfTotalP}g P • ${pdfTotalC}g C • ${pdfTotalF}g F${snap ? ` (Bartilmaameed: ${m.targetCalories} kcal)` : ''}</div>
               <div><strong>Jimicsiga La Gubay:</strong> -${m.burnGoal} kcal (${escapeHtmlText(durName)} • ${escapeHtmlText(exactRangeStr)} • ${escapeHtmlText(locName)})</div>
               <div><strong>Biyaha &amp; Cabitaannada:</strong> ${escapeHtmlText(m.waterLiters)} (${m.waterGlasses} koob) • ${escapeHtmlText(drinksSummary)}</div>
               <div><strong>Sonkor &amp; Saliid:</strong> Sonkor ${escapeHtmlText(m.sugarLimitShort)} • Saliid ${escapeHtmlText(m.oilLimitShort)}</div>
             </div>
+            ${snap && snap.hasEstimatedOrProvisional ? `<div style="margin-top:5px;font-size:8.4px;color:#92400E;"><strong>Fiiro Tayada Xogta:</strong> Qiyaasaha qaar waa <em>estimated</em> ama <em>provisional</em> (miisaanka karsan ee gudaha weli lama cabbirin).</div>` : ''}
             <div class="daily-info-pdf-conclusion">${goalConclusion}</div>
           </div>
         `;
@@ -5410,8 +5715,19 @@
       const coverRangeShort = `${day1Info.shortDate} – ${dayEndInfo.shortDateWithYear}`;
       const timeRangeOnly = timeSlotLabel.replace(/^[^(]+\(/, '').replace(/\)$/, '').trim() || timeSlotLabel;
 
+      const activeSnap = getActiveSyncedCatalogSnapshot();
       const selectedSnacks = getSelectedMeals('snacks').map(s => s.title);
       const selectedDrinks = getSelectedMeals('drinks').map(d => d.title);
+      const catalogSides = activeSnap && activeSnap.pools && Array.isArray(activeSnap.pools.sides) ? activeSnap.pools.sides : [];
+      const catalogModeBanner = activeSnap
+        ? `<div style="margin-bottom:8px;padding:7px 10px;border-radius:7px;background:#EFF6FF;border:1px solid #93C5FD;font-size:9px;color:#1E3A8A;">
+             <strong>Qorshe La Isku Xiray (Catalog Synced):</strong>
+             ${activeSnap.selectionMode === 'automatic' ? 'Otomaatig (Automatic)' : 'Doorashadayda (My Food Choice)'}
+             &nbsp;•&nbsp; ${activeSnap.frequency} waqti/maalin
+             &nbsp;•&nbsp; Wadarta: <strong>${Math.round(activeSnap.dailyTotals.kcal)} kcal</strong> (${activeSnap.dailyTotals.proteinG}g P • ${activeSnap.dailyTotals.carbsG}g C • ${activeSnap.dailyTotals.fatG}g F • ${activeSnap.dailyTotals.fiberG}g Fiber)
+             ${activeSnap.hasEstimatedOrProvisional ? ' &nbsp;•&nbsp; <em>Waxaa ku jira qiyaas / ku-meel-gaar</em>' : ''}
+           </div>`
+        : '';
 
       const chunkSize = 10;
       const totalChunks = Math.ceil(activePlan.totalDays / chunkSize);
@@ -5433,11 +5749,12 @@
                   <div class="canva-banner-meta">BOGGA ${pageNumStr}</div>
                 </div>
                 <h2 class="canva-banner-title">Jadwal Cuntada</h2>
-                <p class="canva-banner-sub green-sub">Maalmaha ${cData.startDay}–${cData.endDay} &nbsp;•&nbsp; ${escapeHtmlText(cData.dateRangeShort)} &nbsp;•&nbsp; ${escapeHtmlText(goalTitle)}</p>
+                <p class="canva-banner-sub green-sub">Maalmaha ${cData.startDay}–${cData.endDay} &nbsp;•&nbsp; ${escapeHtmlText(cData.dateRangeShort)} &nbsp;•&nbsp; ${escapeHtmlText(goalTitle)}${activeSnap ? ` &nbsp;•&nbsp; ${activeSnap.selectionMode === 'automatic' ? 'Otomaatig' : 'Doorashadayda'} (${activeSnap.frequency} waqti)` : ''}</p>
               </div>
             </div>
 
             <div class="canva-body">
+              ${catalogModeBanner}
               <div class="canva-table-head food-head">
                 <div class="col-day">Maalin &amp; Taariikh</div>
                 <div class="col-meal">Quraac &nbsp;•&nbsp; 07:30–08:30 AM</div>
@@ -5451,6 +5768,8 @@
                     <div class="col-day">
                       <div class="day-bold">${escapeHtmlText(r.weekdayName)}</div>
                       <div class="day-date">${escapeHtmlText(r.shortDate)}</div>
+                      <div style="font-size:8px;color:#059669;font-weight:800;margin-top:3px;">${r.dayTotalKcal} kcal</div>
+                      <div style="font-size:7.4px;color:#475569;">${r.dayTotalP}P·${r.dayTotalC}C·${r.dayTotalF}F</div>
                     </div>
                     <div class="col-meal meal-cell">
                       <span class="mobile-slot-tag tag-green">Quraac • 07:30–08:30 AM</span>
@@ -5459,7 +5778,7 @@
                         <div class="cell-title">${escapeHtmlText(r.breakfastMeal.title)}</div>
                       </div>
                       <div class="cell-sublines">${r.breakfastStats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}</div>
-                      <div class="cell-kcal green-kcal">${r.breakfastStats.pGrams}g P • ${r.breakfastStats.cGrams}g C • ${r.breakfastStats.kcalApprox} kcal</div>
+                      <div class="cell-kcal green-kcal">${escapeHtmlText(formatMacroLine(r.breakfastStats))}</div>
                     </div>
                     <div class="col-meal meal-cell">
                       <span class="mobile-slot-tag tag-green">Qado • 01:00–02:00 PM</span>
@@ -5468,7 +5787,7 @@
                         <div class="cell-title">${escapeHtmlText(r.lunchMeal.title)}</div>
                       </div>
                       <div class="cell-sublines">${r.lunchStats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}</div>
-                      <div class="cell-kcal green-kcal">${r.lunchStats.pGrams}g P • ${r.lunchStats.cGrams}g C • ${r.lunchStats.kcalApprox} kcal</div>
+                      <div class="cell-kcal green-kcal">${escapeHtmlText(formatMacroLine(r.lunchStats))}</div>
                     </div>
                     <div class="col-meal meal-cell">
                       <span class="mobile-slot-tag tag-green">Casho • 07:00–08:30 PM</span>
@@ -5477,8 +5796,18 @@
                         <div class="cell-title">${escapeHtmlText(r.dinnerMeal.title)}</div>
                       </div>
                       <div class="cell-sublines">${r.dinnerStats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}</div>
-                      <div class="cell-kcal green-kcal">${r.dinnerStats.pGrams}g P • ${r.dinnerStats.cGrams}g C • ${r.dinnerStats.kcalApprox} kcal</div>
+                      <div class="cell-kcal green-kcal">${escapeHtmlText(formatMacroLine(r.dinnerStats))}</div>
                     </div>
+                    ${(r.extraSnacks && r.extraSnacks.length) || (r.extraDrinks && r.extraDrinks.length) || (r.extraSides && r.extraSides.length) ? `
+                      <div style="grid-column: 1 / -1; margin-top:4px; padding-top:4px; border-top:1px dashed #CBD5E1; font-size:8px; color:#334155;">
+                        ${[
+                          r.extraSnacks && r.extraSnacks.length ? `<strong>Snacks:</strong> ${escapeHtmlText(r.extraSnacks.map(x => `${x.title} (${x.catalogStats.totalCookedWeightG}g · ${formatMacroLine(x.catalogStats)})`).join(' • '))}` : '',
+                          r.extraDrinks && r.extraDrinks.length ? `<strong>Cabitaan:</strong> ${escapeHtmlText(r.extraDrinks.map(x => `${x.title} (${x.catalogStats.totalCookedWeightG}g · ${x.catalogStats.kcalApprox} kcal)`).join(' • '))}` : '',
+                          r.extraSides && r.extraSides.length ? `<strong>Ku-daris:</strong> ${escapeHtmlText(r.extraSides.map(x => `${x.title} (${x.catalogStats.totalCookedWeightG}g · ${x.catalogStats.kcalApprox} kcal)`).join(' • '))}` : '',
+                          `<strong>Wadarta Maalinta:</strong> ${r.dayTotalKcal} kcal (${r.dayTotalP}g P • ${r.dayTotalC}g C • ${r.dayTotalF}g F)`
+                        ].filter(Boolean).join(' &nbsp;•&nbsp; ')}
+                      </div>
+                    ` : ''}
                   </div>
                 `).join('')}
               </div>
@@ -5493,7 +5822,7 @@
 
             <div class="canva-footer">
               <span class="footer-brand green-brand">FitPlan</span>
-              <span class="footer-right">Snacks (${m.snackDrinkCalories} kcal)${m.hasSupplements ? ` • Supplements: ${m.suppTotalGrams}g/maalin` : ''}: ${escapeHtmlText(selectedSnacks.join(', '))} &nbsp;•&nbsp; ${escapeHtmlText(selectedDrinks.join(', '))}</span>
+              <span class="footer-right">Snacks (${activeSnap ? Math.round((activeSnap.pools.snacks || []).reduce((s, x) => s + (Number(x.kcalApprox) || 0), 0)) : m.snackDrinkCalories} kcal)${m.hasSupplements ? ` • Supplements: ${m.suppTotalGrams}g/maalin` : ''}: ${escapeHtmlText(selectedSnacks.join(', ') || '—')} &nbsp;•&nbsp; ${escapeHtmlText(selectedDrinks.join(', ') || '—')}${catalogSides.length ? ` &nbsp;•&nbsp; Ku-daris: ${escapeHtmlText(catalogSides.map(x => `${x.title} (${x.totalGrams}g)`).join(', '))}` : ''}</span>
             </div>
           </section>
         `;
@@ -7253,11 +7582,17 @@
                               ${mCol.stats.breakdownLines.map(ln => `<div>• ${escapeHtmlText(ln)}</div>`).join('')}
                             </div>
                             <div class="text-xs md:text-[11px] font-extrabold text-[#059669] tabular-nums">
-                              ${mCol.stats.pGrams}g P • ${mCol.stats.cGrams}g C • ${mCol.stats.kcalApprox} kcal
+                              ${escapeHtmlText(formatMacroLine(mCol.stats))}
                             </div>
                           </div>
                         `).join('')}
                       </div>
+                      ${r.isCatalogSynced ? `
+                        <div class="mt-2 pt-2 border-t border-dashed border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 tabular-nums">
+                          <span><strong>${r.selectionMode === 'automatic' ? 'Otomaatig' : 'Doorashadayda'}</strong> · ${r.frequency} waqti</span>
+                          <span class="font-extrabold text-[#13202E]">Wadarta Maalinta: ${r.dayTotalKcal} kcal • ${r.dayTotalP}g P • ${r.dayTotalC}g C • ${r.dayTotalF}g F</span>
+                        </div>
+                      ` : ''}
                     </div>
                   `).join('')}
                 </div>
@@ -7573,6 +7908,15 @@
             </div>
           </section>
 
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2 px-1">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+              Cuntooyinka Maanta${activeMealRow.isCatalogSynced ? ` · ${activeMealRow.selectionMode === 'automatic' ? 'Otomaatig' : 'Doorashadayda'} (${activeMealRow.frequency} waqti · ${activeMealRow.dayTotalKcal} kcal)` : ''}
+            </div>
+            <button type="button" data-food-cat="breakfast"
+              class="open-food-catalog-btn min-h-[40px] px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:border-[#059669] text-[#13202E] font-extrabold text-xs transition whitespace-nowrap">
+              Raadi &amp; Beddel Cunto →
+            </button>
+          </div>
           <div class="space-y-4">
             ${[
               {
@@ -7582,7 +7926,7 @@
                 title: activeMealRow.breakfastMeal.title,
                 photo: activeMealRow.breakfastPhoto,
                 lines: activeMealRow.breakfastStats.breakdownLines,
-                statsLine: `${activeMealRow.breakfastStats.pGrams}g Borotiin • ${activeMealRow.breakfastStats.cGrams}g Carbs • ${activeMealRow.breakfastStats.kcalApprox} kcal`,
+                statsLine: formatMacroLine(activeMealRow.breakfastStats),
                 done: dayTracker.breakfast
               },
               {
@@ -7592,7 +7936,7 @@
                 title: activeMealRow.lunchMeal.title,
                 photo: activeMealRow.lunchPhoto,
                 lines: activeMealRow.lunchStats.breakdownLines,
-                statsLine: `${activeMealRow.lunchStats.pGrams}g Borotiin • ${activeMealRow.lunchStats.cGrams}g Carbs • ${activeMealRow.lunchStats.kcalApprox} kcal`,
+                statsLine: formatMacroLine(activeMealRow.lunchStats),
                 done: dayTracker.lunch
               },
               {
@@ -7602,7 +7946,7 @@
                 title: activeMealRow.dinnerMeal.title,
                 photo: activeMealRow.dinnerPhoto,
                 lines: activeMealRow.dinnerStats.breakdownLines,
-                statsLine: `${activeMealRow.dinnerStats.pGrams}g Borotiin • ${activeMealRow.dinnerStats.cGrams}g Carbs • ${activeMealRow.dinnerStats.kcalApprox} kcal`,
+                statsLine: formatMacroLine(activeMealRow.dinnerStats),
                 done: dayTracker.dinner
               }
             ].map(item => `
@@ -7640,6 +7984,20 @@
                 </div>
               </article>
             `).join('')}
+
+            ${activeMealRow.isCatalogSynced && ((activeMealRow.extraSnacks && activeMealRow.extraSnacks.length) || (activeMealRow.extraDrinks && activeMealRow.extraDrinks.length) || (activeMealRow.extraSides && activeMealRow.extraSides.length)) ? `
+              <article class="rounded-2xl border border-slate-200 bg-slate-50/90 p-4 sm:p-5 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="text-xs font-extrabold uppercase tracking-wider text-slate-700">Snacks, Cabitaanno &amp; Ku-daris</div>
+                  <div class="text-xs font-extrabold text-[#059669] tabular-nums">Wadarta Maalinta: ${activeMealRow.dayTotalKcal} kcal (${activeMealRow.dayTotalP}g P · ${activeMealRow.dayTotalC}g C · ${activeMealRow.dayTotalF}g F)</div>
+                </div>
+                <div class="space-y-1 text-xs sm:text-[13px] text-slate-700">
+                  ${activeMealRow.extraSnacks && activeMealRow.extraSnacks.length ? `<div><strong>Snacks:</strong> ${escapeHtmlText(activeMealRow.extraSnacks.map(x => `${x.title} (${x.catalogStats.totalCookedWeightG}g · ${formatMacroLine(x.catalogStats)})`).join(' • '))}</div>` : ''}
+                  ${activeMealRow.extraDrinks && activeMealRow.extraDrinks.length ? `<div><strong>Cabitaan:</strong> ${escapeHtmlText(activeMealRow.extraDrinks.map(x => `${x.title} (${x.catalogStats.totalCookedWeightG}g · ${formatMacroLine(x.catalogStats)})`).join(' • '))}</div>` : ''}
+                  ${activeMealRow.extraSides && activeMealRow.extraSides.length ? `<div><strong>Ku-daris:</strong> ${escapeHtmlText(activeMealRow.extraSides.map(x => `${x.title} (${x.catalogStats.totalCookedWeightG}g · ${formatMacroLine(x.catalogStats)})`).join(' • '))}</div>` : ''}
+                </div>
+              </article>
+            ` : ''}
 
             <article class="rounded-2xl border p-5 sm:p-6 shadow-sm transition space-y-4 ${
               dayTracker.workout
@@ -7937,13 +8295,25 @@
               <div>
                 <div class="text-sm font-extrabold text-[#13202E]">Buuggaaga Sida App &amp; PDF U Adeegso</div>
                 <p class="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                  Telefoonkaaga waxaa loo diyaariyey PDF qaabka telefoonka ah (Mobile-First Cards) si uu u weynaado una fududaado akhrisku, ama qaabka A4 kombiyuutarka.
+                  Telefoonkaaga waxaa loo diyaariyey PDF qaabka telefoonka ah (Mobile-First Cards) si uu u weynaado una fududaado akhrisku, ama qaabka A4 kombiyuutarka — si offline ah ayuuna u shaqaynayaa.
                 </p>
+                ${(() => {
+                  const _snap = getActiveSyncedCatalogSnapshot();
+                  return _snap
+                    ? `<div class="mt-1.5 text-[11px] font-bold text-[#059669] tabular-nums">✓ PDF-ku wuxuu isticmaalayaa qorshahaaga: ${_snap.selectionMode === 'automatic' ? 'Otomaatig' : 'Doorashadayda'} • ${_snap.frequency} waqti • ${Math.round(_snap.dailyTotals.kcal)} kcal (${_snap.dailyTotals.proteinG}g P • ${_snap.dailyTotals.carbsG}g C • ${_snap.dailyTotals.fatG}g F)</div>`
+                    : `<div class="mt-1.5 text-[11px] font-semibold text-slate-500">Isticmaal liiska cuntooyinka si aad PDF-ka ugu xirto cuntooyinkaaga &amp; garaamkaaga.</div>`;
+                })()}
               </div>
-              <button type="button" id="btnInstallPwaBook"
-                class="${pwaBridgeState.isInstalled ? 'hidden ' : ''}min-h-[44px] py-2.5 px-4 rounded-xl bg-[#059669] hover:bg-emerald-700 text-white font-extrabold text-xs transition whitespace-nowrap shrink-0 shadow-sm">
-                📲 Ku Dar Shaashadda (App)
-              </button>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button type="button" data-food-cat="breakfast"
+                  class="open-food-catalog-btn min-h-[44px] py-2 px-3 rounded-xl bg-white border border-slate-300 hover:border-[#059669] text-[#13202E] font-extrabold text-xs transition whitespace-nowrap">
+                  Beddel Cuntooyinka
+                </button>
+                <button type="button" id="btnInstallPwaBook"
+                  class="${pwaBridgeState.isInstalled ? 'hidden ' : ''}min-h-[44px] py-2.5 px-4 rounded-xl bg-[#059669] hover:bg-emerald-700 text-white font-extrabold text-xs transition whitespace-nowrap shadow-sm">
+                  📲 Ku Dar Shaashadda (App)
+                </button>
+              </div>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -9007,6 +9377,13 @@
           state.activeExerciseModalTab = '2d';
           state.modalTimerPresetSec = 30;
           render();
+        });
+      });
+
+      document.querySelectorAll('.open-food-catalog-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const cat = btn.getAttribute('data-food-cat') || 'breakfast';
+          openSomaliFoodCatalogModal(cat);
         });
       });
 

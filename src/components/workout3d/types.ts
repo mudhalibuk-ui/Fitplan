@@ -233,6 +233,33 @@ export const MUSCLE_SOMALI_DETAILS: Record<
 // genuine GLB/GLTF/FBX/MP4/WEBM assets are bundled yet.)
 // ---------------------------------------------------------------------------
 
+export const ALL_EXERCISE_POSE_KEYS: ExercisePoseKey[] = [
+  'pushup',
+  'chestpress',
+  'shoulderpress',
+  'dip',
+  'pulldown',
+  'row',
+  'curl',
+  'lateral',
+  'squat',
+  'legpress',
+  'lunge',
+  'hinge',
+  'calfraise',
+  'plank',
+  'bridge',
+  'birddog',
+  'deadbug',
+  'sidelying',
+  'bike',
+  'walk',
+  'stretch',
+  'breathing',
+  'catcow',
+  'twist',
+];
+
 export type ExerciseMediaType =
   | 'glb'
   | 'gltf'
@@ -241,7 +268,39 @@ export type ExerciseMediaType =
   | 'video_webm'
   | 'placeholder_2frame_jpg';
 
+export type SupportedExternalMediaType = Exclude<ExerciseMediaType, 'placeholder_2frame_jpg'>;
+
+export const SUPPORTED_EXTERNAL_MEDIA_TYPES: ReadonlySet<string> = new Set<SupportedExternalMediaType>([
+  'glb',
+  'gltf',
+  'fbx',
+  'video_mp4',
+  'video_webm',
+]);
+
 export type TrainerModelType = 'male_modest' | 'female_hijab_modest';
+
+export type AssetValidationStatus =
+  | 'validated'
+  | 'unverified'
+  | 'pending_review'
+  | 'rejected';
+
+export interface AssetLicenseMetadata {
+  source: string;
+  licenseType: string;
+  ownerOrCreator: string;
+  commercialUseAllowed: boolean;
+  attributionRequired: boolean;
+  verifiedDate?: string;
+}
+
+export interface MaleModestySpec {
+  modestAthleticClothing: true;
+  fullBodySportswear: true;
+  anatomicalMuscleOverlayMode: 'clothing_red_highlight';
+  noExposedSkinMuscleMesh: true;
+}
 
 export interface FemaleModestySpec {
   hijabRequired: true;
@@ -251,21 +310,12 @@ export interface FemaleModestySpec {
   noExposedSkinMuscleMesh: true;
 }
 
-export interface Exercise3DAssetSpec {
-  poseKey: ExercisePoseKey;
-  trainerType: TrainerModelType;
-  mediaType: ExerciseMediaType;
-  assetStatus: 'ready' | 'pending_external_asset';
-  primaryAssetUrl: string;
-  secondaryAssetUrl?: string;
-  posterUrl?: string;
-  silent: true;
-  noNarration: true;
-  noEmbeddedText: true;
-  muscleOverlayMode: 'clothing_red_highlight';
-  femaleModestySpec?: FemaleModestySpec;
-  noticeSo: string;
-}
+export const MALE_MODESTY_STANDARD: MaleModestySpec = {
+  modestAthleticClothing: true,
+  fullBodySportswear: true,
+  anatomicalMuscleOverlayMode: 'clothing_red_highlight',
+  noExposedSkinMuscleMesh: true,
+};
 
 export const FEMALE_MODESTY_STANDARD: FemaleModestySpec = {
   hijabRequired: true,
@@ -275,46 +325,175 @@ export const FEMALE_MODESTY_STANDARD: FemaleModestySpec = {
   noExposedSkinMuscleMesh: true,
 };
 
-// Registry for future real 3D/video assets (empty until genuine assets are delivered & verified)
-const EXTERNAL_3D_ASSET_REGISTRY: Partial<
-  Record<
-    `${ExercisePoseKey}:${TrainerModelType}`,
-    {
-      mediaType: Exclude<ExerciseMediaType, 'placeholder_2frame_jpg'>;
-      url: string;
-      posterUrl?: string;
+export interface External3DAssetEntry {
+  poseKey: ExercisePoseKey;
+  trainerType: TrainerModelType;
+  mediaType: SupportedExternalMediaType;
+  url: string;
+  animationClipName?: string;
+  posterUrl?: string;
+  assetVersion: string;
+  targetMuscleGroups: MuscleGroupKey[];
+  validationStatus: AssetValidationStatus;
+  license: AssetLicenseMetadata;
+  rigStandard?: string;
+  clothingRedHighlightVerified?: boolean;
+  notes?: string;
+}
+
+export type ExternalAssetRegistryMap = Partial<
+  Record<`${ExercisePoseKey}:${TrainerModelType}`, External3DAssetEntry>
+>;
+
+export interface Exercise3DAssetSpec {
+  poseKey: ExercisePoseKey;
+  trainerType: TrainerModelType;
+  mediaType: ExerciseMediaType;
+  assetStatus: 'ready' | 'pending_external_asset';
+  validationStatus: AssetValidationStatus | 'missing';
+  primaryAssetUrl: string;
+  secondaryAssetUrl?: string;
+  animationClipName?: string;
+  posterUrl?: string;
+  assetVersion?: string;
+  targetMuscleGroups: MuscleGroupKey[];
+  license?: AssetLicenseMetadata;
+  rigStandard?: string;
+  silent: true;
+  noNarration: true;
+  noEmbeddedText: true;
+  muscleOverlayMode: 'clothing_red_highlight';
+  maleModestySpec?: MaleModestySpec;
+  femaleModestySpec?: FemaleModestySpec;
+  validationIssues: string[];
+  noticeSo: string;
+}
+
+export const POSE_DEFAULT_MUSCLE_GROUPS: Record<ExercisePoseKey, MuscleGroupKey[]> = {
+  pushup: ['chest', 'shoulders', 'arms', 'core'],
+  chestpress: ['chest', 'shoulders', 'arms'],
+  shoulderpress: ['shoulders', 'arms', 'core'],
+  dip: ['arms', 'chest', 'shoulders'],
+  pulldown: ['back', 'arms'],
+  row: ['back', 'arms', 'shoulders'],
+  curl: ['arms'],
+  lateral: ['shoulders'],
+  squat: ['quads', 'glutes', 'legs', 'core'],
+  legpress: ['quads', 'glutes', 'legs'],
+  lunge: ['quads', 'glutes', 'legs', 'core'],
+  hinge: ['glutes', 'back', 'legs'],
+  calfraise: ['calves', 'legs'],
+  plank: ['core', 'shoulders'],
+  bridge: ['glutes', 'back', 'core'],
+  birddog: ['core', 'back', 'glutes'],
+  deadbug: ['core'],
+  sidelying: ['glutes', 'legs'],
+  bike: ['quads', 'calves', 'legs'],
+  walk: ['legs', 'calves'],
+  stretch: ['back', 'legs', 'shoulders'],
+  breathing: ['core'],
+  catcow: ['back', 'core'],
+  twist: ['core', 'back'],
+};
+
+// Production registry for genuine, verified 3D/video exercise assets.
+// MUST remain empty until real assets are delivered, licensed, modesty-checked, and verified.
+export const EXTERNAL_3D_ASSET_REGISTRY: ExternalAssetRegistryMap = {};
+
+export function is3DModelFormat(
+  mediaType: ExerciseMediaType,
+): mediaType is 'glb' | 'gltf' | 'fbx' {
+  return mediaType === 'glb' || mediaType === 'gltf' || mediaType === 'fbx';
+}
+
+export function isVideoFormat(
+  mediaType: ExerciseMediaType,
+): mediaType is 'video_mp4' | 'video_webm' {
+  return mediaType === 'video_mp4' || mediaType === 'video_webm';
+}
+
+export function validateExternalAssetEntry(
+  entry: External3DAssetEntry | undefined | null,
+): { isReady: boolean; issues: string[] } {
+  const issues: string[] = [];
+  if (!entry) {
+    return { isReady: false, issues: ['No external asset entry registered.'] };
+  }
+  if (!SUPPORTED_EXTERNAL_MEDIA_TYPES.has(entry.mediaType)) {
+    issues.push(`Unsupported media format: ${String(entry.mediaType)}.`);
+  }
+  if (!entry.url || !entry.url.trim()) {
+    issues.push('Asset URL is missing.');
+  }
+  if (entry.url && /\.(jpe?g|png|webp|gif)(?:$|\?)/i.test(entry.url.trim())) {
+    issues.push('Static image file cannot be registered as a 3D/video asset.');
+  }
+  if (!entry.assetVersion || !entry.assetVersion.trim()) {
+    issues.push('Asset version is required.');
+  }
+  if (!Array.isArray(entry.targetMuscleGroups) || entry.targetMuscleGroups.length === 0) {
+    issues.push('At least one target muscle group must be declared.');
+  }
+  if (entry.validationStatus !== 'validated') {
+    issues.push(`Asset validationStatus is "${entry.validationStatus}" (must be "validated").`);
+  }
+  if (!entry.license || !entry.license.source.trim() || !entry.license.licenseType.trim() || !entry.license.ownerOrCreator.trim()) {
+    issues.push('Complete license/ownership metadata is required.');
+  } else if (!entry.license.commercialUseAllowed) {
+    issues.push('License does not explicitly allow commercial use.');
+  }
+  if (is3DModelFormat(entry.mediaType)) {
+    if (!entry.animationClipName || !entry.animationClipName.trim()) {
+      issues.push('3D model entry must specify an animationClipName.');
     }
-  >
-> = {};
+    if (entry.clothingRedHighlightVerified !== true) {
+      issues.push('Clothing-only red muscle overlay has not been verified.');
+    }
+  }
+  return { isReady: issues.length === 0, issues };
+}
 
 export function getExerciseAssetManifest(
   poseKey: string,
   gender: AthleteGender = 'rag',
+  registry: ExternalAssetRegistryMap = EXTERNAL_3D_ASSET_REGISTRY,
 ): Exercise3DAssetSpec {
   const clean = String(poseKey || '').trim().toLowerCase() as ExercisePoseKey;
   const resolvedKey: ExercisePoseKey = EXERCISE_FRAME_SPECS[clean] ? clean : 'stretch';
   const trainerType: TrainerModelType =
     gender === 'dumar' ? 'female_hijab_modest' : 'male_modest';
   const frameSpec = EXERCISE_FRAME_SPECS[resolvedKey];
-  const external = EXTERNAL_3D_ASSET_REGISTRY[`${resolvedKey}:${trainerType}`];
+  const external = registry[`${resolvedKey}:${trainerType}`];
+  const validation = validateExternalAssetEntry(external);
+  const modestyProps =
+    trainerType === 'female_hijab_modest'
+      ? { femaleModestySpec: FEMALE_MODESTY_STANDARD }
+      : { maleModestySpec: MALE_MODESTY_STANDARD };
 
-  if (external) {
+  if (external && validation.isReady) {
     return {
       poseKey: resolvedKey,
       trainerType,
       mediaType: external.mediaType,
       assetStatus: 'ready',
-      primaryAssetUrl: external.url,
+      validationStatus: external.validationStatus,
+      primaryAssetUrl: external.url.trim(),
+      animationClipName: external.animationClipName,
       posterUrl: external.posterUrl || frameSpec.frames[0],
+      assetVersion: external.assetVersion,
+      targetMuscleGroups: external.targetMuscleGroups,
+      license: external.license,
+      rigStandard: external.rigStandard,
       silent: true,
       noNarration: true,
       noEmbeddedText: true,
       muscleOverlayMode: 'clothing_red_highlight',
-      ...(trainerType === 'female_hijab_modest' ? { femaleModestySpec: FEMALE_MODESTY_STANDARD } : {}),
+      ...modestyProps,
+      validationIssues: [],
       noticeSo:
         trainerType === 'female_hijab_modest'
-          ? 'Tababare dumar xijaaban oo dharka dushooda murqaha laga iftiiminayo (aamusnaan / bilaa cod).'
-          : 'Tababare rag asturan oo dharka dushooda murqaha laga iftiiminayo (aamusnaan / bilaa cod).',
+          ? `Tababare dumar xijaaban — ${external.mediaType.toUpperCase()} la xaqiijiyay (bilaa cod, murqaha dharka dushooda).`
+          : `Tababare rag asturan — ${external.mediaType.toUpperCase()} la xaqiijiyay (bilaa cod, murqaha dharka dushooda).`,
     };
   }
 
@@ -323,16 +502,64 @@ export function getExerciseAssetManifest(
     trainerType,
     mediaType: 'placeholder_2frame_jpg',
     assetStatus: 'pending_external_asset',
+    validationStatus: external ? external.validationStatus : 'missing',
     primaryAssetUrl: frameSpec.frames[0],
     secondaryAssetUrl: frameSpec.frames[1],
     posterUrl: frameSpec.frames[0],
+    targetMuscleGroups: external?.targetMuscleGroups?.length
+      ? external.targetMuscleGroups
+      : POSE_DEFAULT_MUSCLE_GROUPS[resolvedKey],
+    ...(external?.license ? { license: external.license } : {}),
+    ...(external?.assetVersion ? { assetVersion: external.assetVersion } : {}),
+    ...(external?.rigStandard ? { rigStandard: external.rigStandard } : {}),
     silent: true,
     noNarration: true,
     noEmbeddedText: true,
     muscleOverlayMode: 'clothing_red_highlight',
-    ...(trainerType === 'female_hijab_modest' ? { femaleModestySpec: FEMALE_MODESTY_STANDARD } : {}),
+    ...modestyProps,
+    validationIssues: validation.issues,
     noticeSo:
-      'Sawirro Ku-Meel-Gaar ah (2-Sawir JPG) — Faylasha 3D dhabta ah (GLB/GLTF/FBX/MP4) weli lama soo gelin; loop-ka sawirradani ma aha 3D animation.',
+      'Sawirro Ku-Meel-Gaar ah (2-Sawir JPG) — Faylasha 3D dhabta ah (GLB/GLTF/FBX/MP4) weli lama soo gelin ama lama xaqiijin; loop-ka sawirradani ma aha 3D animation.',
   };
 }
+
+export function buildComplete24ExerciseManifest(
+  registry: ExternalAssetRegistryMap = EXTERNAL_3D_ASSET_REGISTRY,
+): {
+  totalPoseKeys: number;
+  totalSlots: number;
+  readyCount: number;
+  pendingCount: number;
+  maleReadyCount: number;
+  femaleReadyCount: number;
+  entries: Exercise3DAssetSpec[];
+} {
+  const entries: Exercise3DAssetSpec[] = [];
+  let readyCount = 0;
+  let maleReadyCount = 0;
+  let femaleReadyCount = 0;
+
+  for (const poseKey of ALL_EXERCISE_POSE_KEYS) {
+    for (const gender of ['rag', 'dumar'] as AthleteGender[]) {
+      const spec = getExerciseAssetManifest(poseKey, gender, registry);
+      entries.push(spec);
+      if (spec.assetStatus === 'ready') {
+        readyCount += 1;
+        if (gender === 'rag') maleReadyCount += 1;
+        else femaleReadyCount += 1;
+      }
+    }
+  }
+
+  return {
+    totalPoseKeys: ALL_EXERCISE_POSE_KEYS.length,
+    totalSlots: entries.length,
+    readyCount,
+    pendingCount: entries.length - readyCount,
+    maleReadyCount,
+    femaleReadyCount,
+    entries,
+  };
+}
+
 

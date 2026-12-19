@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import vm from 'node:vm';
 import type { AddressInfo } from 'node:net';
 
 import {
@@ -42,7 +43,27 @@ import {
   sanitizeWhatsappNumber,
   isWhatsappSupportConfigured,
   buildSafeWhatsAppSupportUrl,
+  FOOD_ADDON_IDS,
+  FOOD_CATALOG_CATEGORIES,
+  searchSomaliCatalog,
+  calculateFoodPortionNutrition,
+  calculateRecipeNutritionFromGrams,
+  calculateDailyFoodSelectionTotals,
+  evaluateFoodItemSafety,
+  buildAutomaticMealPlan,
+  buildSyncedMealPlanFromCatalog,
 } from '../src/lib/fitplanDomain';
+import {
+  ALL_EXERCISE_POSE_KEYS,
+  EXTERNAL_3D_ASSET_REGISTRY,
+  FEMALE_MODESTY_STANDARD,
+  MALE_MODESTY_STANDARD,
+  buildComplete24ExerciseManifest,
+  getExerciseAssetManifest,
+  validateExternalAssetEntry,
+  type External3DAssetEntry,
+  type ExternalAssetRegistryMap,
+} from '../src/components/workout3d/types';
 
 // ---------------------------------------------------------------------------
 // 1. UNIT TESTS: ADULT-ONLY (18+) STRICT VALIDATION & CLINICAL SCREENING
@@ -1255,3 +1276,996 @@ describe('FitPlan Domain Layer: Goals, Female Pathways, Safety Gate, Somali Food
     assert.ok(!url.includes('ps_superSecretToken123'));
   });
 });
+
+// ---------------------------------------------------------------------------
+// 6. UNIT TESTS: 3D EXERCISE ASSET MANIFEST, VALIDATION & FALLBACK CONTRACT
+// ---------------------------------------------------------------------------
+
+describe('3D Exercise Asset Registry, 24-Pose Manifest & Strict Validation', () => {
+  const expectedPoseKeys = [
+    'pushup',
+    'chestpress',
+    'shoulderpress',
+    'dip',
+    'pulldown',
+    'row',
+    'curl',
+    'lateral',
+    'squat',
+    'legpress',
+    'lunge',
+    'hinge',
+    'calfraise',
+    'plank',
+    'bridge',
+    'birddog',
+    'deadbug',
+    'sidelying',
+    'bike',
+    'walk',
+    'stretch',
+    'breathing',
+    'catcow',
+    'twist',
+  ];
+
+  const validBaseLicense = {
+    source: 'Test Studio Contract #001',
+    licenseType: 'Commercial Exclusive',
+    ownerOrCreator: 'FitPlan Test Suite',
+    commercialUseAllowed: true,
+    attributionRequired: false,
+    verifiedDate: '2026-12-19',
+  };
+
+  it('preserves all 24 pose keys, generates 48 slots, and keeps production registry honestly empty', () => {
+    assert.deepEqual(ALL_EXERCISE_POSE_KEYS, expectedPoseKeys);
+    assert.equal(Object.keys(EXTERNAL_3D_ASSET_REGISTRY).length, 0);
+
+    const manifest = buildComplete24ExerciseManifest();
+    assert.equal(manifest.totalPoseKeys, 24);
+    assert.equal(manifest.totalSlots, 48);
+    assert.equal(manifest.readyCount, 0);
+    assert.equal(manifest.pendingCount, 48);
+    assert.equal(manifest.maleReadyCount, 0);
+    assert.equal(manifest.femaleReadyCount, 0);
+
+    for (const entry of manifest.entries) {
+      assert.equal(entry.assetStatus, 'pending_external_asset');
+      assert.equal(entry.mediaType, 'placeholder_2frame_jpg');
+      assert.equal(entry.validationStatus, 'missing');
+      assert.equal(entry.silent, true);
+      assert.equal(entry.noNarration, true);
+      assert.equal(entry.noEmbeddedText, true);
+      assert.equal(entry.muscleOverlayMode, 'clothing_red_highlight');
+      assert.ok(entry.targetMuscleGroups.length > 0);
+      assert.ok(entry.primaryAssetUrl.endsWith('.jpg'));
+      assert.ok(entry.secondaryAssetUrl && entry.secondaryAssetUrl.endsWith('.jpg'));
+      if (entry.trainerType === 'female_hijab_modest') {
+        assert.deepEqual(entry.femaleModestySpec, FEMALE_MODESTY_STANDARD);
+      } else {
+        assert.deepEqual(entry.maleModestySpec, MALE_MODESTY_STANDARD);
+      }
+    }
+  });
+
+  it('rejects unverified, unsupported, static-image, unlicensed, or incomplete 3D/video entries', () => {
+    const baseValid: External3DAssetEntry = {
+      poseKey: 'squat',
+      trainerType: 'female_hijab_modest',
+      mediaType: 'glb',
+      url: '/assets/3d/female_hijab_modest/squat.glb',
+      animationClipName: 'squat_loop',
+      assetVersion: '1.0.0',
+      targetMuscleGroups: ['quads', 'glutes', 'legs'],
+      validationStatus: 'validated',
+      clothingRedHighlightVerified: true,
+      license: validBaseLicense,
+    };
+
+    assert.equal(validateExternalAssetEntry(undefined).isReady, false);
+    assert.equal(validateExternalAssetEntry({ ...baseValid, url: '' }).isReady, false);
+    assert.equal(validateExternalAssetEntry({ ...baseValid, url: '/assets/exercises/squat.jpg' }).isReady, false);
+    assert.equal(
+      validateExternalAssetEntry({ ...baseValid, mediaType: 'obj' as any }).isReady,
+      false,
+    );
+    assert.equal(validateExternalAssetEntry({ ...baseValid, validationStatus: 'unverified' }).isReady, false);
+    assert.equal(validateExternalAssetEntry({ ...baseValid, validationStatus: 'pending_review' }).isReady, false);
+    assert.equal(validateExternalAssetEntry({ ...baseValid, validationStatus: 'rejected' }).isReady, false);
+    assert.equal(validateExternalAssetEntry({ ...baseValid, assetVersion: '' }).isReady, false);
+    assert.equal(validateExternalAssetEntry({ ...baseValid, targetMuscleGroups: [] }).isReady, false);
+    assert.equal(validateExternalAssetEntry({ ...baseValid, animationClipName: '' }).isReady, false);
+    assert.equal(validateExternalAssetEntry({ ...baseValid, clothingRedHighlightVerified: false }).isReady, false);
+    assert.equal(
+      validateExternalAssetEntry({
+        ...baseValid,
+        license: { ...validBaseLicense, commercialUseAllowed: false },
+      }).isReady,
+      false,
+    );
+    assert.equal(
+      validateExternalAssetEntry({
+        ...baseValid,
+        license: { ...validBaseLicense, ownerOrCreator: '' },
+      }).isReady,
+      false,
+    );
+
+    // Ensure an invalid entry placed in a test registry falls back to placeholder_2frame_jpg
+    const badRegistry: ExternalAssetRegistryMap = {
+      'squat:female_hijab_modest': { ...baseValid, validationStatus: 'pending_review' },
+    };
+    const fallbackSpec = getExerciseAssetManifest('squat', 'dumar', badRegistry);
+    assert.equal(fallbackSpec.assetStatus, 'pending_external_asset');
+    assert.equal(fallbackSpec.mediaType, 'placeholder_2frame_jpg');
+    assert.ok(fallbackSpec.validationIssues.length > 0);
+  });
+
+  it('marks valid GLB/GLTF/FBX/MP4/WebM entries ready via injected test registry without altering production registry', () => {
+    const testRegistry: ExternalAssetRegistryMap = {
+      'squat:male_modest': {
+        poseKey: 'squat',
+        trainerType: 'male_modest',
+        mediaType: 'glb',
+        url: '/assets/3d/male_modest/squat.glb',
+        animationClipName: 'squat_loop',
+        assetVersion: '1.0.0',
+        targetMuscleGroups: ['quads', 'glutes'],
+        validationStatus: 'validated',
+        clothingRedHighlightVerified: true,
+        rigStandard: 'fitplan-humanoid-v1',
+        license: validBaseLicense,
+      },
+      'squat:female_hijab_modest': {
+        poseKey: 'squat',
+        trainerType: 'female_hijab_modest',
+        mediaType: 'gltf',
+        url: '/assets/3d/female_hijab_modest/squat.gltf',
+        animationClipName: 'squat_loop',
+        assetVersion: '1.0.0',
+        targetMuscleGroups: ['quads', 'glutes'],
+        validationStatus: 'validated',
+        clothingRedHighlightVerified: true,
+        license: validBaseLicense,
+      },
+      'pushup:male_modest': {
+        poseKey: 'pushup',
+        trainerType: 'male_modest',
+        mediaType: 'fbx',
+        url: '/assets/3d/male_modest/pushup.fbx',
+        animationClipName: 'pushup_loop',
+        assetVersion: '1.0.0',
+        targetMuscleGroups: ['chest', 'arms'],
+        validationStatus: 'validated',
+        clothingRedHighlightVerified: true,
+        license: validBaseLicense,
+      },
+      'walk:female_hijab_modest': {
+        poseKey: 'walk',
+        trainerType: 'female_hijab_modest',
+        mediaType: 'video_mp4',
+        url: '/assets/3d/female_hijab_modest/walk.mp4',
+        assetVersion: '1.0.0',
+        targetMuscleGroups: ['legs', 'calves'],
+        validationStatus: 'validated',
+        license: validBaseLicense,
+      },
+      'bike:male_modest': {
+        poseKey: 'bike',
+        trainerType: 'male_modest',
+        mediaType: 'video_webm',
+        url: '/assets/3d/male_modest/bike.webm',
+        assetVersion: '1.0.0',
+        targetMuscleGroups: ['quads', 'calves'],
+        validationStatus: 'validated',
+        license: validBaseLicense,
+      },
+    };
+
+    const maleSquat = getExerciseAssetManifest('squat', 'rag', testRegistry);
+    assert.equal(maleSquat.assetStatus, 'ready');
+    assert.equal(maleSquat.mediaType, 'glb');
+    assert.deepEqual(maleSquat.maleModestySpec, MALE_MODESTY_STANDARD);
+
+    const femaleSquat = getExerciseAssetManifest('squat', 'dumar', testRegistry);
+    assert.equal(femaleSquat.assetStatus, 'ready');
+    assert.equal(femaleSquat.mediaType, 'gltf');
+    assert.deepEqual(femaleSquat.femaleModestySpec, FEMALE_MODESTY_STANDARD);
+
+    const malePushup = getExerciseAssetManifest('pushup', 'rag', testRegistry);
+    assert.equal(malePushup.assetStatus, 'ready');
+    assert.equal(malePushup.mediaType, 'fbx');
+
+    const femaleWalk = getExerciseAssetManifest('walk', 'dumar', testRegistry);
+    assert.equal(femaleWalk.assetStatus, 'ready');
+    assert.equal(femaleWalk.mediaType, 'video_mp4');
+
+    const maleBike = getExerciseAssetManifest('bike', 'rag', testRegistry);
+    assert.equal(maleBike.assetStatus, 'ready');
+    assert.equal(maleBike.mediaType, 'video_webm');
+
+    const summary = buildComplete24ExerciseManifest(testRegistry);
+    assert.equal(summary.readyCount, 5);
+    assert.equal(summary.pendingCount, 43);
+    assert.equal(summary.maleReadyCount, 3);
+    assert.equal(summary.femaleReadyCount, 2);
+
+    // Production registry remains untouched and empty
+    assert.equal(Object.keys(EXTERNAL_3D_ASSET_REGISTRY).length, 0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 7. UNIT TESTS: NUTRITION METADATA, DATA-QUALITY LABELS & BACKWARD COMPAT
+// ---------------------------------------------------------------------------
+
+describe('Nutrition Source Metadata, Data-Quality Labels & Legacy ID Backward Compatibility', () => {
+  it('ensures every food record has sourceRefId, dataSource, uncertaintyNote, and valid dataQualityStatus', () => {
+    for (const item of Object.values(SOMALI_FOOD_COMPOSITION)) {
+      assert.ok(item.dataSource && item.dataSource.trim().length > 0, `Missing dataSource for ${item.id}`);
+      assert.ok(item.sourceRefId && item.sourceRefId.trim().length > 0, `Missing sourceRefId for ${item.id}`);
+      assert.ok(item.uncertaintyNote && item.uncertaintyNote.trim().length > 0, `Missing uncertaintyNote for ${item.id}`);
+    }
+
+    const validStatuses = new Set(['reference', 'estimated', 'provisional']);
+    for (const item of Object.values(EXPANDED_SOMALI_FOODS)) {
+      assert.ok(validStatuses.has(item.dataQualityStatus), `Invalid dataQualityStatus for ${item.id}`);
+      assert.ok(item.sourceRefId && item.sourceRefId.trim().length > 0, `Missing sourceRefId for ${item.id}`);
+    }
+
+    // Confirm estimated/provisional Somali foods are NOT falsely tagged as reference
+    assert.equal(EXPANDED_SOMALI_FOODS.hilib_geel_cooked.dataQualityStatus, 'estimated');
+    assert.equal(EXPANDED_SOMALI_FOODS.beer_ari_cooked.dataQualityStatus, 'provisional');
+    assert.equal(EXPANDED_SOMALI_FOODS.beer_geel_cooked.dataQualityStatus, 'provisional');
+    assert.equal(EXPANDED_SOMALI_FOODS.muufo_cooked.dataQualityStatus, 'provisional');
+    assert.equal(EXPANDED_SOMALI_FOODS.sabaayad_cooked.dataQualityStatus, 'provisional');
+    assert.equal(EXPANDED_SOMALI_FOODS.cambuulo_cooked.dataQualityStatus, 'estimated');
+    assert.equal(EXPANDED_SOMALI_FOODS.suugo_tomato_onion_cooked.dataQualityStatus, 'estimated');
+  });
+
+  it('keeps all legacy food aliases and recipe IDs intact for old customer plans', () => {
+    const legacyFoodIds = [
+      'rooti',
+      'fuul',
+      'digir',
+      'bariis',
+      'baasto',
+      'hilib_ari',
+      'hilib_lo',
+      'hilib',
+      'digaag',
+      'kalluun',
+      'ukun',
+      'caano',
+      'boorash',
+      'khudaar',
+      'miro',
+      'saliid',
+      'suugo',
+    ];
+    for (const id of legacyFoodIds) {
+      assert.ok(SOMALI_FOOD_COMPOSITION[id], `Legacy food ID missing: ${id}`);
+    }
+
+    const legacyMealRecipes = [
+      'canjeero_whole_wheat_ukun',
+      'canjeero_white_wheat_ukun',
+      'canjeero_mixed_wheat_ukun',
+      'fuul_rooti',
+      'boorash_caano',
+      'bariis_digaag',
+      'baasto_hilib_lo',
+      'hilib_ari_bariis',
+      'cambuulo_digir',
+      'misir_rooti',
+      'kalluun_digir',
+      'casho_digir_miro',
+    ];
+    for (const id of legacyMealRecipes) {
+      assert.ok(MEAL_RECIPES[id], `Legacy MEAL_RECIPES ID missing: ${id}`);
+      assert.equal(MEAL_RECIPES[id].cookedYieldMeasured, false);
+    }
+
+    for (const [id, rec] of Object.entries(DOMAIN_RECIPES)) {
+      assert.equal(rec.cookedWeightMeasured, false, `DOMAIN_RECIPES.${id} should be unmeasured`);
+      for (const ing of rec.ingredients) {
+        assert.ok(EXPANDED_SOMALI_FOODS[ing.foodId], `Unknown ingredient ${ing.foodId} in ${id}`);
+      }
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 7. EXPANDED SOMALI FOOD CATALOG, SEARCH, PORTION MATH & AUTO/CHOICE MODES
+// ---------------------------------------------------------------------------
+
+describe('Expanded Somali Food Catalog, Search, Portion Math & Planner Modes', () => {
+  it('includes all 12 new individual foods with honest quality labels and source notes', () => {
+    const expectedFoods: Array<[string, 'reference' | 'estimated' | 'provisional']> = [
+      ['rooti_homemade_somali', 'provisional'],
+      ['caano_lowfat', 'estimated'],
+      ['caano_geel_fresh', 'provisional'],
+      ['sonkor_white', 'reference'],
+      ['malab_honey', 'reference'],
+      ['bariis_suugo_est', 'estimated'],
+      ['bariis_surbiyaan_est', 'provisional'],
+      ['baasto_makarooni_cooked', 'reference'],
+      ['coffee_brewed_plain', 'reference'],
+      ['basbaas_green_chili', 'estimated'],
+      ['liin_dhanaan_raw', 'reference'],
+      ['maraq_light_broth', 'provisional'],
+    ];
+
+    for (const [id, status] of expectedFoods) {
+      const f = EXPANDED_SOMALI_FOODS[id];
+      assert.ok(f, `Missing food: ${id}`);
+      assert.equal(f.dataQualityStatus, status, `Wrong quality status for ${id}`);
+      assert.ok(f.sourceRefId.length >= 5, `Missing sourceRefId for ${id}`);
+      assert.ok(f.uncertaintyNote.length >= 10, `Missing uncertaintyNote for ${id}`);
+    }
+
+    assert.ok(FOOD_CATALOG_CATEGORIES.length >= 6);
+    assert.ok(FOOD_ADDON_IDS.includes('caano_geel_fresh'));
+    assert.ok(FOOD_ADDON_IDS.includes('sonkor_white'));
+    assert.ok(FOOD_ADDON_IDS.includes('malab_honey'));
+    assert.ok(FOOD_ADDON_IDS.includes('saliid_macsaro'));
+    assert.ok(FOOD_ADDON_IDS.includes('liin_dhanaan_raw'));
+    assert.ok(FOOD_ADDON_IDS.includes('basbaas_green_chili'));
+    assert.ok(FOOD_ADDON_IDS.includes('maraq_light_broth'));
+  });
+
+  it('keeps qamadi, cambuulo, fuul, digir cad, digir cas, and garow strictly distinct', () => {
+    const qamadi = DOMAIN_RECIPES.qamadi_camel;
+    assert.ok(qamadi.ingredients.some((i) => i.foodId === 'qamadi_bulgur_cooked'));
+    assert.ok(!qamadi.ingredients.some((i) => i.foodId === 'cambuulo_cooked'));
+
+    const cambuulo = DOMAIN_RECIPES.dinner_cambuulo;
+    assert.ok(cambuulo.ingredients.some((i) => i.foodId === 'cambuulo_cooked'));
+    assert.ok(!cambuulo.ingredients.some((i) => i.foodId === 'qamadi_bulgur_cooked'));
+
+    assert.ok(DOMAIN_RECIPES.fuul_fava_rooti.ingredients.some((i) => i.foodId === 'fuul_fava_cooked'));
+    assert.ok(DOMAIN_RECIPES.fuul_digir_cad.ingredients.some((i) => i.foodId === 'digir_cad_cowpea_cooked'));
+    assert.ok(DOMAIN_RECIPES.digir_kidney_rooti.ingredients.some((i) => i.foodId === 'digir_kidney_cooked'));
+    assert.ok(DOMAIN_RECIPES.garow_rooti.ingredients.some((i) => i.foodId === 'garow_chickpeas_cooked'));
+  });
+
+  it('searches Somali and English terms across all categories and dinner light/heavy filters', () => {
+    const canjeero = searchSomaliCatalog('canjeero', { category: 'breakfast' });
+    assert.ok(canjeero.some((r) => r.id === 'canjeero_whole_wheat_ukun'));
+    assert.ok(canjeero.some((r) => r.id === 'canjeero_white_wheat_ukun'));
+    assert.ok(canjeero.some((r) => r.id === 'canjeero_mixed_wheat_ukun'));
+
+    const liverEn = searchSomaliCatalog('liver', { category: 'breakfast' });
+    assert.ok(liverEn.some((r) => r.id === 'beer_ari_rooti'));
+    assert.ok(liverEn.some((r) => r.id === 'beer_geel_rooti'));
+    assert.ok(liverEn.some((r) => r.id === 'beer_lo_rooti'));
+
+    const oats = searchSomaliCatalog('oats', { category: 'breakfast' });
+    assert.ok(oats.some((r) => r.id === 'boorash_moos'));
+    assert.ok(oats.some((r) => r.id === 'boorash_miro'));
+
+    const surbiyaan = searchSomaliCatalog('surbiyaan', { category: 'lunch' });
+    assert.ok(surbiyaan.some((r) => r.id === 'bariis_surbiyaan_meat'));
+
+    const coffee = searchSomaliCatalog('coffee', { category: 'drink' });
+    assert.ok(coffee.some((r) => r.id === 'coffee_brewed_plain'));
+    assert.ok(coffee.some((r) => r.id === 'qaxwo_black_no_sugar'));
+
+    const lightDinners = searchSomaliCatalog('', { category: 'dinner', dinnerWeight: 'light', includeFoods: false });
+    const heavyDinners = searchSomaliCatalog('', { category: 'dinner', dinnerWeight: 'heavy', includeFoods: false });
+    assert.ok(lightDinners.length >= 8);
+    assert.ok(heavyDinners.length >= 3);
+    assert.ok(lightDinners.every((d) => d.dinnerWeight === 'light'));
+    assert.ok(heavyDinners.every((d) => d.dinnerWeight === 'heavy'));
+  });
+
+  it('scales food portions and calculates recipe edits + separate sugar/honey/milk/oil additions accurately', () => {
+    const sugar4g = calculateFoodPortionNutrition('sonkor_white', 4);
+    assert.ok(sugar4g);
+    assert.equal(sugar4g.kcal, 15);
+    assert.equal(sugar4g.carbsG, 4);
+
+    const honey7g = calculateFoodPortionNutrition('malab_honey', 7);
+    assert.ok(honey7g);
+    assert.equal(honey7g.kcal, 21);
+
+    const baseCanjeero = calculateRecipeNutritionFromGrams('canjeero_whole_wheat_ukun');
+    assert.ok(baseCanjeero);
+    assert.equal(baseCanjeero.cookedWeightMeasured, false);
+    assert.ok(baseCanjeero.starterNote && baseCanjeero.starterNote.includes('galley'));
+
+    const modified = calculateRecipeNutritionFromGrams(
+      'canjeero_whole_wheat_ukun',
+      { whole_wheat_flour_raw: 80, saliid_cooking_raw: 0 },
+      [
+        { foodId: 'caano_geel_fresh', grams: 100 },
+        { foodId: 'malab_honey', grams: 7 },
+      ],
+    );
+    assert.ok(modified);
+    assert.equal(modified.addedOilGrams, 0);
+    assert.ok(modified.kcal > baseCanjeero.kcal);
+
+    const totals = calculateDailyFoodSelectionTotals([
+      { key: 'recipe:boorash_moos', kind: 'recipe', id: 'boorash_moos', slot: 'breakfast' },
+      { key: 'food:sonkor_white', kind: 'food', id: 'sonkor_white', slot: 'side', grams: 8 },
+    ]);
+    assert.ok(totals.kcal > 0);
+    assert.ok(totals.totalGrams > 0);
+  });
+
+  it('enforces allergies strictly, warns intolerances in My Food Choice, and respects likes/dislikes/unavailable + 2-6 meals in Automatic mode', () => {
+    const peanutSafety = evaluateFoodItemSafety('laws_peanuts', {
+      allergies: ['peanuts'],
+      intolerances: [],
+      selectionMode: 'my_food_choice',
+    });
+    assert.ok(peanutSafety.blockedAllergy);
+
+    const lactoseWarn = evaluateFoodItemSafety('caano_whole_fresh', {
+      allergies: [],
+      intolerances: ['lactose'],
+      selectionMode: 'my_food_choice',
+    });
+    assert.equal(lactoseWarn.blockedAllergy, null);
+    assert.ok(lactoseWarn.warningSo);
+
+    for (const freq of [2, 3, 4, 5, 6] as const) {
+      const plan = buildAutomaticMealPlan({
+        targetDailyKcal: 2100,
+        frequency: freq,
+        dinnerPreference: 'light',
+        dietSafety: {
+          allergies: ['fish', 'peanuts'],
+          intolerances: ['lactose'],
+          selectionMode: 'automatic',
+        },
+        likedIds: ['hilib_geel_rooti', 'boorash_moos'],
+        dislikedIds: ['beer_ari_rooti'],
+        unavailableIds: ['bariis_surbiyaan_meat'],
+      });
+      assert.equal(plan.slots.length, freq);
+      for (const s of plan.slots) {
+        if (!s.recipe) continue;
+        assert.notEqual(s.recipe.id, 'beer_ari_rooti');
+        assert.notEqual(s.recipe.id, 'bariis_surbiyaan_meat');
+        // No fish, peanuts, or lactose-containing milk in automatic mode
+        for (const ing of s.recipe.ingredients) {
+          const f = EXPANDED_SOMALI_FOODS[ing.foodId];
+          assert.ok(!f.allergens.includes('fish'));
+          assert.ok(!f.allergens.includes('peanuts'));
+          assert.ok(!f.intolerances.includes('lactose'));
+        }
+        if (s.slotType === 'dinner') {
+          const w = s.recipe.dinnerWeight || (s.recipe.heavy ? 'heavy' : 'light');
+          assert.equal(w, 'light');
+        }
+      }
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 11. INTEGRATION TESTS: CATALOG → APP / TRACKER / OFFLINE PDF SYNCHRONIZATION
+// ---------------------------------------------------------------------------
+
+describe('Catalog-to-App, Daily Tracker & Offline PDF Synchronization', () => {
+  const LEGACY_HTML_PATH = path.resolve(
+    process.cwd(),
+    'public/assets/aistudio/gemini-code-1796374329003_5455ff16.html',
+  );
+
+  function extractJsFunction(source: string, fnName: string): string {
+    const start = source.indexOf(`function ${fnName}(`);
+    assert.ok(start >= 0, `Could not find function ${fnName} in legacy HTML`);
+    const braceOpen = source.indexOf('{', start);
+    assert.ok(braceOpen >= 0, `Missing opening brace for ${fnName}`);
+    let depth = 0;
+    let inSingle = false;
+    let inDouble = false;
+    let inTemplate = false;
+    let inLineComment = false;
+    let inBlockComment = false;
+    for (let i = braceOpen; i < source.length; i++) {
+      const ch = source[i];
+      const next = source[i + 1];
+      const prev = source[i - 1];
+      if (inLineComment) {
+        if (ch === '\n') inLineComment = false;
+        continue;
+      }
+      if (inBlockComment) {
+        if (ch === '*' && next === '/') {
+          inBlockComment = false;
+          i++;
+        }
+        continue;
+      }
+      if (inSingle) {
+        if (ch === "'" && prev !== '\\') inSingle = false;
+        continue;
+      }
+      if (inDouble) {
+        if (ch === '"' && prev !== '\\') inDouble = false;
+        continue;
+      }
+      if (inTemplate) {
+        if (ch === '`' && prev !== '\\') inTemplate = false;
+        continue;
+      }
+      if (ch === '/' && next === '/') {
+        inLineComment = true;
+        i++;
+        continue;
+      }
+      if (ch === '/' && next === '*') {
+        inBlockComment = true;
+        i++;
+        continue;
+      }
+      if (ch === "'") { inSingle = true; continue; }
+      if (ch === '"') { inDouble = true; continue; }
+      if (ch === '`') { inTemplate = true; continue; }
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) return source.slice(start, i + 1);
+      }
+    }
+    throw new Error(`Unclosed function body for ${fnName}`);
+  }
+
+  function createLegacySandbox(savedCatalogState: unknown) {
+    const html = fs.readFileSync(LEGACY_HTML_PATH, 'utf8');
+    const storageMap = new Map<string, string>();
+    if (savedCatalogState != null) {
+      storageMap.set('fitplan_food_catalog_v1', JSON.stringify(savedCatalogState));
+    }
+    const helperNames = [
+      'getSavedFoodCatalogState',
+      'getActiveSyncedCatalogSnapshot',
+      'buildLegacyMealStatsFromCatalogEntry',
+      'mapCatalogEntryToLegacyMeal',
+      'buildEmptyCatalogMealPlaceholder',
+      'formatCatalogQualitySuffix',
+      'formatMacroLine',
+      'getMealGramBreakdown',
+      'getSelectedMeals',
+      'renderDailyInfoSummaryHtml',
+      'buildStandaloneBookHtml',
+    ];
+    const extracted = helperNames.map((fn) => extractJsFunction(html, fn)).join('\n\n');
+
+    let contextRef: vm.Context;
+    const sandbox: Record<string, unknown> = {
+      state: {
+        fullName: 'Aamina Maxamed',
+        goal: 'lose',
+        foodCatalogPlan: null,
+        mealsPerDay: 3,
+        hormuudConfig: { supportPhone: '', merchantCode: '' },
+      },
+      localStorage: {
+        getItem: (k: string) => storageMap.get(k) ?? null,
+        setItem: (k: string, v: string) => { storageMap.set(k, String(v)); },
+      },
+      mealDatabase: {
+        breakfast: [{ id: 'legacy_b0', title: 'LEGACY_DEFAULT_BREAKFAST', plateType: 'canjeero_eggs', desc: '' }],
+        lunch: [{ id: 'legacy_l0', title: 'LEGACY_DEFAULT_LUNCH', plateType: 'rice_chicken', desc: '' }],
+        dinner: [{ id: 'legacy_d0', title: 'LEGACY_DEFAULT_DINNER', plateType: 'light_chicken', desc: '' }],
+        snacks: [{ id: 'legacy_s0', title: 'LEGACY_DEFAULT_SNACK' }],
+        drinks: [{ id: 'legacy_dr0', title: 'LEGACY_DEFAULT_DRINK' }],
+      },
+      REAL_FOOD_PHOTOS: {
+        food_header: 'data:image/png;base64,header',
+        gym_header: 'data:image/png;base64,gym',
+      },
+      escapeHtmlText: (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
+      escapeAttr: (s: unknown) => String(s ?? '').replace(/"/g, '&quot;'),
+      getGoalDisplayTitle: () => 'Miisaan Dhimis',
+      getSelectedPlanInfo: () => ({ id: 'monthly', label: '1 Bil', totalDays: 1, priceUsd: 5 }),
+      getMealPhotoUrl: () => 'data:image/png;base64,meal',
+      getWorkoutPhotoUrl: () => 'data:image/png;base64,workout',
+      getPrimaryDrinkShortLabel: () => 'Biyo',
+      getTargetSleepHours: () => '7–8 saac',
+      formatPassExpiryDate: () => '18 Jan 2027',
+      computeDailyTrackerSummaryStats: undefined,
+      buildChunkScheduleData: (
+        _chunkNum: number,
+        _chunkSize: number,
+        _m: Record<string, number>,
+        _w: unknown[],
+        bPool: Array<Record<string, unknown>>,
+        lPool: Array<Record<string, unknown>>,
+        dPool: Array<Record<string, unknown>>,
+      ) => {
+        const snap = vm.runInContext('getActiveSyncedCatalogSnapshot()', contextRef) as {
+          selectionMode: string;
+          frequency: number;
+          pools: { snacks: Array<Record<string, unknown>>; drinks: Array<Record<string, unknown>>; sides: Array<Record<string, unknown>> };
+          dailyTotals: { kcal: number; proteinG: number; carbsG: number; fatG: number; fiberG: number };
+        } | null;
+        const b = bPool[0];
+        const l = lPool[0];
+        const d = dPool[0];
+        const getStats = (item: Record<string, unknown>, slot: string) => {
+          (contextRef as Record<string, unknown>).__tmpMeal = item;
+          (contextRef as Record<string, unknown>).__tmpSlot = slot;
+          return vm.runInContext('getMealGramBreakdown(__tmpMeal, {}, __tmpSlot)', contextRef) as {
+            kcalApprox: number;
+            pGrams: number;
+            cGrams: number;
+            fGrams: number;
+            breakdownLines: string[];
+          };
+        };
+        const bStats = getStats(b, 'breakfast');
+        const lStats = getStats(l, 'lunch');
+        const dStats = getStats(d, 'dinner');
+        const toLegacyExtra = (arr: Array<Record<string, unknown>>) =>
+          arr.map((e) => ({
+            title: e.title,
+            catalogStats: {
+              totalCookedWeightG: e.totalGrams,
+              kcalApprox: e.kcalApprox,
+              pGrams: e.pGrams,
+              cGrams: e.cGrams,
+              fGrams: e.fGrams,
+              dataQualityStatus: e.dataQualityStatus,
+            },
+          }));
+        return {
+          startDay: 1,
+          endDay: 1,
+          dateRangeShort: '19 Dec – 19 Dec',
+          mealRows: [
+            {
+              weekdayName: 'Sabti',
+              shortDate: '19 Dec',
+              isFridayHoliday: false,
+              breakfastMeal: b,
+              lunchMeal: l,
+              dinnerMeal: d,
+              breakfastPhoto: 'data:image/png;base64,b',
+              lunchPhoto: 'data:image/png;base64,l',
+              dinnerPhoto: 'data:image/png;base64,d',
+              breakfastStats: bStats,
+              lunchStats: lStats,
+              dinnerStats: dStats,
+              extraSnacks: snap ? toLegacyExtra(snap.pools.snacks) : [],
+              extraDrinks: snap ? toLegacyExtra(snap.pools.drinks) : [],
+              extraSides: snap ? toLegacyExtra(snap.pools.sides) : [],
+              dayTotalKcal: snap ? Math.round(snap.dailyTotals.kcal) : (bStats.kcalApprox + lStats.kcalApprox + dStats.kcalApprox),
+              dayTotalP: snap ? snap.dailyTotals.proteinG : (bStats.pGrams + lStats.pGrams + dStats.pGrams),
+              dayTotalC: snap ? snap.dailyTotals.carbsG : (bStats.cGrams + lStats.cGrams + dStats.cGrams),
+              dayTotalF: snap ? snap.dailyTotals.fatG : (bStats.fGrams + lStats.fGrams + dStats.fGrams),
+            },
+          ],
+          workoutRows: [],
+        };
+      },
+      window: { innerWidth: 1200 },
+      Math,
+      Number,
+      String,
+      Array,
+      Object,
+      JSON,
+    };
+    const context = vm.createContext(sandbox);
+    contextRef = context;
+    vm.runInContext(extracted, context);
+    return { context, html };
+  }
+
+  it('preserves exact My Food Choice selections, recalculates portions, and never substitutes empty slots', () => {
+    const baseSnapshot = buildSyncedMealPlanFromCatalog({
+      selectionMode: 'my_food_choice',
+      frequency: 2,
+      dinnerPreference: 'light',
+      allergies: [],
+      intolerances: [],
+      selectedItems: [
+        {
+          key: 'recipe:canjeero_whole_wheat_ukun',
+          kind: 'recipe',
+          id: 'canjeero_whole_wheat_ukun',
+          slot: 'breakfast',
+          ingredientOverrides: { whole_wheat_flour_raw: 55, saliid_cooking_raw: 0 },
+          extraAdditions: [{ foodId: 'malab_honey', grams: 7 }],
+        },
+        {
+          key: 'recipe:dinner_grilled_fish_salad',
+          kind: 'recipe',
+          id: 'dinner_grilled_fish_salad',
+          slot: 'dinner',
+        },
+        { key: 'food:caano_geel_fresh', kind: 'food', id: 'caano_geel_fresh', slot: 'drink', grams: 200 },
+        { key: 'food:sonkor_white', kind: 'food', id: 'sonkor_white', slot: 'side', grams: 4 },
+      ],
+    });
+
+    const increasedSnapshot = buildSyncedMealPlanFromCatalog({
+      selectionMode: 'my_food_choice',
+      frequency: 2,
+      dinnerPreference: 'light',
+      allergies: [],
+      intolerances: [],
+      selectedItems: [
+        {
+          key: 'recipe:canjeero_whole_wheat_ukun',
+          kind: 'recipe',
+          id: 'canjeero_whole_wheat_ukun',
+          slot: 'breakfast',
+          ingredientOverrides: { whole_wheat_flour_raw: 90, saliid_cooking_raw: 0 },
+          extraAdditions: [{ foodId: 'malab_honey', grams: 7 }],
+        },
+        {
+          key: 'recipe:dinner_grilled_fish_salad',
+          kind: 'recipe',
+          id: 'dinner_grilled_fish_salad',
+          slot: 'dinner',
+        },
+        { key: 'food:caano_geel_fresh', kind: 'food', id: 'caano_geel_fresh', slot: 'drink', grams: 200 },
+        { key: 'food:sonkor_white', kind: 'food', id: 'sonkor_white', slot: 'side', grams: 4 },
+      ],
+    });
+
+    // Lunch intentionally omitted — must stay honestly empty, never substituted
+    assert.equal(baseSnapshot.pools.lunch.length, 0);
+    assert.equal(baseSnapshot.pools.breakfast[0].addedOilGrams, 0);
+    assert.equal(baseSnapshot.pools.breakfast[0].cookedWeightMeasured, false);
+    assert.equal(baseSnapshot.hasEstimatedOrProvisional, true);
+    assert.equal(baseSnapshot.pools.drinks[0].totalGrams, 200);
+    assert.equal(baseSnapshot.pools.sides[0].totalGrams, 4);
+
+    // Portion edit recalculates both meal and daily totals
+    assert.ok(increasedSnapshot.pools.breakfast[0].kcalApprox > baseSnapshot.pools.breakfast[0].kcalApprox);
+    assert.ok(increasedSnapshot.pools.breakfast[0].cGrams > baseSnapshot.pools.breakfast[0].cGrams);
+    assert.ok(increasedSnapshot.dailyTotals.kcal > baseSnapshot.dailyTotals.kcal);
+    assert.ok(Math.abs(
+      increasedSnapshot.dailyTotals.kcal - (
+        increasedSnapshot.pools.breakfast[0].kcalApprox
+        + increasedSnapshot.pools.dinner[0].kcalApprox
+        + increasedSnapshot.pools.drinks[0].kcalApprox
+        + increasedSnapshot.pools.sides[0].kcalApprox
+      ),
+    ) <= 2);
+
+    // 3-meal My Food Choice with omitted lunch must explicitly mark lunch slot empty
+    const threeMealOmittedLunch = buildSyncedMealPlanFromCatalog({
+      selectionMode: 'my_food_choice',
+      frequency: 3,
+      dinnerPreference: 'light',
+      allergies: [],
+      intolerances: [],
+      selectedItems: [
+        { key: 'recipe:canjeero_whole_wheat_ukun', kind: 'recipe', id: 'canjeero_whole_wheat_ukun', slot: 'breakfast' },
+        { key: 'recipe:dinner_grilled_fish_salad', kind: 'recipe', id: 'dinner_grilled_fish_salad', slot: 'dinner' },
+      ],
+    });
+    const lunchSlot = threeMealOmittedLunch.daySlots.find((s) => s.slotType === 'lunch');
+    assert.ok(lunchSlot);
+    assert.equal(lunchSlot.isEmpty, true);
+    assert.equal(lunchSlot.kcalApprox, 0);
+    assert.ok(lunchSlot.emptyReason && lunchSlot.emptyReason.length > 0);
+  });
+
+  it('builds Automatic mode synced snapshots cleanly for all frequencies 2 through 6', () => {
+    for (const freq of [2, 3, 4, 5, 6] as const) {
+      const snap = buildSyncedMealPlanFromCatalog(
+        {
+          selectionMode: 'automatic',
+          frequency: freq,
+          dinnerPreference: 'light',
+          allergies: ['fish', 'peanuts'],
+          intolerances: ['lactose'],
+          likedIds: ['hilib_geel_rooti', 'boorash_moos'],
+          dislikedIds: ['beer_ari_rooti'],
+          unavailableIds: ['bariis_surbiyaan_meat'],
+          selectedItems: [
+            // Extra drink with lactose must be filtered out in automatic mode
+            { key: 'food:caano_whole_fresh', kind: 'food', id: 'caano_whole_fresh', slot: 'drink', grams: 200 },
+            // Safe side honey stays
+            { key: 'food:malab_honey', kind: 'food', id: 'malab_honey', slot: 'side', grams: 7 },
+          ],
+        },
+        { targetCalories: 2100, proteinGrams: 130, carbsGrams: 220, fatGrams: 65 },
+      );
+
+      assert.equal(snap.selectionMode, 'automatic');
+      assert.equal(snap.frequency, freq);
+      assert.equal(snap.daySlots.length, freq);
+      assert.ok(snap.dailyTotals.kcal > 0);
+      assert.equal(snap.pools.drinks.length, 0, `Lactose drink must be excluded in automatic mode (freq=${freq})`);
+      assert.equal(snap.pools.sides.length, 1);
+      for (const slot of snap.daySlots) {
+        for (const item of slot.items) {
+          assert.notEqual(item.id, 'beer_ari_rooti');
+          assert.notEqual(item.id, 'bariis_surbiyaan_meat');
+          assert.equal(item.cookedWeightMeasured, false);
+        }
+      }
+    }
+  });
+
+  it('parses all legacy iframe scripts cleanly and renders custom catalog meals into the standalone PDF HTML', () => {
+    const html = fs.readFileSync(LEGACY_HTML_PATH, 'utf8');
+    const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
+    assert.ok(scripts.length >= 3);
+    scripts.forEach((m, i) => {
+      if (!m[1].trim()) return;
+      assert.doesNotThrow(() => new vm.Script(m[1], { filename: `inline-script-${i}.js` }));
+    });
+
+    // Verify all required sync hooks exist in the legacy app
+    for (const marker of [
+      'FITPLAN_FOOD_CATALOG_SAVED',
+      'FITPLAN_FOOD_CATALOG_HYDRATED',
+      'getActiveSyncedCatalogSnapshot',
+      'buildLegacyMealStatsFromCatalogEntry',
+      'buildEmptyCatalogMealPlaceholder',
+      'formatMacroLine',
+      'dayTotalKcal',
+      'consumedCarbs',
+      'consumedFat',
+    ]) {
+      assert.ok(html.includes(marker), `Legacy HTML missing sync marker: ${marker}`);
+    }
+
+    // Build real custom selection snapshot (My Food Choice, omitted lunch, custom 80g flour + 7g honey)
+    const customSnapshot = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'my_food_choice',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: [],
+        intolerances: [],
+        selectedItems: [
+          {
+            key: 'recipe:canjeero_whole_wheat_ukun',
+            kind: 'recipe',
+            id: 'canjeero_whole_wheat_ukun',
+            slot: 'breakfast',
+            ingredientOverrides: { whole_wheat_flour_raw: 80, saliid_cooking_raw: 0 },
+            extraAdditions: [{ foodId: 'malab_honey', grams: 7 }],
+          },
+          {
+            key: 'recipe:dinner_grilled_fish_salad',
+            kind: 'recipe',
+            id: 'dinner_grilled_fish_salad',
+            slot: 'dinner',
+          },
+          { key: 'food:caano_geel_fresh', kind: 'food', id: 'caano_geel_fresh', slot: 'drink', grams: 200 },
+          { key: 'food:sonkor_white', kind: 'food', id: 'sonkor_white', slot: 'side', grams: 4 },
+        ],
+      },
+      { targetCalories: 1900, proteinGrams: 120, carbsGrams: 210, fatGrams: 60 },
+    );
+
+    const { context } = createLegacySandbox({
+      version: 1,
+      selectionMode: 'my_food_choice',
+      frequency: 3,
+      totals: customSnapshot.dailyTotals,
+      resolvedPlanSnapshot: customSnapshot,
+    });
+
+    const bPool = vm.runInContext('getSelectedMeals("breakfast")', context) as Array<Record<string, unknown>>;
+    const lPool = vm.runInContext('getSelectedMeals("lunch")', context) as Array<Record<string, unknown>>;
+    const dPool = vm.runInContext('getSelectedMeals("dinner")', context) as Array<Record<string, unknown>>;
+
+    assert.equal(bPool[0].isCustomCatalog, true);
+    assert.notEqual(bPool[0].title, 'LEGACY_DEFAULT_BREAKFAST');
+    assert.equal(lPool[0].isEmptySlot, true);
+    assert.ok(String(lPool[0].title).includes('Lama dooran'));
+    assert.equal(dPool[0].isCustomCatalog, true);
+
+    const bStats = vm.runInContext('getMealGramBreakdown(bPool[0], {}, "breakfast")', Object.assign(context, { bPool })) as {
+      kcalApprox: number;
+      pGrams: number;
+      cGrams: number;
+      fGrams: number;
+      addedOilGrams: number;
+      cookedWeightMeasured: boolean;
+      breakdownLines: string[];
+    };
+    assert.equal(bStats.kcalApprox, customSnapshot.pools.breakfast[0].kcalApprox);
+    assert.equal(bStats.addedOilGrams, 0);
+    assert.equal(bStats.cookedWeightMeasured, false);
+    assert.ok(bStats.breakdownLines.some((ln) => ln.includes('80g')));
+    assert.ok(bStats.breakdownLines.some((ln) => ln.includes('7g')));
+
+    const macroText = vm.runInContext('formatMacroLine(bStats)', Object.assign(context, { bStats })) as string;
+    assert.ok(macroText.includes(`${bStats.pGrams}g P`));
+    assert.ok(macroText.includes(`${bStats.cGrams}g C`));
+    assert.ok(macroText.includes(`${bStats.fGrams}g F`));
+    assert.ok(macroText.includes(`${bStats.kcalApprox} kcal`));
+
+    const pdfHtml = vm.runInContext(
+      `buildStandaloneBookHtml(
+        { weightKg: 75, targetWeightKg: 68, weightDiffKg: -7, isPregnant: false, hasSupplements: false, snackDrinkCalories: 0, suppTotalGrams: 0, suppCalories: 0, suppProteinGrams: 0, selectedSupplements: [] },
+        getSelectedMeals('breakfast'),
+        getSelectedMeals('lunch'),
+        getSelectedMeals('dinner'),
+        [],
+        '',
+        'Dumar',
+        '',
+        [],
+        'Guri',
+        '30 Daqiiqo',
+        4,
+        { shortDate: '19 Dec' },
+        { shortDateWithYear: '18 Jan 2027' },
+        'Subax (07:00 AM)',
+        { id: 'monthly', label: '1 Bil', totalDays: 1, priceUsd: 5 },
+        'a4'
+      )`,
+      context,
+    ) as string;
+
+    assert.ok(pdfHtml.includes('Doorashadayda (My Food Choice)'));
+    assert.ok(pdfHtml.includes(customSnapshot.pools.breakfast[0].title.replace(/&/g, '&amp;')));
+    assert.ok(!pdfHtml.includes('LEGACY_DEFAULT_BREAKFAST'));
+    assert.ok(!pdfHtml.includes('LEGACY_DEFAULT_LUNCH'));
+    assert.ok(pdfHtml.includes('Lama dooran'));
+    assert.ok(pdfHtml.includes('80g'));
+    assert.ok(pdfHtml.includes('7g'));
+    assert.ok(pdfHtml.includes('Cabitaan:'));
+    assert.ok(pdfHtml.includes('Ku-daris:'));
+    assert.ok(!pdfHtml.includes('border-top:1px dashed #CBD5E1; font-size:8px; color:#334155;">\n                        &nbsp;•&nbsp;'));
+    assert.ok(pdfHtml.includes(`${Math.round(customSnapshot.dailyTotals.kcal)} kcal`));
+    assert.ok(pdfHtml.includes('Wadarta Maalinta:'));
+    assert.ok(pdfHtml.includes('qiyaas / ku-meel-gaar'));
+    assert.ok(pdfHtml.includes('Doorashadayda') && pdfHtml.includes('Plan Total'));
+
+    // Also verify Automatic mode renders its own distinct banner in PDF
+    const autoSnapshot = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'automatic',
+        frequency: 4,
+        dinnerPreference: 'light',
+        allergies: [],
+        intolerances: [],
+        selectedItems: [],
+      },
+      { targetCalories: 2000, proteinGrams: 120, carbsGrams: 220, fatGrams: 60 },
+    );
+    const { context: autoCtx } = createLegacySandbox({
+      version: 1,
+      selectionMode: 'automatic',
+      frequency: 4,
+      totals: autoSnapshot.dailyTotals,
+      resolvedPlanSnapshot: autoSnapshot,
+    });
+    const autoPdfHtml = vm.runInContext(
+      `buildStandaloneBookHtml(
+        { weightKg: 75, targetWeightKg: 68, weightDiffKg: -7, isPregnant: false, hasSupplements: false, snackDrinkCalories: 0, suppTotalGrams: 0, suppCalories: 0, suppProteinGrams: 0, selectedSupplements: [] },
+        getSelectedMeals('breakfast'),
+        getSelectedMeals('lunch'),
+        getSelectedMeals('dinner'),
+        [],
+        '',
+        'Dumar',
+        '',
+        [],
+        'Guri',
+        '30 Daqiiqo',
+        4,
+        { shortDate: '19 Dec' },
+        { shortDateWithYear: '18 Jan 2027' },
+        'Subax (07:00 AM)',
+        { id: 'monthly', label: '1 Bil', totalDays: 1, priceUsd: 5 },
+        'a4'
+      )`,
+      autoCtx,
+    ) as string;
+    assert.ok(autoPdfHtml.includes('Otomaatig (Automatic)'));
+    assert.ok(autoPdfHtml.includes('4 waqti/maalin'));
+    assert.ok(autoPdfHtml.includes(`${Math.round(autoSnapshot.dailyTotals.kcal)} kcal`));
+  });
+});
+
+
