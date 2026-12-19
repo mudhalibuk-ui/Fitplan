@@ -32,6 +32,9 @@ import {
   evaluateFoodItemSafety,
   filterMealsForSafety,
   searchSomaliCatalog,
+  toActiveMealPlanningMode,
+  toLegacySelectionMode,
+  type ActiveMealPlanningMode,
   type AllergenKey,
   type CatalogCategoryKey,
   type CatalogSearchResultItem,
@@ -41,6 +44,10 @@ import {
   type SelectedCatalogEntry,
   type SyncedCatalogPlanSnapshot,
 } from '../lib/fitplanDomain';
+import {
+  replaceMyFoodChoiceSlotWithLockedGrams,
+  type MealModePlanVersionRecord,
+} from '../lib/fitplanSmartExperience';
 
 export const FOOD_CATALOG_STORAGE_KEY = 'fitplan_food_catalog_v1';
 
@@ -59,6 +66,11 @@ export interface SavedFoodCatalogState {
   version: 1;
   updatedAt: string;
   selectionMode: 'automatic' | 'my_food_choice';
+  activeMealPlanningMode?: ActiveMealPlanningMode;
+  modeSelectedByCustomer?: boolean;
+  planVersionNum?: number;
+  modeVersionHistory?: MealModePlanVersionRecord[];
+  customSelectedItems?: SelectedCatalogEntry[];
   frequency: EatingFrequency;
   dinnerPreference: 'light' | 'any';
   allergies: AllergenKey[];
@@ -134,9 +146,10 @@ export function SomaliFoodCatalogModal({
   const targetCarbs = Math.max(50, Math.round(Number(payload?.carbsGrams) || 220));
   const targetFat = Math.max(25, Math.round(Number(payload?.fatGrams) || 65));
 
-  const [selectionMode, setSelectionMode] = useState<'automatic' | 'my_food_choice'>(
-    initialSaved.selectionMode === 'automatic' ? 'automatic' : 'my_food_choice',
+  const selectionMode: 'automatic' | 'my_food_choice' = toLegacySelectionMode(
+    initialSaved.activeMealPlanningMode || initialSaved.selectionMode,
   );
+  const activeMealPlanningMode: ActiveMealPlanningMode = toActiveMealPlanningMode(selectionMode);
   const [frequency, setFrequency] = useState<EatingFrequency>(
     FREQUENCIES.includes(initialSaved.frequency as EatingFrequency)
       ? (initialSaved.frequency as EatingFrequency)
@@ -340,25 +353,9 @@ export function SomaliFoodCatalogModal({
     });
   };
 
-  const applyAutoPlan = () => {
-    if (!autoPlanPreview) return;
-    const entries: SelectedCatalogEntry[] = [];
-    for (const s of autoPlanPreview.slots) {
-      if (s.recipe) {
-        entries.push({
-          key: `recipe:${s.recipe.id}`,
-          kind: 'recipe',
-          id: s.recipe.id,
-          slot: s.slotType,
-        });
-      }
-    }
-    setSelectedItems(entries);
-    showToast('Qorshaha otomaatiga ah waa lagu buuxiyey!');
-  };
-
   const handleSave = () => {
-    const resolvedPlanSnapshot = buildSyncedMealPlanFromCatalog(
+    const effectiveSelectedItems = selectionMode === 'my_food_choice' ? selectedItems : [];
+    let resolvedPlanSnapshot = buildSyncedMealPlanFromCatalog(
       {
         selectionMode,
         frequency,
@@ -369,7 +366,7 @@ export function SomaliFoodCatalogModal({
         likedIds,
         dislikedIds,
         unavailableIds,
-        selectedItems,
+        selectedItems: effectiveSelectedItems,
       },
       {
         targetCalories: targetKcal,
@@ -379,11 +376,52 @@ export function SomaliFoodCatalogModal({
       },
     );
 
+    // In My Food Choice mode, FitPlan calculates and locks prescribed grams for every chosen slot
+    let syncedSelectedItems = effectiveSelectedItems;
+    if (selectionMode === 'my_food_choice' && lockPrescribedGrams) {
+      for (const ds of resolvedPlanSnapshot.daySlots) {
+        const first = ds.items[0];
+        if (!first) continue;
+        const lockedRes = replaceMyFoodChoiceSlotWithLockedGrams({
+          snapshot: resolvedPlanSnapshot,
+          slot: ds.slotType,
+          slotIndex: ds.slotIndex,
+          itemIndex: 0,
+          replacement: { kind: first.kind, id: first.id },
+          dietSafety: {
+            allergies,
+            otherAllergyText: otherAllergyText.trim(),
+            intolerances,
+            selectionMode: 'my_food_choice',
+          },
+          dislikedIds,
+          unavailableIds,
+          existingSelectedItems: syncedSelectedItems,
+        });
+        if (lockedRes.ok) {
+          resolvedPlanSnapshot = lockedRes.updatedSnapshot;
+          syncedSelectedItems = lockedRes.updatedSelectedItems;
+        }
+      }
+    }
+
     const effectiveTotals = resolvedPlanSnapshot.dailyTotals;
     const saved: SavedFoodCatalogState = {
       version: 1,
       updatedAt: new Date().toISOString(),
       selectionMode,
+      activeMealPlanningMode,
+      modeSelectedByCustomer: true,
+      planVersionNum: Math.max(1, Number(initialSaved.planVersionNum) || 1),
+      modeVersionHistory: Array.isArray(initialSaved.modeVersionHistory)
+        ? initialSaved.modeVersionHistory
+        : [],
+      customSelectedItems:
+        selectionMode === 'my_food_choice'
+          ? syncedSelectedItems
+          : Array.isArray(initialSaved.customSelectedItems)
+            ? initialSaved.customSelectedItems
+            : [],
       frequency,
       dinnerPreference,
       allergies,
@@ -392,7 +430,7 @@ export function SomaliFoodCatalogModal({
       likedIds,
       dislikedIds,
       unavailableIds,
-      selectedItems,
+      selectedItems: syncedSelectedItems,
       totals: effectiveTotals,
       resolvedPlanSnapshot,
     };
@@ -467,46 +505,42 @@ export function SomaliFoodCatalogModal({
         {/* Controls Strip: Mode + Frequency + Safety toggle */}
         <div className="shrink-0 px-4 py-2.5 border-b border-slate-700/60 bg-[#112233] space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {/* Mode Switcher */}
-            <div className="inline-flex rounded-xl border border-slate-700 bg-[#0F1E2E] p-1">
-              <button
-                type="button"
-                onClick={() => setSelectionMode('my_food_choice')}
-                className={`min-h-[38px] px-3 rounded-lg text-xs font-extrabold whitespace-nowrap transition ${
-                  selectionMode === 'my_food_choice'
-                    ? 'bg-[#10B981] text-[#0F1E2E]'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Doorashadayda
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectionMode('automatic')}
-                className={`min-h-[38px] px-3 rounded-lg text-xs font-extrabold whitespace-nowrap transition flex items-center gap-1.5 ${
-                  selectionMode === 'automatic'
-                    ? 'bg-[#F59E0B] text-[#0F1E2E]'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                Otomaatig
-              </button>
+            {/* Active Mode Banner (Strictly ONE active mode — switch only via confirmed "Beddel habka cuntada") */}
+            <div className="min-w-0">
+              {selectionMode === 'automatic' ? (
+                <div className="flex items-center gap-2 text-xs">
+                  <Sparkles className="w-4 h-4 text-[#F59E0B] shrink-0" />
+                  <span className="font-extrabold text-amber-300">FITPLAN AYAA CUNTADA DOORTAY</span>
+                  <span className="text-slate-400 hidden sm:inline">
+                    · Dookhyadaada &amp; xasaasiyadaha halkan ka maamul
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 text-xs">
+                  <Check className="w-4 h-4 text-[#10B981] shrink-0" />
+                  <span className="font-extrabold text-[#10B981]">ADIGA AYAA CUNTADA DOORTAY</span>
+                  <span className="text-slate-400 hidden sm:inline">
+                    · Dooro cuntada, FitPlan ayaa gram-ka xisaabiya
+                  </span>
+                </div>
+              )}
             </div>
 
-            {/* View Toggle (Browse vs Selected) + Safety Button */}
+            {/* View Toggle (My Food Choice only) + Safety Button */}
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setViewMode((v) => (v === 'browse' ? 'selected' : 'browse'))}
-                className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold whitespace-nowrap transition tabular-nums ${
-                  viewMode === 'selected'
-                    ? 'bg-[#10B981]/20 border-[#10B981] text-[#10B981]'
-                    : 'bg-[#0F1E2E] border-slate-700 text-slate-200 hover:border-slate-500'
-                }`}
-              >
-                {viewMode === 'selected' ? '← Ku noqo Raadinta' : `Liiskayga (${selectedItems.length})`}
-              </button>
+              {selectionMode === 'my_food_choice' && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode((v) => (v === 'browse' ? 'selected' : 'browse'))}
+                  className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold whitespace-nowrap transition tabular-nums ${
+                    viewMode === 'selected'
+                      ? 'bg-[#10B981]/20 border-[#10B981] text-[#10B981]'
+                      : 'bg-[#0F1E2E] border-slate-700 text-slate-200 hover:border-slate-500'
+                  }`}
+                >
+                  {viewMode === 'selected' ? '← Ku noqo Raadinta' : `Liiskayga (${selectedItems.length})`}
+                </button>
+              )}
 
               <button
                 type="button"
@@ -663,13 +697,6 @@ export function SomaliFoodCatalogModal({
                   >
                     Casho: {dinnerPreference === 'light' ? 'Fudud Kaliya' : 'Fudud / Culus'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={applyAutoPlan}
-                    className="min-h-[38px] px-3 rounded-lg bg-[#F59E0B] text-[#0F1E2E] text-xs font-extrabold hover:bg-amber-400"
-                  >
-                    Isticmaal Qorshahan
-                  </button>
                 </div>
               </div>
 
@@ -787,7 +814,7 @@ export function SomaliFoodCatalogModal({
                             onClick={() => openDetail(entry.kind, entry.id)}
                             className="min-h-[40px] px-3 rounded-lg border border-slate-600 bg-[#0F1E2E] text-xs font-bold text-slate-100 hover:border-[#10B981]"
                           >
-                            Wax ka beddel (g)
+                            {lockPrescribedGrams ? 'Faahfaahin' : 'Wax ka beddel (g)'}
                           </button>
                           <button
                             type="button"
@@ -1033,22 +1060,24 @@ export function SomaliFoodCatalogModal({
                               onClick={() => openDetail(item.kind, item.id)}
                               className="min-h-[38px] px-2.5 rounded-lg border border-slate-600 bg-[#0F1E2E] text-xs font-bold text-slate-100 hover:border-[#10B981]"
                             >
-                              Garaam &amp; Faahfaahin
+                              {lockPrescribedGrams ? 'Faahfaahin' : 'Garaam & Faahfaahin'}
                             </button>
-                            <button
-                              type="button"
-                              disabled={blockedByAllergy}
-                              onClick={() => quickToggleItem(item)}
-                              className={`min-h-[38px] px-3 rounded-lg text-xs font-extrabold transition ${
-                                blockedByAllergy
-                                  ? 'bg-slate-700 text-slate-400 cursor-not-allowed'
-                                  : isSelected
-                                    ? 'bg-slate-200 text-[#0F1E2E]'
-                                    : 'bg-[#10B981] text-[#0F1E2E] hover:bg-emerald-400'
-                              }`}
-                            >
-                              {blockedByAllergy ? 'Xanniban' : isSelected ? '✓ Ka saar' : '+ Ku dar'}
-                            </button>
+                            {selectionMode === 'my_food_choice' && (
+                              <button
+                                type="button"
+                                disabled={blockedByAllergy}
+                                onClick={() => quickToggleItem(item)}
+                                className={`min-h-[38px] px-3 rounded-lg text-xs font-extrabold transition ${
+                                  blockedByAllergy
+                                    ? 'bg-slate-700 text-slate-400 cursor-not-allowed'
+                                    : isSelected
+                                      ? 'bg-slate-200 text-[#0F1E2E]'
+                                      : 'bg-[#10B981] text-[#0F1E2E] hover:bg-emerald-400'
+                                }`}
+                              >
+                                {blockedByAllergy ? 'Xanniban' : isSelected ? '✓ Ka saar' : '+ Ku dar'}
+                              </button>
+                            )}
                           </div>
                         </div>
                       </article>
@@ -1350,7 +1379,8 @@ export function SomaliFoodCatalogModal({
                     </div>
                   </div>
 
-                  {/* Flexible Additions */}
+                  {/* Flexible Additions (hidden when FitPlan locks prescribed grams) */}
+                  {!lockPrescribedGrams && (
                   <div className="space-y-2">
                     <div className="text-xs font-extrabold text-slate-200">
                       Ku-daris Ikhtiyaari ah (Caano, Sonkor, Malab, Ukun, Rooti, Saliid, Liin, Basbaas)
@@ -1422,6 +1452,7 @@ export function SomaliFoodCatalogModal({
                       </div>
                     )}
                   </div>
+                  )}
 
                   <div className="text-[11px] text-slate-400 space-y-1">
                     <div>Habka karinta: {activeRecipeCalc.cookingMethod}</div>
@@ -1440,39 +1471,41 @@ export function SomaliFoodCatalogModal({
                 onClick={() => setActiveDetail(null)}
                 className="min-h-[44px] px-4 rounded-xl border border-slate-600 bg-[#0F1E2E] text-xs font-bold text-slate-200"
               >
-                Ka noqo
+                {selectionMode === 'automatic' ? 'Xir' : 'Ka noqo'}
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeDetail.kind === 'food') {
-                    const food = EXPANDED_SOMALI_FOODS[activeDetail.id];
-                    if (!food) return;
-                    addOrUpdateSelection({
-                      key: `food:${food.id}`,
-                      kind: 'food',
-                      id: food.id,
-                      slot: food.mealSlots[0] || 'side',
-                      grams: draftGrams,
-                    });
-                  } else {
-                    const rec = DOMAIN_RECIPES[activeDetail.id];
-                    if (!rec) return;
-                    addOrUpdateSelection({
-                      key: `recipe:${rec.id}`,
-                      kind: 'recipe',
-                      id: rec.id,
-                      slot: rec.slot,
-                      ingredientOverrides: draftIngOverrides,
-                      extraAdditions: draftAdditions.filter((a) => a.grams > 0),
-                    });
-                  }
-                  setActiveDetail(null);
-                }}
-                className="min-h-[44px] px-5 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-[#0F1E2E] text-xs font-extrabold"
-              >
-                Ku dar / Cusboonaysii Liiskayga
-              </button>
+              {selectionMode === 'my_food_choice' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeDetail.kind === 'food') {
+                      const food = EXPANDED_SOMALI_FOODS[activeDetail.id];
+                      if (!food) return;
+                      addOrUpdateSelection({
+                        key: `food:${food.id}`,
+                        kind: 'food',
+                        id: food.id,
+                        slot: food.mealSlots[0] || 'side',
+                        grams: lockPrescribedGrams ? undefined : draftGrams,
+                      });
+                    } else {
+                      const rec = DOMAIN_RECIPES[activeDetail.id];
+                      if (!rec) return;
+                      addOrUpdateSelection({
+                        key: `recipe:${rec.id}`,
+                        kind: 'recipe',
+                        id: rec.id,
+                        slot: rec.slot,
+                        ingredientOverrides: lockPrescribedGrams ? undefined : draftIngOverrides,
+                        extraAdditions: lockPrescribedGrams ? undefined : draftAdditions.filter((a) => a.grams > 0),
+                      });
+                    }
+                    setActiveDetail(null);
+                  }}
+                  className="min-h-[44px] px-5 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-[#0F1E2E] text-xs font-extrabold"
+                >
+                  Ku dar / Cusboonaysii Liiskayga
+                </button>
+              )}
             </div>
           </div>
         </div>

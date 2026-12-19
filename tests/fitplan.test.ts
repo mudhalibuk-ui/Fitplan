@@ -52,6 +52,8 @@ import {
   evaluateFoodItemSafety,
   buildAutomaticMealPlan,
   buildSyncedMealPlanFromCatalog,
+  toActiveMealPlanningMode,
+  toLegacySelectionMode,
 } from '../src/lib/fitplanDomain';
 import {
   ALL_EXERCISE_POSE_KEYS,
@@ -70,16 +72,22 @@ import {
   adaptDailyWorkoutForCustomer,
   buildDefaultReminderSettings,
   calculateConsumedMealFromPlanned,
+  clearMyFoodChoiceSlot,
   computeCustomerProgressSummary,
   computeWeeklyProgressSummary,
   evaluateDueReminders,
+  extractSelectedEntriesFromSnapshot,
   isTimeWithinQuietHours,
   mergeDayTrackersSafely,
   replaceMealFoodWithLockedGrams,
+  replaceMyFoodChoiceSlotWithLockedGrams,
+  requestAutomaticMealFeedbackReplacement,
   resolveDashboardHeroContext,
   resolveSectionHeroImage,
+  switchMealPlanningModeSafely,
   validateDailyCheckin,
   type DailyCheckinRecord,
+  type ExtendedDayTrackerEntry,
 } from '../src/lib/fitplanSmartExperience';
 import {
   buildClassicIframeSrc,
@@ -3172,6 +3180,698 @@ describe('Dashboard Dynamic Hero Banner & Weekly Progress (Real Data Only)', () 
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// 9. STRICT SEPARATION: AUTOMATIC MEAL PLAN VS MY FOOD CHOICE
+// ---------------------------------------------------------------------------
+
+describe('Strict Separation: Automatic Meal Plan vs My Food Choice', () => {
+  const goalTargets = { targetCalories: 2100, proteinGrams: 135, carbsGrams: 230, fatGrams: 65 };
+
+  it('1) enforces one active meal-planning mode per customer with canonical mapping and unambiguous UI copy', () => {
+    assert.equal(toActiveMealPlanningMode('automatic'), 'automatic_meal_plan');
+    assert.equal(toActiveMealPlanningMode('automatic_meal_plan'), 'automatic_meal_plan');
+    assert.equal(toActiveMealPlanningMode('my_food_choice'), 'my_food_choice');
+    assert.equal(toLegacySelectionMode('automatic_meal_plan'), 'automatic');
+    assert.equal(toLegacySelectionMode('my_food_choice'), 'my_food_choice');
+
+    const autoSnap = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'automatic',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: [],
+        intolerances: [],
+        selectedItems: [],
+      },
+      goalTargets,
+    );
+    assert.equal(autoSnap.selectionMode, 'automatic');
+    assert.equal(autoSnap.activeMealPlanningMode, 'automatic_meal_plan');
+
+    const customSnap = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'my_food_choice',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: [],
+        intolerances: [],
+        selectedItems: [],
+      },
+      goalTargets,
+    );
+    assert.equal(customSnap.selectionMode, 'my_food_choice');
+    assert.equal(customSnap.activeMealPlanningMode, 'my_food_choice');
+
+    // Verify SmartMealPlanView displays the exact required onboarding question, mode banners, and separated labels
+    const mealViewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/customer/SmartMealPlanView.tsx'),
+      'utf8',
+    );
+    assert.ok(mealViewSrc.includes('Yaa kuu dooranaya cuntadaada?'));
+    assert.ok(mealViewSrc.includes('FitPlan ha ii doorto'));
+    assert.ok(mealViewSrc.includes('FitPlan ayaa kuu dooranaya cuntada iyo qadarka kugu habboon.'));
+    assert.ok(mealViewSrc.includes('Aniga ayaa cuntada dooranaya'));
+    assert.ok(mealViewSrc.includes('Adiga ayaa dooranaya cuntada. FitPlan ayaa kuu xisaabinaya gram-ka iyo nafaqada.'));
+    assert.ok(mealViewSrc.includes('FITPLAN AYAA CUNTADA DOORTAY'));
+    assert.ok(mealViewSrc.includes('ADIGA AYAA CUNTADA DOORTAY'));
+    assert.ok(mealViewSrc.includes('Beddel habka cuntada'));
+    assert.ok(mealViewSrc.includes('Waan cunay'));
+    assert.ok(mealViewSrc.includes('Ma heli karo'));
+    assert.ok(mealViewSrc.includes('Ma jecli cuntadan'));
+  });
+
+  it('2) Automatic mode strictly rejects manual meal replacement and never exposes manual replacement controls', () => {
+    const autoSnap = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'automatic',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: [],
+        intolerances: [],
+        selectedItems: [],
+      },
+      goalTargets,
+    );
+
+    const forbiddenManual = replaceMyFoodChoiceSlotWithLockedGrams({
+      snapshot: autoSnap,
+      slot: 'lunch',
+      slotIndex: 1,
+      itemIndex: 0,
+      replacement: { kind: 'food', id: 'bariis_basmati_cooked' },
+      dietSafety: { allergies: [], intolerances: [], selectionMode: 'automatic' },
+    });
+    assert.equal(forbiddenManual.ok, false);
+    if (!forbiddenManual.ok) {
+      assert.equal(forbiddenManual.reasonCode, 'manual_replacement_forbidden_in_automatic');
+    }
+
+    // Clear slot is also rejected in Automatic mode
+    const forbiddenClear = clearMyFoodChoiceSlot({ snapshot: autoSnap, slotIndex: 1 });
+    assert.equal(forbiddenClear.ok, false);
+
+    // SomaliFoodCatalogModal must not show instant unconfirmed mode switch or automatic-mode "+ Ku dar" / "Isticmaal Qorshahan"
+    const catalogModalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/SomaliFoodCatalogModal.tsx'),
+      'utf8',
+    );
+    assert.ok(catalogModalSrc.includes('FITPLAN AYAA CUNTADA DOORTAY'));
+    assert.ok(catalogModalSrc.includes('ADIGA AYAA CUNTADA DOORTAY'));
+    assert.ok(!catalogModalSrc.includes('Isticmaal Qorshahan'));
+  });
+
+  it('3) Automatic mode handles unavailable ("Ma heli karo") & disliked ("Ma jecli cuntadan") feedback safely with Somali explanations and history', () => {
+    const autoSnap = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'automatic',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: ['peanuts'],
+        intolerances: ['lactose'],
+        selectedItems: [],
+      },
+      goalTargets,
+    );
+    const lunchSlot = autoSnap.daySlots.find((s) => s.slotType === 'lunch');
+    const originalLunch = lunchSlot?.items[0];
+    assert.ok(lunchSlot && originalLunch, 'Automatic plan must assign a lunch meal');
+
+    // A) Unavailable feedback ("Ma heli karo") with optional reason
+    const unavailRes = requestAutomaticMealFeedbackReplacement({
+      snapshot: autoSnap,
+      slot: 'lunch',
+      slotIndex: lunchSlot.slotIndex,
+      feedbackType: 'unavailable',
+      reason: 'Suuqa maanta ma yaallo',
+      dietSafety: { allergies: ['peanuts'], intolerances: ['lactose'], selectionMode: 'automatic' },
+      likedIds: [],
+      dislikedIds: [],
+      unavailableIds: [],
+      dinnerPreference: 'light',
+      dateIso: '2026-12-19',
+      isCurrentSlotAlreadyConsumed: false,
+    });
+    assert.equal(unavailRes.ok, true);
+    if (!unavailRes.ok) return;
+
+    assert.equal(unavailRes.prescribedGramsLocked, true);
+    assert.notEqual(unavailRes.replacedEntry.id, originalLunch.id);
+    assert.ok(unavailRes.updatedUnavailableIds.includes(originalLunch.id));
+    assert.equal(unavailRes.record.feedbackType, 'unavailable');
+    assert.equal(unavailRes.record.reason, 'Suuqa maanta ma yaallo');
+    assert.equal(unavailRes.record.mode, 'automatic_meal_plan');
+    assert.ok(unavailRes.findingMessageSo.includes('FitPlan ayaa kuu raadinaya cunto kale oo ku habboon.'));
+    assert.ok(unavailRes.explanationSo.includes('FitPlan wuxuu kuu beddelay'));
+    assert.ok(unavailRes.replacedEntry.totalGrams > 0);
+    assert.ok(unavailRes.replacedEntry.kcalApprox > 0);
+
+    // B) Disliked feedback ("Ma jecli cuntadan") on the newly assigned lunch
+    const dislikedRes = requestAutomaticMealFeedbackReplacement({
+      snapshot: unavailRes.updatedSnapshot,
+      slot: 'lunch',
+      slotIndex: lunchSlot.slotIndex,
+      feedbackType: 'disliked',
+      reason: 'Dhadhankiisa ma jecli',
+      dietSafety: { allergies: ['peanuts'], intolerances: ['lactose'], selectionMode: 'automatic' },
+      likedIds: unavailRes.updatedLikedIds,
+      dislikedIds: unavailRes.updatedDislikedIds,
+      unavailableIds: unavailRes.updatedUnavailableIds,
+      dinnerPreference: 'light',
+      dateIso: '2026-12-19',
+      isCurrentSlotAlreadyConsumed: true,
+    });
+    assert.equal(dislikedRes.ok, true);
+    if (!dislikedRes.ok) return;
+
+    assert.notEqual(dislikedRes.replacedEntry.id, unavailRes.replacedEntry.id);
+    assert.notEqual(dislikedRes.replacedEntry.id, originalLunch.id);
+    assert.ok(dislikedRes.updatedDislikedIds.includes(unavailRes.replacedEntry.id));
+    assert.ok(dislikedRes.updatedUnavailableIds.includes(originalLunch.id));
+    assert.equal(dislikedRes.appliesToFutureOnly, true);
+    assert.equal(dislikedRes.record.appliesToFutureOnly, true);
+    assert.ok(dislikedRes.explanationSo.includes('lama beddelin'));
+
+    // Feedback engine MUST reject if called on a My Food Choice snapshot
+    const customSnap = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'my_food_choice',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: [],
+        intolerances: [],
+        selectedItems: [{ key: 'food:bariis_basmati_cooked', kind: 'food', id: 'bariis_basmati_cooked', slot: 'lunch', grams: 220 }],
+      },
+      goalTargets,
+    );
+    const wrongModeFeedback = requestAutomaticMealFeedbackReplacement({
+      snapshot: customSnap,
+      slot: 'lunch',
+      slotIndex: 1,
+      feedbackType: 'unavailable',
+      dietSafety: { allergies: [], intolerances: [], selectionMode: 'my_food_choice' },
+    });
+    assert.equal(wrongModeFeedback.ok, false);
+    if (!wrongModeFeedback.ok) {
+      assert.equal(wrongModeFeedback.reasonCode, 'not_automatic_mode');
+    }
+  });
+
+  it('4, 5, 6, 7) My Food Choice lets customer pick/replace/clear meals, locks FitPlan grams & recalculates macros, and keeps empty slots honestly empty ("Cunto dooro.")', () => {
+    // Empty initial My Food Choice snapshot -> all slots MUST be empty with "Cunto dooro." (never auto-filled!)
+    const emptyCustom = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'my_food_choice',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: [],
+        intolerances: [],
+        selectedItems: [],
+      },
+      goalTargets,
+    );
+    assert.equal(emptyCustom.daySlots.length, 3);
+    for (const slot of emptyCustom.daySlots) {
+      assert.equal(slot.isEmpty, true);
+      assert.equal(slot.items.length, 0);
+      assert.equal(slot.emptyReason, 'Cunto dooro.');
+    }
+    assert.equal(emptyCustom.dailyTotals.kcal, 0);
+
+    // Customer selects ONLY breakfast food name -> FitPlan calculates & locks grams, lunch & dinner stay empty!
+    const breakfastSlotIdx = emptyCustom.daySlots[0].slotIndex;
+    const pickBreakfast = replaceMyFoodChoiceSlotWithLockedGrams({
+      snapshot: emptyCustom,
+      slot: 'breakfast',
+      slotIndex: breakfastSlotIdx,
+      itemIndex: 0,
+      replacement: { kind: 'recipe', id: 'canjeero_whole_wheat_ukun' },
+      dietSafety: { allergies: [], intolerances: [], selectionMode: 'my_food_choice' },
+    });
+    assert.equal(pickBreakfast.ok, true);
+    if (!pickBreakfast.ok) return;
+
+    assert.equal(pickBreakfast.prescribedGramsLocked, true);
+    assert.ok(pickBreakfast.replacedEntry.totalGrams > 0);
+    assert.ok(pickBreakfast.replacedEntry.kcalApprox > 0);
+    assert.equal(pickBreakfast.updatedSnapshot.daySlots[0].isEmpty, false);
+    assert.equal(pickBreakfast.updatedSnapshot.daySlots[1].isEmpty, true);
+    assert.equal(pickBreakfast.updatedSnapshot.daySlots[1].emptyReason, 'Cunto dooro.');
+    assert.equal(pickBreakfast.updatedSnapshot.daySlots[2].isEmpty, true);
+    assert.equal(pickBreakfast.updatedSnapshot.daySlots[2].emptyReason, 'Cunto dooro.');
+    assert.equal(pickBreakfast.updatedSelectedItems.length, 1);
+
+    // Customer replaces breakfast with a different meal -> FitPlan recalculates grams & daily totals
+    const swapBreakfast = replaceMyFoodChoiceSlotWithLockedGrams({
+      snapshot: pickBreakfast.updatedSnapshot,
+      slot: 'breakfast',
+      slotIndex: breakfastSlotIdx,
+      itemIndex: 0,
+      replacement: { kind: 'recipe', id: 'boorash_miro' },
+      dietSafety: { allergies: [], intolerances: [], selectionMode: 'my_food_choice' },
+      existingSelectedItems: pickBreakfast.updatedSelectedItems,
+    });
+    assert.equal(swapBreakfast.ok, true);
+    if (!swapBreakfast.ok) return;
+    assert.equal(swapBreakfast.prescribedGramsLocked, true);
+    assert.equal(swapBreakfast.replacedEntry.id, 'boorash_miro');
+    assert.equal(swapBreakfast.updatedSnapshot.dailyTotals.kcal, swapBreakfast.replacedEntry.kcalApprox);
+
+    // Customer clears breakfast slot -> returns honestly to empty ("Cunto dooro.") with zero kcal
+    const cleared = clearMyFoodChoiceSlot({
+      snapshot: swapBreakfast.updatedSnapshot,
+      slotIndex: breakfastSlotIdx,
+      existingSelectedItems: swapBreakfast.updatedSelectedItems,
+    });
+    assert.equal(cleared.ok, true);
+    assert.equal(cleared.updatedSnapshot.daySlots[0].isEmpty, true);
+    assert.equal(cleared.updatedSnapshot.daySlots[0].emptyReason, 'Cunto dooro.');
+    assert.equal(cleared.updatedSnapshot.dailyTotals.kcal, 0);
+    assert.equal(cleared.updatedSelectedItems.length, 0);
+
+    // Neither SmartMealPlanView nor SomaliFoodCatalogModal allows customer editing of prescribed grams
+    const mealViewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/customer/SmartMealPlanView.tsx'),
+      'utf8',
+    );
+    assert.ok(!mealViewSrc.includes('updateGrams') && !mealViewSrc.includes('setPrescribedGrams'));
+    const catalogModalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/SomaliFoodCatalogModal.tsx'),
+      'utf8',
+    );
+    assert.ok(catalogModalSrc.includes('const lockPrescribedGrams = payload?.lockPrescribedGrams !== false'));
+  });
+
+  it('8) enforces allergy hard blocks and intolerance rules in both Automatic and My Food Choice modes', () => {
+    const customSnap = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'my_food_choice',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: ['fish', 'peanuts'],
+        intolerances: ['lactose'],
+        selectedItems: [],
+      },
+      goalTargets,
+    );
+
+    // Hard allergy block in My Food Choice (fish recipe)
+    const fishBlocked = replaceMyFoodChoiceSlotWithLockedGrams({
+      snapshot: customSnap,
+      slot: 'dinner',
+      slotIndex: 2,
+      itemIndex: 0,
+      replacement: { kind: 'recipe', id: 'dinner_grilled_fish_salad' },
+      dietSafety: { allergies: ['fish', 'peanuts'], intolerances: ['lactose'], selectionMode: 'my_food_choice' },
+    });
+    assert.equal(fishBlocked.ok, false);
+    if (!fishBlocked.ok) {
+      assert.equal(fishBlocked.reasonCode, 'allergy_blocked');
+      assert.ok(fishBlocked.alternatives.length >= 1);
+    }
+
+    // Automatic plan & feedback replacement must NEVER select fish, peanuts, or lactose-containing meals
+    const autoSnap = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'automatic',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: ['fish', 'peanuts'],
+        intolerances: ['lactose'],
+        selectedItems: [],
+      },
+      goalTargets,
+    );
+    const dinnerSlotIdx = autoSnap.daySlots.find((s) => s.slotType === 'dinner')?.slotIndex;
+    const feedbackSwap = requestAutomaticMealFeedbackReplacement({
+      snapshot: autoSnap,
+      slot: 'dinner',
+      slotIndex: dinnerSlotIdx,
+      feedbackType: 'unavailable',
+      dietSafety: { allergies: ['fish', 'peanuts'], intolerances: ['lactose'], selectionMode: 'automatic' },
+      dinnerPreference: 'light',
+    });
+    assert.equal(feedbackSwap.ok, true);
+    if (feedbackSwap.ok) {
+      if (feedbackSwap.replacedEntry.kind === 'recipe') {
+        const res = filterMealsForSafety([feedbackSwap.replacedEntry.id], {
+          allergies: ['fish', 'peanuts'],
+          intolerances: ['lactose'],
+          selectionMode: 'automatic',
+        });
+        assert.equal(res.allowed.length, 1);
+      } else {
+        const safetyCheck = evaluateFoodItemSafety(feedbackSwap.replacedEntry.id, {
+          allergies: ['fish', 'peanuts'],
+          intolerances: ['lactose'],
+          selectionMode: 'automatic',
+        });
+        assert.equal(safetyCheck.blockedAllergy, null);
+        assert.equal(safetyCheck.intolHits.length, 0);
+      }
+    }
+  });
+
+  it('9 & 10) mode switching requires confirmation, preserves historical consumed records & preferences, keeps unselected My Food Choice slots empty, and bumps plan version', () => {
+    const existingTrackers: Record<string, ExtendedDayTrackerEntry> = {
+      '1': {
+        dateIso: '2026-12-17',
+        breakfast: true,
+        lunch: true,
+        dinner: true,
+        waterGlasses: 8,
+        workout: true,
+        consumedMeals: {
+          breakfast: {
+            slot: 'breakfast',
+            plannedFoodId: 'canjeero_whole_wheat_ukun',
+            plannedFoodTitle: 'Canjeero & Ukun',
+            plannedGrams: 260,
+            consumedGrams: 260,
+            plannedKcal: 520,
+            consumedKcal: 520,
+            consumedProteinG: 26,
+            consumedCarbsG: 64,
+            consumedFatG: 16,
+            status: 'completed',
+            updatedAt: '2026-12-17T08:00:00Z',
+          },
+        },
+      },
+      '3': {
+        dateIso: '2026-12-19',
+        breakfast: true, // Today's breakfast already eaten!
+        lunch: false,
+        dinner: false,
+        waterGlasses: 4,
+        workout: false,
+      },
+    };
+    const trackersBeforeJson = JSON.stringify(existingTrackers);
+
+    // Unconfirmed switch MUST be rejected
+    const unconfirmed = switchMealPlanningModeSafely({
+      currentMode: 'automatic_meal_plan',
+      targetMode: 'my_food_choice',
+      confirmed: false,
+      currentPlanVersionNum: 2,
+      frequency: 3,
+      dinnerPreference: 'light',
+      allergies: ['peanuts'],
+      otherAllergyText: '',
+      intolerances: ['lactose'],
+      likedIds: ['bariis_hilib_ari'],
+      dislikedIds: ['baasto_suugo'],
+      unavailableIds: ['kalluun_grilled'],
+      customSelectedItems: [],
+      goalSummary: goalTargets,
+      allTrackers: existingTrackers,
+      todayDayNum: 3,
+    });
+    assert.equal(unconfirmed.ok, false);
+    if (!unconfirmed.ok) {
+      assert.equal(unconfirmed.reasonCode, 'confirmation_required');
+    }
+
+    // Confirmed switch Automatic -> My Food Choice
+    const toCustom = switchMealPlanningModeSafely({
+      currentMode: 'automatic_meal_plan',
+      targetMode: 'my_food_choice',
+      confirmed: true,
+      currentPlanVersionNum: 2,
+      frequency: 3,
+      dinnerPreference: 'light',
+      allergies: ['peanuts'],
+      otherAllergyText: '',
+      intolerances: ['lactose'],
+      likedIds: ['bariis_hilib_ari'],
+      dislikedIds: ['baasto_suugo'],
+      unavailableIds: ['kalluun_grilled'],
+      customSelectedItems: [],
+      goalSummary: goalTargets,
+      allTrackers: existingTrackers,
+      todayDayNum: 3,
+    });
+    assert.equal(toCustom.ok, true);
+    if (!toCustom.ok) return;
+
+    assert.equal(toCustom.activeMealPlanningMode, 'my_food_choice');
+    assert.equal(toCustom.selectionMode, 'my_food_choice');
+    assert.equal(toCustom.versionRecord.versionNum, 3);
+    assert.equal(toCustom.versionRecord.fromMode, 'automatic_meal_plan');
+    assert.equal(toCustom.versionRecord.toMode, 'my_food_choice');
+    assert.equal(toCustom.versionRecord.preservedHistoricalDaysCount, 2);
+    assert.equal(toCustom.versionRecord.todayCompletedMealsPreserved, true);
+    // Preferences fully preserved
+    assert.deepEqual(toCustom.preservedPreferences.allergies, ['peanuts']);
+    assert.deepEqual(toCustom.preservedPreferences.intolerances, ['lactose']);
+    assert.deepEqual(toCustom.preservedPreferences.likedIds, ['bariis_hilib_ari']);
+    assert.deepEqual(toCustom.preservedPreferences.dislikedIds, ['baasto_suugo']);
+    assert.deepEqual(toCustom.preservedPreferences.unavailableIds, ['kalluun_grilled']);
+    // Unselected My Food Choice slots remain honestly empty ("Cunto dooro.") — NEVER leaked from Automatic!
+    assert.ok(toCustom.updatedSnapshot.daySlots.every((ds) => ds.isEmpty && ds.emptyReason === 'Cunto dooro.'));
+    // Past & today's tracker records untouched
+    assert.equal(JSON.stringify(existingTrackers), trackersBeforeJson);
+
+    // Confirmed switch back My Food Choice -> Automatic generates fresh safe meals & bumps version to 4
+    const backToAuto = switchMealPlanningModeSafely({
+      currentMode: 'my_food_choice',
+      targetMode: 'automatic_meal_plan',
+      confirmed: true,
+      currentPlanVersionNum: toCustom.versionRecord.versionNum,
+      frequency: 3,
+      dinnerPreference: 'light',
+      allergies: toCustom.preservedPreferences.allergies,
+      otherAllergyText: toCustom.preservedPreferences.otherAllergyText,
+      intolerances: toCustom.preservedPreferences.intolerances,
+      likedIds: toCustom.preservedPreferences.likedIds,
+      dislikedIds: toCustom.preservedPreferences.dislikedIds,
+      unavailableIds: toCustom.preservedPreferences.unavailableIds,
+      customSelectedItems: [
+        { key: 'food:bariis_basmati_cooked', kind: 'food', id: 'bariis_basmati_cooked', slot: 'lunch', grams: 240 },
+      ],
+      goalSummary: goalTargets,
+      allTrackers: existingTrackers,
+      todayDayNum: 3,
+    });
+    assert.equal(backToAuto.ok, true);
+    if (!backToAuto.ok) return;
+
+    assert.equal(backToAuto.activeMealPlanningMode, 'automatic_meal_plan');
+    assert.equal(backToAuto.versionRecord.versionNum, 4);
+    assert.ok(backToAuto.updatedSnapshot.daySlots.every((ds) => !ds.isEmpty && ds.items.length >= 1));
+    assert.equal(backToAuto.preservedCustomSelectedItems.length, 1);
+    assert.equal(JSON.stringify(existingTrackers), trackersBeforeJson);
+  });
+
+  it('11) keeps Maanta, Buugga, tracking, and Offline PDF synchronized across Automatic and My Food Choice snapshots', () => {
+    // Verify Book HTML remains wired to resolvedPlanSnapshot for both modes
+    const bookHtml = fs.readFileSync(
+      path.resolve(process.cwd(), 'public/assets/aistudio/gemini-code-1796374329003_5455ff16.html'),
+      'utf8',
+    );
+    assert.ok(bookHtml.includes('FITPLAN_FOOD_CATALOG_SAVED'));
+    assert.ok(bookHtml.includes('FITPLAN_FOOD_CATALOG_HYDRATED'));
+    assert.ok(bookHtml.includes('resolvedPlanSnapshot'));
+
+    // Build a My Food Choice plan with breakfast selected & lunch empty, then extractSelectedEntriesFromSnapshot
+    const startSnap = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'my_food_choice',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: [],
+        intolerances: [],
+        selectedItems: [],
+      },
+      goalTargets,
+    );
+    const chosen = replaceMyFoodChoiceSlotWithLockedGrams({
+      snapshot: startSnap,
+      slot: 'breakfast',
+      slotIndex: startSnap.daySlots[0].slotIndex,
+      itemIndex: 0,
+      replacement: { kind: 'recipe', id: 'canjeero_whole_wheat_ukun' },
+      dietSafety: { allergies: [], intolerances: [], selectionMode: 'my_food_choice' },
+    });
+    assert.equal(chosen.ok, true);
+    if (!chosen.ok) return;
+
+    const extracted = extractSelectedEntriesFromSnapshot(chosen.updatedSnapshot);
+    assert.equal(extracted.length, 1);
+    assert.equal(extracted[0].id, 'canjeero_whole_wheat_ukun');
+    assert.equal(extracted[0].slot, 'breakfast');
+    // Rebuilding snapshot from extracted entries keeps identical meal IDs and honest empty slots
+    const rebuilt = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'my_food_choice',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: [],
+        intolerances: [],
+        selectedItems: extracted,
+      },
+      goalTargets,
+    );
+    assert.equal(rebuilt.pools.breakfast[0].id, chosen.updatedSnapshot.pools.breakfast[0].id);
+    assert.equal(rebuilt.pools.lunch.length, 0);
+    assert.equal(rebuilt.daySlots[1].emptyReason, 'Cunto dooro.');
+    // Provisional / estimated quality label preservation
+    assert.equal(rebuilt.hasEstimatedOrProvisional, chosen.updatedSnapshot.hasEstimatedOrProvisional);
+  });
+
+  it('12) preserves legacy customer compatibility and versions meal mode switches in plan_versions via POST /api/passes/meal-mode-version', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fitplan-mealmode-api-'));
+    const prevSecret = process.env.FITPLAN_TOKEN_SECRET;
+    process.env.FITPLAN_TOKEN_SECRET = 'test_meal_mode_secret_key_for_fitplan_2026_!@#';
+    let server: http.Server | null = null;
+    try {
+      const { createFitPlanApp } = await import('../server');
+      const created = await createFitPlanApp({ dataDir: tmpDir, disableExternalAi: true });
+      server = http.createServer(created.app);
+      await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', () => resolve()));
+      const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+      // 1. Setup admin, submit manual payment, and approve pass to obtain real passCode + passToken
+      const setupRes = await fetch(`${baseUrl}/api/admin/setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: 'MealModePass123!' }),
+      });
+      assert.equal(setupRes.status, 200);
+      const { token: adminToken } = await setupRes.json();
+
+      const payRes = await fetch(`${baseUrl}/api/payments/manual/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          planId: '3m',
+          senderPhone: '0615445566',
+          customerName: 'Amina Cali',
+          profileSnapshot: {
+            dob: '1995-04-12',
+            gender: 'dumar',
+            weightKg: 68,
+            heightCm: 164,
+            activityLevel: 'moderate',
+            goal: 'dhimis',
+          },
+        }),
+      });
+      assert.equal(payRes.status, 200);
+      const payJson = await payRes.json();
+      assert.ok(payJson.referenceId && payJson.orderToken);
+
+      const approveRes = await fetch(`${baseUrl}/api/admin/orders/${encodeURIComponent(payJson.referenceId)}/approve`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({}),
+      });
+      assert.equal(approveRes.status, 200);
+
+      const statusRes = await fetch(`${baseUrl}/api/payments/status/${encodeURIComponent(payJson.referenceId)}`, {
+        headers: { 'x-order-token': payJson.orderToken },
+      });
+      assert.equal(statusRes.status, 200);
+      const statusJson = await statusRes.json();
+      const passCode: string = statusJson.pass?.passCode;
+      const accessToken: string = statusJson.pass?.passToken;
+      assert.ok(passCode && accessToken);
+
+      // 2. Unauthorized request MUST fail with 401
+      const unauthRes = await fetch(`${baseUrl}/api/passes/meal-mode-version`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-pass-token': 'invalid-token' },
+        body: JSON.stringify({
+          passCode,
+          passToken: 'invalid-token',
+          activeMealPlanningMode: 'my_food_choice',
+        }),
+      });
+      assert.equal(unauthRes.status, 401);
+
+      // 3. Invalid mode MUST fail with 400
+      const badModeRes = await fetch(`${baseUrl}/api/passes/meal-mode-version`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-pass-token': accessToken },
+        body: JSON.stringify({
+          passCode,
+          passToken: accessToken,
+          activeMealPlanningMode: 'mixed_invalid_mode',
+        }),
+      });
+      assert.equal(badModeRes.status, 400);
+
+      // 4. First valid mode version switch -> inserts ACTIVE version_num = 1
+      const switch1Res = await fetch(`${baseUrl}/api/passes/meal-mode-version`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-pass-token': accessToken },
+        body: JSON.stringify({
+          passCode,
+          passToken: accessToken,
+          activeMealPlanningMode: 'automatic_meal_plan',
+          previousMode: 'my_food_choice',
+          note: 'Initial switch to Automatic',
+          snapshotSummary: { frequency: 3, dailyKcal: 1850 },
+        }),
+      });
+      assert.equal(switch1Res.status, 200);
+      const switch1Json = await switch1Res.json();
+      assert.equal(switch1Json.success, true);
+      assert.equal(switch1Json.activeMealPlanningMode, 'automatic_meal_plan');
+      assert.equal(switch1Json.versionNum, 1);
+
+      // 5. Second valid mode version switch -> archives v1 and inserts ACTIVE version_num = 2
+      const switch2Res = await fetch(`${baseUrl}/api/passes/meal-mode-version`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-pass-token': accessToken },
+        body: JSON.stringify({
+          passCode,
+          passToken: accessToken,
+          activeMealPlanningMode: 'my_food_choice',
+          previousMode: 'automatic_meal_plan',
+          note: 'Confirmed switch to My Food Choice',
+          snapshotSummary: { frequency: 3, dailyKcal: 0 },
+        }),
+      });
+      assert.equal(switch2Res.status, 200);
+      const switch2Json = await switch2Res.json();
+      assert.equal(switch2Json.success, true);
+      assert.equal(switch2Json.activeMealPlanningMode, 'my_food_choice');
+      assert.equal(switch2Json.versionNum, 2);
+
+      // 6. Verify DB rows directly: v1 is ARCHIVED, v2 is ACTIVE, and pass profile stores activeMealPlanningMode
+      const versions = await created.db.all<{ version_num: number; status: string; source: string }>(
+        'SELECT version_num, status, source FROM plan_versions WHERE pass_code = ? ORDER BY version_num ASC',
+        [passCode],
+      );
+      assert.equal(versions.length, 2);
+      assert.equal(versions[0].version_num, 1);
+      assert.equal(versions[0].status, 'ARCHIVED');
+      assert.equal(versions[0].source, 'meal_mode_switch');
+      assert.equal(versions[1].version_num, 2);
+      assert.equal(versions[1].status, 'ACTIVE');
+      assert.equal(versions[1].source, 'meal_mode_switch');
+
+      const passRow = await created.db.get<{ profile_json: string }>(
+        'SELECT profile_json FROM plan_passes WHERE pass_code = ?',
+        [passCode],
+      );
+      const savedProfile = JSON.parse(passRow?.profile_json || '{}');
+      assert.equal(savedProfile.activeMealPlanningMode, 'my_food_choice');
+      assert.equal(savedProfile.mealModeVersionNum, 2);
+    } finally {
+      if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+      if (prevSecret !== undefined) process.env.FITPLAN_TOKEN_SECRET = prevSecret;
+      else delete process.env.FITPLAN_TOKEN_SECRET;
+      if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
 
 
 

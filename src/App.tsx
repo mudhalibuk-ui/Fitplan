@@ -243,12 +243,24 @@ export default function App() {
       if (rawCatalog) {
         const parsed = JSON.parse(rawCatalog) as SavedFoodCatalogState;
         if (parsed && typeof parsed === 'object') {
+          const normalizedActiveMode: 'automatic_meal_plan' | 'my_food_choice' =
+            parsed.activeMealPlanningMode === 'automatic_meal_plan' || parsed.activeMealPlanningMode === 'my_food_choice'
+              ? parsed.activeMealPlanningMode
+              : parsed.selectionMode === 'automatic'
+                ? 'automatic_meal_plan'
+                : 'my_food_choice';
+          const normalizedLegacyMode: 'automatic' | 'my_food_choice' =
+            normalizedActiveMode === 'automatic_meal_plan' ? 'automatic' : 'my_food_choice';
           const snapshot =
             parsed.resolvedPlanSnapshot && Array.isArray(parsed.resolvedPlanSnapshot.daySlots)
-              ? parsed.resolvedPlanSnapshot
+              ? {
+                  ...parsed.resolvedPlanSnapshot,
+                  selectionMode: normalizedLegacyMode,
+                  activeMealPlanningMode: normalizedActiveMode,
+                }
               : buildSyncedMealPlanFromCatalog(
                   {
-                    selectionMode: parsed.selectionMode === 'automatic' ? 'automatic' : 'my_food_choice',
+                    selectionMode: normalizedLegacyMode,
                     frequency: parsed.frequency || 3,
                     dinnerPreference: parsed.dinnerPreference || 'light',
                     allergies: Array.isArray(parsed.allergies) ? parsed.allergies : [],
@@ -262,6 +274,8 @@ export default function App() {
                 );
           const hydrated: SavedFoodCatalogState = {
             ...parsed,
+            selectionMode: normalizedLegacyMode,
+            activeMealPlanningMode: normalizedActiveMode,
             totals: snapshot.dailyTotals,
             resolvedPlanSnapshot: snapshot,
           };

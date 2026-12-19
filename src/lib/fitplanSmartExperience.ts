@@ -19,18 +19,23 @@ import {
   DOMAIN_RECIPES,
   EXPANDED_SOMALI_FOODS,
   INTOLERANCE_LABELS_SO,
+  buildSyncedMealPlanFromCatalog,
   calculateFoodPortionNutrition,
   calculateRecipeNutritionFromGrams,
   distributeMealsByFrequency,
   evaluateFoodItemSafety,
   filterMealsForSafety,
   searchSomaliCatalog,
+  toActiveMealPlanningMode,
+  toLegacySelectionMode,
+  type ActiveMealPlanningMode,
   type AllergenKey,
   type CalculatedMacroTotals,
   type DataQualityStatus,
   type DietarySafetyProfile,
   type EatingFrequency,
   type IntoleranceKey,
+  type SelectedCatalogEntry,
   type SyncedCatalogPlanSnapshot,
   type SyncedDaySlot,
   type SyncedMealEntry,
@@ -92,6 +97,11 @@ export interface SafeFoodAlternative {
 export interface MealReplacementRecord {
   dateIso: string;
   slot: ReplaceableMealSlot;
+  slotIndex?: number;
+  mode?: ActiveMealPlanningMode;
+  feedbackType?: 'unavailable' | 'disliked' | 'manual_choice';
+  reason?: string;
+  appliesToFutureOnly?: boolean;
   previousTitle: string;
   newTitle: string;
   newId: string;
@@ -104,7 +114,9 @@ export interface MealReplacementRecord {
 export interface ReplaceMealFoodParams {
   snapshot: SyncedCatalogPlanSnapshot;
   slot: ReplaceableMealSlot;
+  slotIndex?: number;
   itemIndex?: number;
+  actor?: 'customer_manual' | 'fitplan_auto';
   replacement: { kind: 'recipe' | 'food'; id: string };
   dietSafety: DietarySafetyProfile;
   dislikedIds?: string[];
@@ -128,7 +140,13 @@ export interface ReplaceMealFoodSuccess {
 
 export interface ReplaceMealFoodFailure {
   ok: false;
-  reasonCode: 'not_found' | 'allergy_blocked' | 'intolerance_blocked' | 'unavailable' | 'zero_calorie_unsuitable';
+  reasonCode:
+    | 'not_found'
+    | 'allergy_blocked'
+    | 'intolerance_blocked'
+    | 'unavailable'
+    | 'zero_calorie_unsuitable'
+    | 'manual_replacement_forbidden_in_automatic';
   messageSo: string;
   messageEn: string;
   alternatives: SafeFoodAlternative[];
@@ -393,7 +411,9 @@ export function replaceMealFoodWithLockedGrams(params: ReplaceMealFoodParams): R
   const {
     snapshot,
     slot,
+    slotIndex,
     itemIndex = 0,
+    actor,
     replacement,
     dietSafety,
     dislikedIds = [],
@@ -401,11 +421,28 @@ export function replaceMealFoodWithLockedGrams(params: ReplaceMealFoodParams): R
     dateIso = new Date().toISOString().slice(0, 10),
   } = params;
 
+  // Enforce strict separation: customers CANNOT manually replace foods in Automatic Meal Plan
+  if (actor === 'customer_manual' && snapshot.selectionMode === 'automatic') {
+    return {
+      ok: false,
+      reasonCode: 'manual_replacement_forbidden_in_automatic',
+      messageSo:
+        'Habka Otomaatigga (FitPlan) kuma oggola inaad gacan ahaan u beddesho cuntada. Fadlan taabo "Ma heli karo" ama "Ma jecli cuntadan" si FitPlan kuu doorto beddel ammaan ah.',
+      messageEn:
+        'Automatic Meal Plan does not allow manual food replacement. Use "Not available" or "I dislike this meal" so FitPlan selects a safe replacement.',
+      alternatives: [],
+    };
+  }
+
   const unavailableSet = new Set(unavailableIds);
   const dislikedSet = new Set(dislikedIds);
   const poolKey = slot === 'snack' ? 'snacks' : slot;
   const currentPool = [...snapshot.pools[poolKey]];
-  const previousEntry = currentPool[itemIndex] || null;
+  const targetDaySlot =
+    typeof slotIndex === 'number'
+      ? snapshot.daySlots.find((ds) => ds.slotIndex === slotIndex)
+      : snapshot.daySlots.find((ds) => ds.slotType === slot);
+  const previousEntry = targetDaySlot?.items[itemIndex] || currentPool[itemIndex] || null;
 
   const slotDist = distributeMealsByFrequency(
     snapshot.goalSummary.targetCalories || 2000,
@@ -418,11 +455,15 @@ export function replaceMealFoodWithLockedGrams(params: ReplaceMealFoodParams): R
     snack: ['galab/casir', 'cuntooyinka dhexdooda'],
   };
   const matchingSlotDist =
-    slotDist.find((s) => slotPeriodMap[slot].includes(s.periodSo)) || slotDist[0];
+    (typeof slotIndex === 'number' ? slotDist.find((s) => s.slotIndex === slotIndex) : null) ||
+    slotDist.find((s) => slotPeriodMap[slot].includes(s.periodSo)) ||
+    slotDist[0];
   const targetSlotKcal =
     previousEntry && previousEntry.kcalApprox > 0
       ? previousEntry.kcalApprox
-      : (matchingSlotDist?.targetKcal || 450);
+      : targetDaySlot && targetDaySlot.targetKcal > 0
+        ? targetDaySlot.targetKcal
+        : (matchingSlotDist?.targetKcal || 450);
 
   // Enforce mode alignment with snapshot
   const effectiveSafety: DietarySafetyProfile = {
@@ -538,7 +579,13 @@ export function replaceMealFoodWithLockedGrams(params: ReplaceMealFoodParams): R
   }
 
   // 4. Update ONLY the requested slot without touching other empty slots (preserves My Food Choice honesty)
-  if (itemIndex >= 0 && itemIndex < currentPool.length) {
+  const matchingPoolIdx =
+    previousEntry
+      ? currentPool.findIndex((p) => p.key === previousEntry.key)
+      : -1;
+  if (matchingPoolIdx >= 0) {
+    currentPool[matchingPoolIdx] = newEntry;
+  } else if (itemIndex >= 0 && itemIndex < currentPool.length && typeof slotIndex !== 'number') {
     currentPool[itemIndex] = newEntry;
   } else {
     currentPool.push(newEntry);
@@ -549,10 +596,14 @@ export function replaceMealFoodWithLockedGrams(params: ReplaceMealFoodParams): R
     [poolKey]: currentPool,
   };
 
-  // Update matching daySlots without filling unrelated empty slots
+  // Update matching daySlot (by exact slotIndex if provided, else first matching slotType) without filling unrelated empty slots
   let replacedInDaySlot = false;
   const updatedDaySlots: SyncedDaySlot[] = snapshot.daySlots.map((ds) => {
-    if (ds.slotType !== slot || replacedInDaySlot) return ds;
+    const isMatch =
+      typeof slotIndex === 'number'
+        ? ds.slotIndex === slotIndex
+        : ds.slotType === slot && !replacedInDaySlot;
+    if (!isMatch) return ds;
     replacedInDaySlot = true;
     const nextItems = ds.items.length > 0
       ? ds.items.map((it, idx) => (idx === itemIndex ? newEntry : it))
@@ -572,6 +623,7 @@ export function replaceMealFoodWithLockedGrams(params: ReplaceMealFoodParams): R
 
   const draftSnapshot: SyncedCatalogPlanSnapshot = {
     ...snapshot,
+    activeMealPlanningMode: toActiveMealPlanningMode(snapshot.selectionMode),
     generatedAt: new Date().toISOString(),
     pools: updatedPools,
     daySlots: updatedDaySlots,
@@ -593,6 +645,9 @@ export function replaceMealFoodWithLockedGrams(params: ReplaceMealFoodParams): R
   const record: MealReplacementRecord = {
     dateIso,
     slot,
+    slotIndex,
+    mode: toActiveMealPlanningMode(snapshot.selectionMode),
+    feedbackType: actor === 'fitplan_auto' ? undefined : 'manual_choice',
     previousTitle: previousEntry?.title || 'Lama dooran',
     newTitle: newEntry.title,
     newId: newEntry.id,
@@ -614,6 +669,620 @@ export function replaceMealFoodWithLockedGrams(params: ReplaceMealFoodParams): R
     confirmationSo: 'Cuntada waa la beddelay. FitPlan wuxuu kuu xisaabiyey qadarka cusub.',
     confirmationEn: 'Meal replaced. FitPlan calculated your new prescribed portion.',
     warnings,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// STRICT SEPARATION ENGINES: AUTOMATIC FEEDBACK, MY FOOD CHOICE & MODE SWITCH
+// ---------------------------------------------------------------------------
+
+/**
+ * Derives synchronized SelectedCatalogEntry[] from a My Food Choice snapshot
+ * so SomaliFoodCatalogModal, localStorage, Book, and Offline PDF stay 100% consistent.
+ */
+export function extractSelectedEntriesFromSnapshot(
+  snapshot: SyncedCatalogPlanSnapshot,
+  existingSelectedItems: SelectedCatalogEntry[] = [],
+): SelectedCatalogEntry[] {
+  const out: SelectedCatalogEntry[] = [];
+  const seen = new Set<string>();
+  for (const ds of snapshot.daySlots) {
+    for (const item of ds.items) {
+      const k = `${item.kind}:${item.id}:${ds.slotIndex}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({
+        key: `${item.kind}:${item.id}`,
+        kind: item.kind,
+        id: item.id,
+        slot: ds.slotType,
+        grams: item.kind === 'food' ? item.totalGrams : undefined,
+        ingredientOverrides:
+          item.kind === 'recipe'
+            ? Object.fromEntries(item.ingredientRows.map((r) => [r.id, r.grams]))
+            : undefined,
+      });
+    }
+  }
+  for (const extra of existingSelectedItems) {
+    if (extra.slot === 'drink' || extra.slot === 'side') {
+      out.push(extra);
+    }
+  }
+  return out;
+}
+
+export interface MyFoodChoiceSlotResultSuccess extends ReplaceMealFoodSuccess {
+  updatedSelectedItems: SelectedCatalogEntry[];
+}
+
+export type MyFoodChoiceSlotResult = MyFoodChoiceSlotResultSuccess | ReplaceMealFoodFailure;
+
+/**
+ * Strictly for `my_food_choice`: customer chooses or changes ONLY the food name.
+ * FitPlan calculates & locks grams and recalculates all nutrition & daily totals.
+ */
+export function replaceMyFoodChoiceSlotWithLockedGrams(
+  params: Omit<ReplaceMealFoodParams, 'actor'> & {
+    existingSelectedItems?: SelectedCatalogEntry[];
+  },
+): MyFoodChoiceSlotResult {
+  const res = replaceMealFoodWithLockedGrams({
+    ...params,
+    actor: 'customer_manual',
+  });
+  if (!res.ok) return res;
+  return {
+    ...res,
+    updatedSelectedItems: extractSelectedEntriesFromSnapshot(
+      res.updatedSnapshot,
+      params.existingSelectedItems || [],
+    ),
+  };
+}
+
+/**
+ * Clears a My Food Choice meal slot back to empty ("Cunto dooro.") without ever
+ * automatically substituting a FitPlan-selected meal.
+ */
+export function clearMyFoodChoiceSlot(params: {
+  snapshot: SyncedCatalogPlanSnapshot;
+  slotIndex: number;
+  existingSelectedItems?: SelectedCatalogEntry[];
+}): {
+  ok: boolean;
+  updatedSnapshot: SyncedCatalogPlanSnapshot;
+  updatedSelectedItems: SelectedCatalogEntry[];
+} {
+  if (params.snapshot.selectionMode !== 'my_food_choice') {
+    return {
+      ok: false,
+      updatedSnapshot: params.snapshot,
+      updatedSelectedItems: params.existingSelectedItems || [],
+    };
+  }
+
+  const targetDs = params.snapshot.daySlots.find((ds) => ds.slotIndex === params.slotIndex);
+  if (!targetDs) {
+    return {
+      ok: false,
+      updatedSnapshot: params.snapshot,
+      updatedSelectedItems: params.existingSelectedItems || [],
+    };
+  }
+
+  const updatedDaySlots: SyncedDaySlot[] = params.snapshot.daySlots.map((ds) => {
+    if (ds.slotIndex !== params.slotIndex) return ds;
+    return {
+      ...ds,
+      isEmpty: true,
+      emptyReason: 'Cunto dooro.',
+      items: [],
+      kcalApprox: 0,
+      pGrams: 0,
+      cGrams: 0,
+      fGrams: 0,
+      fiberGrams: 0,
+    };
+  });
+
+  const pools: SyncedCatalogPlanSnapshot['pools'] = {
+    breakfast: [],
+    lunch: [],
+    dinner: [],
+    snacks: [],
+    drinks: params.snapshot.pools.drinks,
+    sides: params.snapshot.pools.sides,
+  };
+  for (const ds of updatedDaySlots) {
+    const pk = ds.slotType === 'snack' ? 'snacks' : ds.slotType;
+    pools[pk].push(...ds.items);
+  }
+
+  const draft: SyncedCatalogPlanSnapshot = {
+    ...params.snapshot,
+    activeMealPlanningMode: 'my_food_choice',
+    generatedAt: new Date().toISOString(),
+    pools,
+    daySlots: updatedDaySlots,
+  };
+  const { dailyTotals, hasEstimatedOrProvisional } = recomputeSnapshotTotals(draft);
+  const updatedSnapshot: SyncedCatalogPlanSnapshot = {
+    ...draft,
+    dailyTotals,
+    hasEstimatedOrProvisional,
+  };
+  return {
+    ok: true,
+    updatedSnapshot,
+    updatedSelectedItems: extractSelectedEntriesFromSnapshot(
+      updatedSnapshot,
+      params.existingSelectedItems || [],
+    ),
+  };
+}
+
+export type AutomaticMealFeedbackType = 'unavailable' | 'disliked';
+
+export interface AutomaticFeedbackReplacementParams {
+  snapshot: SyncedCatalogPlanSnapshot;
+  slot: ReplaceableMealSlot;
+  slotIndex?: number;
+  feedbackType: AutomaticMealFeedbackType;
+  reason?: string;
+  dietSafety: DietarySafetyProfile;
+  likedIds?: string[];
+  dislikedIds?: string[];
+  unavailableIds?: string[];
+  dinnerPreference?: 'light' | 'any';
+  dateIso?: string;
+  isCurrentSlotAlreadyConsumed?: boolean;
+}
+
+export interface AutomaticFeedbackReplacementSuccess {
+  ok: true;
+  prescribedGramsLocked: true;
+  feedbackType: AutomaticMealFeedbackType;
+  reason: string;
+  appliesToFutureOnly: boolean;
+  updatedSnapshot: SyncedCatalogPlanSnapshot;
+  replacedEntry: SyncedMealEntry;
+  previousEntry: SyncedMealEntry;
+  updatedLikedIds: string[];
+  updatedDislikedIds: string[];
+  updatedUnavailableIds: string[];
+  record: MealReplacementRecord;
+  findingMessageSo: string;
+  explanationSo: string;
+  explanationEn: string;
+}
+
+export interface AutomaticFeedbackReplacementFailure {
+  ok: false;
+  reasonCode: 'not_automatic_mode' | 'slot_empty' | 'no_safe_alternative';
+  messageSo: string;
+  messageEn: string;
+  updatedLikedIds: string[];
+  updatedDislikedIds: string[];
+  updatedUnavailableIds: string[];
+}
+
+export type AutomaticFeedbackReplacementResult =
+  | AutomaticFeedbackReplacementSuccess
+  | AutomaticFeedbackReplacementFailure;
+
+/**
+ * Strictly for `automatic_meal_plan`: customer reports "Ma heli karo" (`unavailable`)
+ * or "Ma jecli cuntadan" (`disliked`) with optional reason. FitPlan records the
+ * preference, selects an allowed alternative respecting allergies, intolerances,
+ * likes/dislikes, unavailable foods, and nutrition targets, locks grams, updates
+ * the future meal slot, and stores change history without silently substituting.
+ */
+export function requestAutomaticMealFeedbackReplacement(
+  params: AutomaticFeedbackReplacementParams,
+): AutomaticFeedbackReplacementResult {
+  const {
+    snapshot,
+    slot,
+    slotIndex,
+    feedbackType,
+    reason = '',
+    dietSafety,
+    likedIds = [],
+    dislikedIds = [],
+    unavailableIds = [],
+    dinnerPreference = snapshot.dinnerPreference || 'light',
+    dateIso = new Date().toISOString().slice(0, 10),
+    isCurrentSlotAlreadyConsumed = false,
+  } = params;
+
+  if (snapshot.selectionMode !== 'automatic') {
+    return {
+      ok: false,
+      reasonCode: 'not_automatic_mode',
+      messageSo:
+        'Beddelka otomaatigga ah wuxuu ka shaqeeyaa oo keliya habka FitPlan (Automatic Meal Plan).',
+      messageEn:
+        'Automatic feedback replacement is only available in Automatic Meal Plan mode.',
+      updatedLikedIds: [...likedIds],
+      updatedDislikedIds: [...dislikedIds],
+      updatedUnavailableIds: [...unavailableIds],
+    };
+  }
+
+  const targetDaySlot =
+    typeof slotIndex === 'number'
+      ? snapshot.daySlots.find((ds) => ds.slotIndex === slotIndex)
+      : snapshot.daySlots.find((ds) => ds.slotType === slot);
+  const previousEntry = targetDaySlot?.items[0] || null;
+  if (!targetDaySlot || !previousEntry) {
+    return {
+      ok: false,
+      reasonCode: 'slot_empty',
+      messageSo: 'Waqtigan cunto ku jirta oo la beddelo lama helin.',
+      messageEn: 'No meal found in this slot to replace.',
+      updatedLikedIds: [...likedIds],
+      updatedDislikedIds: [...dislikedIds],
+      updatedUnavailableIds: [...unavailableIds],
+    };
+  }
+
+  const nextLiked = likedIds.filter((id) => id !== previousEntry.id);
+  const nextDisliked =
+    feedbackType === 'disliked'
+      ? Array.from(new Set([...dislikedIds, previousEntry.id]))
+      : [...dislikedIds];
+  const nextUnavailable =
+    feedbackType === 'unavailable'
+      ? Array.from(new Set([...unavailableIds, previousEntry.id]))
+      : [...unavailableIds];
+
+  const effectiveSafety: DietarySafetyProfile = {
+    ...dietSafety,
+    selectionMode: 'automatic',
+  };
+  const likedSet = new Set(nextLiked);
+  const dislikedSet = new Set(nextDisliked);
+  const unavailableSet = new Set(nextUnavailable);
+  const activeDayIds = new Set(
+    snapshot.daySlots.flatMap((ds) => ds.items.map((it) => it.id)),
+  );
+
+  // Rank allowed recipes first (matching FitPlan's automatic meal catalog), then safe whole foods
+  const slotRecipes = Object.values(DOMAIN_RECIPES).filter((r) => {
+    if (r.id === previousEntry.id) return false;
+    if (dislikedSet.has(r.id) || unavailableSet.has(r.id)) return false;
+    if (slot === 'dinner' && dinnerPreference === 'light' && r.heavy) {
+      return false;
+    }
+    return r.slot === slot || (slot === 'lunch' && r.slot === 'dinner');
+  });
+
+  const safeRecipeFilter = filterMealsForSafety(
+    slotRecipes.map((r) => r.id),
+    effectiveSafety,
+  );
+  const safeRecipes = [...safeRecipeFilter.allowed].sort((ra, rb) => {
+    const score = (r: typeof ra) => {
+      let s = 0;
+      if (likedSet.has(r.id)) s += 50;
+      if (r.slot === slot) s += 20;
+      if (!activeDayIds.has(r.id)) s += 15;
+      if (slot === 'dinner' && dinnerPreference === 'light' && !r.heavy) s += 10;
+      return s;
+    };
+    return score(rb) - score(ra);
+  });
+
+  let chosenReplacement: { kind: 'recipe' | 'food'; id: string } | null =
+    safeRecipes.length > 0 ? { kind: 'recipe', id: safeRecipes[0].id } : null;
+
+  if (!chosenReplacement) {
+    const safeAlts = buildSafeAlternativesForSlot(
+      slot,
+      targetDaySlot.targetKcal || previousEntry.kcalApprox || 450,
+      effectiveSafety,
+      unavailableSet,
+      dislikedSet,
+      previousEntry.id,
+    );
+    if (safeAlts.length > 0) {
+      chosenReplacement = { kind: safeAlts[0].kind, id: safeAlts[0].id };
+    }
+  }
+
+  if (!chosenReplacement) {
+    return {
+      ok: false,
+      reasonCode: 'no_safe_alternative',
+      messageSo:
+        'FitPlan ma helin cunto kale oo buuxisa xasaasiyadahaaga, u-adkaysi la’aantaada, iyo cuntooyinka la diiday. Fadlan dib u eeg liiska xasaasiyadaha ama cuntooyinka aan la helin.',
+      messageEn:
+        'FitPlan could not find another safe alternative matching all your allergies, intolerances, and exclusions. Please review your food restrictions.',
+      updatedLikedIds: nextLiked,
+      updatedDislikedIds: nextDisliked,
+      updatedUnavailableIds: nextUnavailable,
+    };
+  }
+
+  const replaceRes = replaceMealFoodWithLockedGrams({
+    snapshot,
+    slot,
+    slotIndex: targetDaySlot.slotIndex,
+    itemIndex: 0,
+    actor: 'fitplan_auto',
+    replacement: chosenReplacement,
+    dietSafety: effectiveSafety,
+    dislikedIds: nextDisliked,
+    unavailableIds: nextUnavailable,
+    dateIso,
+  });
+
+  if (!replaceRes.ok) {
+    return {
+      ok: false,
+      reasonCode: 'no_safe_alternative',
+      messageSo: replaceRes.messageSo,
+      messageEn: replaceRes.messageEn,
+      updatedLikedIds: nextLiked,
+      updatedDislikedIds: nextDisliked,
+      updatedUnavailableIds: nextUnavailable,
+    };
+  }
+
+  const cleanReason = String(reason || '').trim();
+  const findingMessageSo =
+    feedbackType === 'unavailable'
+      ? `Ma heli kartid ${previousEntry.title}? FitPlan ayaa kuu raadinaya cunto kale oo ku habboon.`
+      : `Ma jeclid ${previousEntry.title}? FitPlan ayaa kuu raadinaya cunto kale oo ku habboon.`;
+
+  const futureNoteSo = isCurrentSlotAlreadyConsumed
+    ? ' Diiwaanka cuntada aad maanta hore u cuntay lama beddelin; beddelkan wuxuu khuseeyaa waqtiyada soo socda.'
+    : '';
+  const futureNoteEn = isCurrentSlotAlreadyConsumed
+    ? ' Your completed meal record for today was preserved; this replacement applies to upcoming meal slots.'
+    : '';
+
+  const explanationSo = `FitPlan wuxuu kuu beddelay ${previousEntry.title} (${replaceRes.replacedEntry.title}). Qadarka cusub waa ${replaceRes.replacedEntry.totalGrams} g.${futureNoteSo}`;
+  const explanationEn = `FitPlan replaced ${previousEntry.title} with ${replaceRes.replacedEntry.title}. New prescribed portion: ${replaceRes.replacedEntry.totalGrams} g.${futureNoteEn}`;
+
+  const record: MealReplacementRecord = {
+    ...replaceRes.record,
+    slotIndex: targetDaySlot.slotIndex,
+    mode: 'automatic_meal_plan',
+    feedbackType,
+    reason: cleanReason || (feedbackType === 'unavailable' ? 'Ma heli karo' : 'Ma jecli cuntadan'),
+    appliesToFutureOnly: isCurrentSlotAlreadyConsumed,
+  };
+
+  return {
+    ok: true,
+    prescribedGramsLocked: true,
+    feedbackType,
+    reason: record.reason || '',
+    appliesToFutureOnly: isCurrentSlotAlreadyConsumed,
+    updatedSnapshot: replaceRes.updatedSnapshot,
+    replacedEntry: replaceRes.replacedEntry,
+    previousEntry,
+    updatedLikedIds: nextLiked,
+    updatedDislikedIds: nextDisliked,
+    updatedUnavailableIds: nextUnavailable,
+    record,
+    findingMessageSo,
+    explanationSo,
+    explanationEn,
+  };
+}
+
+export interface MealModePlanVersionRecord {
+  versionNum: number;
+  fromMode: ActiveMealPlanningMode;
+  toMode: ActiveMealPlanningMode;
+  switchedAt: string;
+  preservedHistoricalDaysCount: number;
+  todayCompletedMealsPreserved: boolean;
+  noteSo: string;
+  noteEn: string;
+}
+
+export interface SwitchMealPlanningModeParams {
+  currentMode: 'automatic' | 'my_food_choice' | ActiveMealPlanningMode;
+  targetMode: 'automatic' | 'my_food_choice' | ActiveMealPlanningMode;
+  confirmed: boolean;
+  currentPlanVersionNum?: number;
+  frequency: EatingFrequency;
+  dinnerPreference: 'light' | 'any';
+  allergies: AllergenKey[];
+  otherAllergyText?: string;
+  intolerances: IntoleranceKey[];
+  likedIds: string[];
+  dislikedIds: string[];
+  unavailableIds: string[];
+  /** Explicit customer-chosen items for My Food Choice only (never auto-generated dishes) */
+  customSelectedItems: SelectedCatalogEntry[];
+  goalSummary: {
+    targetCalories: number;
+    proteinGrams: number;
+    carbsGrams: number;
+    fatGrams: number;
+  };
+  /** Read-only snapshot of existing tracker records so we verify historical logs are never modified */
+  allTrackers?: Record<string, ExtendedDayTrackerEntry>;
+  todayDayNum?: number;
+}
+
+export interface SwitchMealPlanningModeSuccess {
+  ok: true;
+  activeMealPlanningMode: ActiveMealPlanningMode;
+  selectionMode: 'automatic' | 'my_food_choice';
+  updatedSnapshot: SyncedCatalogPlanSnapshot;
+  preservedPreferences: {
+    allergies: AllergenKey[];
+    otherAllergyText: string;
+    intolerances: IntoleranceKey[];
+    likedIds: string[];
+    dislikedIds: string[];
+    unavailableIds: string[];
+    dinnerPreference: 'light' | 'any';
+    frequency: EatingFrequency;
+  };
+  preservedCustomSelectedItems: SelectedCatalogEntry[];
+  versionRecord: MealModePlanVersionRecord;
+  messageSo: string;
+  messageEn: string;
+}
+
+export interface SwitchMealPlanningModeFailure {
+  ok: false;
+  reasonCode: 'confirmation_required' | 'same_mode';
+  messageSo: string;
+  messageEn: string;
+}
+
+export type MealModeSwitchResult = SwitchMealPlanningModeSuccess | SwitchMealPlanningModeFailure;
+
+/**
+ * Switches the customer's active meal-planning mode ONLY after explicit confirmation.
+ * - Never mutates historical consumed meals or completed meals for today.
+ * - Preserves all allergies, intolerances, likes, dislikes, and unavailable foods.
+ * - Switching to Automatic generates future meal slots via FitPlan's safety engine.
+ * - Switching to My Food Choice leaves unselected future slots honestly empty ("Cunto dooro.").
+ * - Produces a new incremented plan version record for versioning & server sync.
+ */
+export function switchMealPlanningModeSafely(
+  params: SwitchMealPlanningModeParams,
+): MealModeSwitchResult {
+  const fromMode = toActiveMealPlanningMode(params.currentMode);
+  const toMode = toActiveMealPlanningMode(params.targetMode);
+
+  if (fromMode === toMode) {
+    return {
+      ok: false,
+      reasonCode: 'same_mode',
+      messageSo: 'Habkan cuntada ayaad hadda ku jirtaa.',
+      messageEn: 'This meal-planning mode is already active.',
+    };
+  }
+
+  if (params.confirmed !== true) {
+    return {
+      ok: false,
+      reasonCode: 'confirmation_required',
+      messageSo: 'Fadlan xaqiiji beddelka habka cuntada ka hor inta aan la hirgelin.',
+      messageEn: 'Explicit confirmation is required before switching meal-planning modes.',
+    };
+  }
+
+  const nextSelectionMode = toLegacySelectionMode(toMode);
+  // Keep explicit custom items separate — never leak FitPlan's automatic dishes into My Food Choice
+  const safeCustomItems = Array.isArray(params.customSelectedItems)
+    ? [...params.customSelectedItems]
+    : [];
+
+  const updatedSnapshot = buildSyncedMealPlanFromCatalog(
+    {
+      selectionMode: nextSelectionMode,
+      frequency: params.frequency,
+      dinnerPreference: params.dinnerPreference,
+      allergies: [...params.allergies],
+      otherAllergyText: params.otherAllergyText || '',
+      intolerances: [...params.intolerances],
+      likedIds: [...params.likedIds],
+      dislikedIds: [...params.dislikedIds],
+      unavailableIds: [...params.unavailableIds],
+      selectedItems: nextSelectionMode === 'my_food_choice' ? safeCustomItems : [],
+    },
+    params.goalSummary,
+  );
+
+  // Recalculate locked FitPlan grams for any preserved My Food Choice items so customer never has stale grams
+  let finalSnapshot = updatedSnapshot;
+  if (nextSelectionMode === 'my_food_choice' && safeCustomItems.length > 0) {
+    for (const ds of updatedSnapshot.daySlots) {
+      const first = ds.items[0];
+      if (!first) continue;
+      const locked = computeLockedMealEntryForTargetKcal(
+        first.kind,
+        first.id,
+        ds.slotType,
+        ds.targetKcal,
+        first.warnings,
+      );
+      if (locked) {
+        const res = replaceMealFoodWithLockedGrams({
+          snapshot: finalSnapshot,
+          slot: ds.slotType,
+          slotIndex: ds.slotIndex,
+          itemIndex: 0,
+          actor: 'customer_manual',
+          replacement: { kind: first.kind, id: first.id },
+          dietSafety: {
+            allergies: params.allergies,
+            otherAllergyText: params.otherAllergyText || '',
+            intolerances: params.intolerances,
+            selectionMode: 'my_food_choice',
+          },
+          dislikedIds: params.dislikedIds,
+          unavailableIds: params.unavailableIds,
+        });
+        if (res.ok) {
+          finalSnapshot = res.updatedSnapshot;
+        }
+      }
+    }
+  }
+
+  const trackers = params.allTrackers || {};
+  const historicalCount = Object.values(trackers).filter(
+    (t) => Boolean(t?.breakfast || t?.lunch || t?.dinner || t?.snacks || (t?.consumedMeals && Object.keys(t.consumedMeals).length > 0)),
+  ).length;
+  const todayRec = params.todayDayNum ? trackers[String(params.todayDayNum)] : undefined;
+  const todayCompletedMealsPreserved = Boolean(
+    todayRec && (todayRec.breakfast || todayRec.lunch || todayRec.dinner || todayRec.snacks),
+  );
+
+  const nextVersionNum = Math.max(1, Math.round(Number(params.currentPlanVersionNum) || 1)) + 1;
+  const switchedAt = new Date().toISOString();
+  const noteSo =
+    toMode === 'automatic_meal_plan'
+      ? 'Waxaa loo beddelay: FitPlan ayaa cuntada dooranaya (Otomaatig). Taariikhda cuntadii la cunay iyo dookhyadaada waa la ilaaliyey.'
+      : 'Waxaa loo beddelay: Adiga ayaa cuntada dooranaya (My Food Choice). Waqtiyada aan la dooran way bannaanaanayaan ilaa aad cunto doorato.';
+  const noteEn =
+    toMode === 'automatic_meal_plan'
+      ? 'Switched to Automatic Meal Plan (FitPlan selects meals & grams). Past consumed records and preferences were preserved.'
+      : 'Switched to My Food Choice (you pick meals, FitPlan calculates grams). Unselected future slots remain empty until you choose foods.';
+
+  return {
+    ok: true,
+    activeMealPlanningMode: toMode,
+    selectionMode: nextSelectionMode,
+    updatedSnapshot: {
+      ...finalSnapshot,
+      activeMealPlanningMode: toMode,
+    },
+    preservedPreferences: {
+      allergies: [...params.allergies],
+      otherAllergyText: params.otherAllergyText || '',
+      intolerances: [...params.intolerances],
+      likedIds: [...params.likedIds],
+      dislikedIds: [...params.dislikedIds],
+      unavailableIds: [...params.unavailableIds],
+      dinnerPreference: params.dinnerPreference,
+      frequency: params.frequency,
+    },
+    preservedCustomSelectedItems: safeCustomItems,
+    versionRecord: {
+      versionNum: nextVersionNum,
+      fromMode,
+      toMode,
+      switchedAt,
+      preservedHistoricalDaysCount: historicalCount,
+      todayCompletedMealsPreserved,
+      noteSo,
+      noteEn,
+    },
+    messageSo: noteSo,
+    messageEn: noteEn,
   };
 }
 

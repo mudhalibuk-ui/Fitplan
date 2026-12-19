@@ -1837,6 +1837,120 @@ Return strict JSON matching:
     }
   });
 
+  // Record a confirmed meal-planning mode selection/switch in existing plan_versions table
+  app.post('/api/passes/meal-mode-version', rateLimitMiddleware('pass-meal-mode', 30, 5 * 60 * 1000), async (req, res) => {
+    try {
+      if (!isSafeSameOriginMutation(req)) {
+        return res.status(403).json({ success: false, message: 'Origin mismatch.' });
+      }
+      const passCode = sanitizeText(req.body?.passCode, 40).toUpperCase();
+      const rawMode = sanitizeText(req.body?.activeMealPlanningMode, 40);
+      if (!passCode || (rawMode !== 'automatic_meal_plan' && rawMode !== 'my_food_choice')) {
+        return res.status(400).json({
+          success: false,
+          message: 'Pass code iyo habka cuntada (automatic_meal_plan ama my_food_choice) waa waajib.',
+        });
+      }
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [passCode]);
+      if (!pass) {
+        return res.status(404).json({ success: false, message: 'Pass Code-ka lama helin.' });
+      }
+
+      const passToken = extractPassTokenFromRequest(req);
+      const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
+      if (!tokenCheck.valid) {
+        return res.status(401).json({
+          success: false,
+          requiresUnlock: !tokenCheck.hasHash,
+          message: tokenCheck.revoked
+            ? 'Furaha Pass-kan waa la joojiyey.'
+            : 'Looma oggola beddelka nooca qorshaha adigoon haysan Pass Token ama Session sax ah.',
+        });
+      }
+
+      const now = new Date().toISOString();
+      const legacyMode = rawMode === 'my_food_choice' ? 'my_food_choice' : 'automatic';
+      const rawSnapshot = req.body?.snapshot && typeof req.body.snapshot === 'object' ? req.body.snapshot : null;
+      const versionRecord = req.body?.versionRecord && typeof req.body.versionRecord === 'object' ? req.body.versionRecord : null;
+      const remainingDays = Math.max(
+        0,
+        Math.ceil((new Date(pass.expires_at).getTime() - Date.now()) / (24 * 60 * 60 * 1000)),
+      );
+
+      const planPayload = {
+        activeMealPlanningMode: rawMode,
+        selectionMode: legacyMode,
+        switchedAt: now,
+        versionRecord,
+        mealPlanSummary: rawSnapshot
+          ? {
+              frequency: Number((rawSnapshot as any).frequency) || 3,
+              dinnerPreference: (rawSnapshot as any).dinnerPreference === 'any' ? 'any' : 'light',
+              dailyTotals: (rawSnapshot as any).dailyTotals || null,
+              slotCount: Array.isArray((rawSnapshot as any).daySlots) ? (rawSnapshot as any).daySlots.length : 0,
+            }
+          : null,
+      };
+
+      const txResult = await db.transaction(async (tx) => {
+        const prevMaxVer = await tx.get<{ maxv: number }>(
+          'SELECT COALESCE(MAX(version_num), 0) AS maxv FROM plan_versions WHERE pass_code = ?',
+          [pass.pass_code],
+        );
+        const nextVersionNum = (Number(prevMaxVer?.maxv) || 0) + 1;
+
+        await tx.run(
+          `UPDATE plan_versions SET status = 'ARCHIVED' WHERE pass_code = ? AND status = 'ACTIVE'`,
+          [pass.pass_code],
+        );
+
+        const newVersionId = `pv_${crypto.randomBytes(8).toString('hex')}`;
+        await db.upsertPlanVersion(
+          {
+            id: newVersionId,
+            pass_code: pass.pass_code,
+            version_num: nextVersionNum,
+            status: 'ACTIVE',
+            source: 'meal_mode_switch',
+            remaining_days: remainingDays,
+            plan_json: JSON.stringify(planPayload),
+            approved_at: now,
+            created_at: now,
+          },
+          tx,
+        );
+
+        let parsedProfile: Record<string, unknown> = {};
+        try {
+          const tmp = JSON.parse(pass.profile_json || '{}');
+          if (tmp && typeof tmp === 'object' && !Array.isArray(tmp)) {
+            parsedProfile = tmp as Record<string, unknown>;
+          }
+        } catch {
+          parsedProfile = {};
+        }
+        parsedProfile.activeMealPlanningMode = rawMode;
+        parsedProfile.mealModeVersionNum = nextVersionNum;
+        await tx.run('UPDATE plan_passes SET profile_json = ? WHERE pass_code = ?', [
+          JSON.stringify(parsedProfile),
+          pass.pass_code,
+        ]);
+
+        return { versionId: newVersionId, versionNum: nextVersionNum };
+      });
+
+      return res.json({
+        success: true,
+        activeMealPlanningMode: rawMode,
+        versionId: txResult.versionId,
+        versionNum: txResult.versionNum,
+      });
+    } catch (err) {
+      console.error('Meal mode version sync error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Kaydinta habka cuntada way fashilantay.' });
+    }
+  });
+
   // ========================
   // FITPLAN CHECK-IN & RECALIBRATION API
   // ========================

@@ -286,7 +286,16 @@ export function TodayCheckinView({
                 {so ? '(Muhiim)' : '(Required)'}
               </span>
             </div>
-            <p className="text-xs text-[#64748B] mt-1">
+            <div className="text-xs font-bold text-[#0F9D6E] mt-1">
+              {snapshot.selectionMode === 'automatic'
+                ? so
+                  ? 'FITPLAN AYAA CUNTADA DOORTAY'
+                  : 'FITPLAN CHOSE YOUR MEALS'
+                : so
+                  ? 'ADIGA AYAA CUNTADA DOORTAY'
+                  : 'YOU CHOOSE YOUR MEALS'}
+            </div>
+            <p className="text-xs text-[#64748B] mt-0.5">
               {so
                 ? 'Qadarka qorshaha FitPlan wuu xiran yahay. Hoos waxaad ku qori kartaa qadarka aad dhab ahaan cuntay si sax ah.'
                 : 'FitPlan’s prescribed portion is locked. Log the actual grams you consumed below without changing the prescribed plan.'}
@@ -322,22 +331,38 @@ export function TodayCheckinView({
                         </div>
                       </>
                     ) : (
-                      <div className="text-sm text-[#64748B]">
-                        {so
-                          ? 'Waqtigan cunto laguma dooran (My Food Choice — lama beddelin).'
-                          : 'No food selected for this slot (kept honestly empty).'}
+                      <div className="text-sm font-semibold text-[#475569]">
+                        {so ? 'Cunto dooro.' : 'Choose a food.'}
                       </div>
                     )}
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onOpenMealReplacement(slot)}
-                      className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F7F8F5] text-[#0F2438] text-xs font-bold whitespace-nowrap"
-                    >
-                      {so ? 'Beddel Cuntada' : 'Swap Food'}
-                    </button>
+                    {snapshot.selectionMode === 'my_food_choice' ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenMealReplacement(slot)}
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F7F8F5] text-[#0F2438] text-xs font-bold whitespace-nowrap"
+                      >
+                        {entry
+                          ? so
+                            ? 'Beddel Cuntada'
+                            : 'Change Food'
+                          : so
+                            ? 'Dooro Cunto'
+                            : 'Choose Food'}
+                      </button>
+                    ) : (
+                      entry && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenMealReplacement(slot)}
+                          className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#FFFBEB] text-[#0F2438] text-xs font-bold whitespace-nowrap"
+                        >
+                          {so ? 'Ma heli karo?' : 'Not available?'}
+                        </button>
+                      )
+                    )}
                     {entry && (
                       <button
                         type="button"

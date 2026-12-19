@@ -14,6 +14,9 @@
 
 import {
   buildSyncedMealPlanFromCatalog,
+  toActiveMealPlanningMode,
+  toLegacySelectionMode,
+  type ActiveMealPlanningMode,
   type AllergenKey,
   type EatingFrequency,
   type IntoleranceKey,
@@ -24,6 +27,7 @@ import {
   mergeDayTrackersSafely,
   type CustomerReminderSettings,
   type ExtendedDayTrackerEntry,
+  type MealModePlanVersionRecord,
   type MealReplacementRecord,
   type PrescribedExerciseItem,
 } from './fitplanSmartExperience';
@@ -62,6 +66,7 @@ export interface SavedBookProfile {
   startDate?: string;
   dinnerPreference?: 'light' | 'any';
   avoid?: string;
+  activeMealPlanningMode?: ActiveMealPlanningMode;
 }
 
 export interface SavedUnlockedBook {
@@ -98,6 +103,27 @@ export function loadSavedBook(): SavedUnlockedBook | null {
     return parsed;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Persists the customer's active meal-planning mode inside their existing
+ * unlocked book/profile record without modifying any other customer fields.
+ */
+export function saveBookActiveMealMode(mode: ActiveMealPlanningMode): void {
+  try {
+    const existing = loadSavedBook();
+    if (!existing) return;
+    const next: SavedUnlockedBook = {
+      ...existing,
+      profile: {
+        ...(existing.profile || {}),
+        activeMealPlanningMode: mode,
+      },
+    };
+    localStorage.setItem(BOOK_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -192,12 +218,20 @@ export function loadOrBuildCatalogState(book: SavedUnlockedBook | null): SavedFo
     if (raw) {
       const parsed = JSON.parse(raw) as SavedFoodCatalogState;
       if (parsed && typeof parsed === 'object') {
+        const resolvedLegacyMode = toLegacySelectionMode(
+          parsed.activeMealPlanningMode || parsed.selectionMode || book?.profile?.activeMealPlanningMode,
+        );
+        const resolvedActiveMode = toActiveMealPlanningMode(resolvedLegacyMode);
         const snapshot: SyncedCatalogPlanSnapshot =
           parsed.resolvedPlanSnapshot && Array.isArray(parsed.resolvedPlanSnapshot.daySlots)
-            ? parsed.resolvedPlanSnapshot
+            ? {
+                ...parsed.resolvedPlanSnapshot,
+                selectionMode: resolvedLegacyMode,
+                activeMealPlanningMode: resolvedActiveMode,
+              }
             : buildSyncedMealPlanFromCatalog(
                 {
-                  selectionMode: parsed.selectionMode === 'automatic' ? 'automatic' : 'my_food_choice',
+                  selectionMode: resolvedLegacyMode,
                   frequency: (parsed.frequency || 3) as EatingFrequency,
                   dinnerPreference: parsed.dinnerPreference || 'light',
                   allergies: (Array.isArray(parsed.allergies) ? parsed.allergies : []) as AllergenKey[],
@@ -217,18 +251,32 @@ export function loadOrBuildCatalogState(book: SavedUnlockedBook | null): SavedFo
               );
         return {
           ...parsed,
+          selectionMode: resolvedLegacyMode,
+          activeMealPlanningMode: resolvedActiveMode,
+          // Existing legacy saved records stay active immediately (backward compatible)
+          modeSelectedByCustomer: parsed.modeSelectedByCustomer ?? true,
+          planVersionNum: Math.max(1, Number(parsed.planVersionNum) || 1),
+          modeVersionHistory: Array.isArray(parsed.modeVersionHistory) ? parsed.modeVersionHistory : [],
+          customSelectedItems: Array.isArray(parsed.customSelectedItems)
+            ? parsed.customSelectedItems
+            : resolvedLegacyMode === 'my_food_choice' && Array.isArray(parsed.selectedItems)
+              ? parsed.selectedItems
+              : [],
           totals: snapshot.dailyTotals,
           resolvedPlanSnapshot: snapshot,
         };
       }
     }
   } catch {
-    // fall through to clean default automatic plan
+    // fall through to clean default plan
   }
 
+  const profileSavedMode = book?.profile?.activeMealPlanningMode;
+  const initialLegacyMode = toLegacySelectionMode(profileSavedMode);
+  const initialActiveMode = toActiveMealPlanningMode(profileSavedMode);
   const defaultSnapshot = buildSyncedMealPlanFromCatalog(
     {
-      selectionMode: 'automatic',
+      selectionMode: initialLegacyMode,
       frequency: 3,
       dinnerPreference: book?.profile?.dinnerPreference === 'any' ? 'any' : 'light',
       allergies: [],
@@ -250,7 +298,12 @@ export function loadOrBuildCatalogState(book: SavedUnlockedBook | null): SavedFo
   return {
     version: 1,
     updatedAt: new Date().toISOString(),
-    selectionMode: 'automatic',
+    selectionMode: initialLegacyMode,
+    activeMealPlanningMode: initialActiveMode,
+    modeSelectedByCustomer: Boolean(profileSavedMode),
+    planVersionNum: 1,
+    modeVersionHistory: [],
+    customSelectedItems: [],
     frequency: 3,
     dinnerPreference: book?.profile?.dinnerPreference === 'any' ? 'any' : 'light',
     allergies: [],
@@ -488,6 +541,51 @@ export async function syncTrackersWithServer(
     return { synced: true, merged, hasPending: hasPendingLocalChanges };
   } catch {
     return { synced: false, merged: localTrackers, hasPending: true };
+  }
+}
+
+/**
+ * Syncs a confirmed meal-planning mode switch to the existing server `plan_versions`
+ * table (preserving past versions as ARCHIVED) when the customer has an active pass.
+ */
+export async function syncMealModeVersionWithServer(
+  book: SavedUnlockedBook | null,
+  payload: {
+    activeMealPlanningMode: ActiveMealPlanningMode;
+    versionRecord?: MealModePlanVersionRecord;
+    snapshot: SyncedCatalogPlanSnapshot;
+  },
+): Promise<{ synced: boolean; serverVersionNum?: number }> {
+  const passCode = String(book?.passInfo?.passCode || '').trim();
+  const passToken = String(book?.passInfo?.passToken || '').trim();
+  if (!passCode || !passToken) return { synced: false };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { synced: false };
+  }
+  try {
+    const resp = await fetch('/api/passes/meal-mode-version', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-pass-token': passToken,
+      },
+      body: JSON.stringify({
+        passCode,
+        passToken,
+        activeMealPlanningMode: payload.activeMealPlanningMode,
+        versionRecord: payload.versionRecord || null,
+        snapshot: payload.snapshot,
+      }),
+    });
+    if (!resp.ok) return { synced: false };
+    const json = (await resp.json().catch(() => ({}))) as {
+      success?: boolean;
+      versionNum?: number;
+    };
+    return { synced: Boolean(json.success), serverVersionNum: json.versionNum };
+  } catch {
+    return { synced: false };
   }
 }
 

@@ -2999,10 +2999,27 @@ export interface SyncedDaySlot {
   emptyReason?: string;
 }
 
+export type ActiveMealPlanningMode = 'automatic_meal_plan' | 'my_food_choice';
+
+export function toActiveMealPlanningMode(
+  mode: string | null | undefined,
+): ActiveMealPlanningMode {
+  if (mode === 'my_food_choice') return 'my_food_choice';
+  return 'automatic_meal_plan';
+}
+
+export function toLegacySelectionMode(
+  mode: string | null | undefined,
+): 'automatic' | 'my_food_choice' {
+  if (mode === 'my_food_choice') return 'my_food_choice';
+  return 'automatic';
+}
+
 export interface SyncedCatalogPlanSnapshot {
   version: 1;
   generatedAt: string;
   selectionMode: 'automatic' | 'my_food_choice';
+  activeMealPlanningMode?: ActiveMealPlanningMode;
   frequency: EatingFrequency;
   dinnerPreference: 'light' | 'any';
   goalSummary: {
@@ -3372,7 +3389,7 @@ export function buildSyncedMealPlanFromCatalog(
       emptyReason:
         assigned.length === 0
           ? input.selectionMode === 'my_food_choice'
-            ? `Cunto ma aadan dooran waqtigan (${row.labelSo}) — laguma beddelin cunto kale.`
+            ? 'Cunto dooro.'
             : `Cunto ammaan ah oo ${row.labelSo} ah laguma helin shuruudahaaga.`
           : undefined,
     };
@@ -3421,6 +3438,7 @@ export function buildSyncedMealPlanFromCatalog(
     version: 1,
     generatedAt: new Date().toISOString(),
     selectionMode: input.selectionMode,
+    activeMealPlanningMode: toActiveMealPlanningMode(input.selectionMode),
     frequency,
     dinnerPreference: input.dinnerPreference || 'light',
     goalSummary: {

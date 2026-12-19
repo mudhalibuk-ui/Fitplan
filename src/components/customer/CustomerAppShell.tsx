@@ -12,23 +12,30 @@ import {
 } from 'lucide-react';
 import {
   buildSyncedMealPlanFromCatalog,
+  toActiveMealPlanningMode,
+  toLegacySelectionMode,
+  type ActiveMealPlanningMode,
   type EatingFrequency,
   type SyncedCatalogPlanSnapshot,
+  type SyncedMealEntry,
 } from '../../lib/fitplanDomain';
 import {
   adaptDailyWorkoutForCustomer,
+  calculateConsumedMealFromPlanned,
   computeCustomerProgressSummary,
   computeWeeklyProgressSummary,
   evaluateDueReminders,
   getTodayIsoInTimezone,
   isScheduledWorkoutDayForMonIndex,
   resolveDashboardHeroContext,
+  switchMealPlanningModeSafely,
   validateDailyCheckin,
+  type AutomaticFeedbackReplacementSuccess,
   type CustomerReminderSettings,
   type DueReminderNotification,
   type ExtendedDayTrackerEntry,
   type MealReplacementRecord,
-  type ReplaceMealFoodSuccess,
+  type MyFoodChoiceSlotResultSuccess,
   type ReplaceableMealSlot,
 } from '../../lib/fitplanSmartExperience';
 import {
@@ -44,10 +51,12 @@ import {
   loadSentReminderKeys,
   markReminderKeySent,
   saveAllTrackers,
+  saveBookActiveMealMode,
   saveCatalogState,
   saveLanguagePreference,
   saveMealReplacementRecord,
   saveReminderSettings,
+  syncMealModeVersionWithServer,
   syncTrackersWithServer,
   type AppLanguage,
   type CustomerNavTab,
@@ -496,22 +505,13 @@ export function CustomerAppShell({
     onCatalogStateSaved(nextState);
   };
 
-  const handleApplyMealReplacement = (res: ReplaceMealFoodSuccess) => {
-    const nextState: SavedFoodCatalogState = {
-      ...catalogState,
-      updatedAt: new Date().toISOString(),
-      totals: res.updatedSnapshot.dailyTotals,
-      resolvedPlanSnapshot: res.updatedSnapshot,
-    };
-    persistNewCatalog(nextState);
-    setRecentReplacements(saveMealReplacementRecord(res.record));
-  };
-
-  const handleSwitchMode = (mode: 'automatic' | 'my_food_choice') => {
-    if (mode === catalogState.selectionMode) return;
+  const handleSelectInitialMode = (mode: ActiveMealPlanningMode) => {
+    const legacyMode = toLegacySelectionMode(mode);
+    const customItems =
+      legacyMode === 'my_food_choice' ? catalogState.customSelectedItems || [] : [];
     const nextSnapshot = buildSyncedMealPlanFromCatalog(
       {
-        selectionMode: mode,
+        selectionMode: legacyMode,
         frequency: catalogState.frequency,
         dinnerPreference: catalogState.dinnerPreference,
         allergies: catalogState.allergies,
@@ -520,7 +520,7 @@ export function CustomerAppShell({
         likedIds: catalogState.likedIds,
         dislikedIds: catalogState.dislikedIds,
         unavailableIds: catalogState.unavailableIds,
-        selectedItems: catalogState.selectedItems,
+        selectedItems: customItems,
       },
       {
         targetCalories: targets.targetCalories,
@@ -529,16 +529,181 @@ export function CustomerAppShell({
         fatGrams: targets.fatGrams,
       },
     );
+    saveBookActiveMealMode(mode);
+    setBook(loadSavedBook());
     persistNewCatalog({
       ...catalogState,
-      selectionMode: mode,
+      selectionMode: legacyMode,
+      activeMealPlanningMode: mode,
+      modeSelectedByCustomer: true,
+      selectedItems: customItems,
       updatedAt: new Date().toISOString(),
       totals: nextSnapshot.dailyTotals,
       resolvedPlanSnapshot: nextSnapshot,
     });
+    void syncMealModeVersionWithServer(book, {
+      activeMealPlanningMode: mode,
+      snapshot: nextSnapshot,
+    });
+  };
+
+  const handleConfirmSwitchMode = (targetMode: ActiveMealPlanningMode) => {
+    const res = switchMealPlanningModeSafely({
+      currentMode:
+        catalogState.activeMealPlanningMode || toActiveMealPlanningMode(catalogState.selectionMode),
+      targetMode,
+      confirmed: true,
+      currentPlanVersionNum: catalogState.planVersionNum || 1,
+      frequency: catalogState.frequency,
+      dinnerPreference: catalogState.dinnerPreference,
+      allergies: catalogState.allergies,
+      otherAllergyText: catalogState.otherAllergyText,
+      intolerances: catalogState.intolerances,
+      likedIds: catalogState.likedIds,
+      dislikedIds: catalogState.dislikedIds,
+      unavailableIds: catalogState.unavailableIds,
+      customSelectedItems: catalogState.customSelectedItems || [],
+      goalSummary: {
+        targetCalories: targets.targetCalories,
+        proteinGrams: targets.proteinGrams,
+        carbsGrams: targets.carbsGrams,
+        fatGrams: targets.fatGrams,
+      },
+      allTrackers,
+      todayDayNum,
+    });
+
+    if (!res.ok) return;
+
+    saveBookActiveMealMode(res.activeMealPlanningMode);
+    setBook(loadSavedBook());
+
+    const nextHistory = [
+      res.versionRecord,
+      ...(Array.isArray(catalogState.modeVersionHistory) ? catalogState.modeVersionHistory : []),
+    ].slice(0, 20);
+
+    persistNewCatalog({
+      ...catalogState,
+      selectionMode: res.selectionMode,
+      activeMealPlanningMode: res.activeMealPlanningMode,
+      modeSelectedByCustomer: true,
+      planVersionNum: res.versionRecord.versionNum,
+      modeVersionHistory: nextHistory,
+      customSelectedItems: res.preservedCustomSelectedItems,
+      selectedItems:
+        res.selectionMode === 'my_food_choice' ? res.preservedCustomSelectedItems : [],
+      updatedAt: res.versionRecord.switchedAt,
+      totals: res.updatedSnapshot.dailyTotals,
+      resolvedPlanSnapshot: res.updatedSnapshot,
+    });
+
+    void syncMealModeVersionWithServer(book, {
+      activeMealPlanningMode: res.activeMealPlanningMode,
+      versionRecord: res.versionRecord,
+      snapshot: res.updatedSnapshot,
+    });
+  };
+
+  const handleApplyMyFoodChoiceReplacement = (res: MyFoodChoiceSlotResultSuccess) => {
+    const nextState: SavedFoodCatalogState = {
+      ...catalogState,
+      selectionMode: 'my_food_choice',
+      activeMealPlanningMode: 'my_food_choice',
+      modeSelectedByCustomer: true,
+      selectedItems: res.updatedSelectedItems,
+      customSelectedItems: res.updatedSelectedItems,
+      updatedAt: new Date().toISOString(),
+      totals: res.updatedSnapshot.dailyTotals,
+      resolvedPlanSnapshot: res.updatedSnapshot,
+    };
+    persistNewCatalog(nextState);
+    setRecentReplacements(saveMealReplacementRecord(res.record));
+  };
+
+  const handleClearMyFoodChoiceSlot = (
+    updatedSnapshot: SyncedCatalogPlanSnapshot,
+    updatedSelectedItems: SavedFoodCatalogState['selectedItems'],
+  ) => {
+    const nextState: SavedFoodCatalogState = {
+      ...catalogState,
+      selectionMode: 'my_food_choice',
+      activeMealPlanningMode: 'my_food_choice',
+      modeSelectedByCustomer: true,
+      selectedItems: updatedSelectedItems,
+      customSelectedItems: updatedSelectedItems,
+      updatedAt: new Date().toISOString(),
+      totals: updatedSnapshot.dailyTotals,
+      resolvedPlanSnapshot: updatedSnapshot,
+    };
+    persistNewCatalog(nextState);
+  };
+
+  const handleApplyAutomaticFeedbackReplacement = (
+    res: AutomaticFeedbackReplacementSuccess,
+  ) => {
+    const nextState: SavedFoodCatalogState = {
+      ...catalogState,
+      selectionMode: 'automatic',
+      activeMealPlanningMode: 'automatic_meal_plan',
+      modeSelectedByCustomer: true,
+      likedIds: res.updatedLikedIds,
+      dislikedIds: res.updatedDislikedIds,
+      unavailableIds: res.updatedUnavailableIds,
+      updatedAt: new Date().toISOString(),
+      totals: res.updatedSnapshot.dailyTotals,
+      resolvedPlanSnapshot: res.updatedSnapshot,
+    };
+    persistNewCatalog(nextState);
+    setRecentReplacements(saveMealReplacementRecord(res.record));
+  };
+
+  const handleToggleMealEaten = (
+    slot: ReplaceableMealSlot,
+    entry: SyncedMealEntry,
+    eaten: boolean,
+  ) => {
+    const consumedRecord = calculateConsumedMealFromPlanned(
+      entry,
+      slot,
+      eaten ? entry.totalGrams : 0,
+    );
+    const slotBoolKey = slot === 'snack' ? 'snacks' : slot;
+    const nowIso = new Date().toISOString();
+    handleUpdateTodayTracker((prev) => ({
+      ...prev,
+      [slotBoolKey]: eaten,
+      consumedMeals: {
+        ...(prev.consumedMeals || {}),
+        [slot]: consumedRecord,
+      },
+      dailyCheckin: {
+        dateIso: todayDateIso,
+        mealsChecked: true,
+        waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
+        waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
+        workoutStatus: prev.dailyCheckin?.workoutStatus || (prev.workout ? 'completed' : 'pending'),
+        energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+        fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+        sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+        recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+        sleepHours: prev.dailyCheckin?.sleepHours ?? (prev.sleepHours || null),
+        sleepQuality: prev.dailyCheckin?.sleepQuality ?? null,
+        weightKg: prev.dailyCheckin?.weightKg ?? null,
+        note: prev.dailyCheckin?.note ?? '',
+        updatedAt: nowIso,
+      },
+      dateIso: todayDateIso,
+      updatedAt: nowIso,
+      pendingSync: true,
+    }));
   };
 
   const handleChangeFrequency = (freq: EatingFrequency) => {
+    const effectiveSelectedItems =
+      catalogState.selectionMode === 'my_food_choice'
+        ? catalogState.customSelectedItems || catalogState.selectedItems || []
+        : [];
     const nextSnapshot = buildSyncedMealPlanFromCatalog(
       {
         selectionMode: catalogState.selectionMode,
@@ -550,7 +715,7 @@ export function CustomerAppShell({
         likedIds: catalogState.likedIds,
         dislikedIds: catalogState.dislikedIds,
         unavailableIds: catalogState.unavailableIds,
-        selectedItems: catalogState.selectedItems,
+        selectedItems: effectiveSelectedItems,
       },
       {
         targetCalories: targets.targetCalories,
@@ -713,13 +878,18 @@ export function CustomerAppShell({
           <SmartMealPlanView
             lang={lang}
             todayDateIso={todayDateIso}
+            todayTracker={todayTracker}
             catalogState={catalogState}
             snapshot={snapshot}
             recentReplacements={recentReplacements}
             initialSwapSlot={pendingSwapSlot}
             onClearInitialSwapSlot={() => setPendingSwapSlot(null)}
-            onApplyMealReplacement={handleApplyMealReplacement}
-            onSwitchMode={handleSwitchMode}
+            onSelectInitialMode={handleSelectInitialMode}
+            onConfirmSwitchMode={handleConfirmSwitchMode}
+            onApplyMyFoodChoiceReplacement={handleApplyMyFoodChoiceReplacement}
+            onClearMyFoodChoiceSlot={handleClearMyFoodChoiceSlot}
+            onApplyAutomaticFeedbackReplacement={handleApplyAutomaticFeedbackReplacement}
+            onToggleMealEaten={handleToggleMealEaten}
             onChangeFrequency={handleChangeFrequency}
             onOpenFullCatalogPrefs={() =>
               onOpenFoodCatalogModal({
