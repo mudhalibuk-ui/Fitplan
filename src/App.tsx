@@ -458,6 +458,27 @@ export default function App() {
                 );
               }
             }}
+            onSaveDetailedLog={async (logEntry) => {
+              const activePassCode = (entryParams.pass || checkinCode || '').trim();
+              const activePassToken = (entryParams.passToken || checkinToken || '').trim();
+              if (!activePassCode) return;
+              try {
+                await fetch('/api/passes/workout-logs', {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    ...(activePassToken ? { 'x-pass-token': activePassToken } : {}),
+                  },
+                  body: JSON.stringify({
+                    passCode: activePassCode,
+                    ...logEntry,
+                  }),
+                });
+              } catch {
+                // Local UI feedback already shown; offline retry can be added later.
+              }
+            }}
           />
         </ViewErrorBoundary>
       )}

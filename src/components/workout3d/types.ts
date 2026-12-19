@@ -226,3 +226,113 @@ export const MUSCLE_SOMALI_DETAILS: Record<
     role: 'Waxay kordhiyaan gubashada kalooriga iyo awoodda socodka maalinlaha ah.',
   },
 };
+
+// ---------------------------------------------------------------------------
+// 3D & Video Exercise Asset Integration Architecture
+// (Current repository contains temporary 2-frame JPG placeholders only — no
+// genuine GLB/GLTF/FBX/MP4/WEBM assets are bundled yet.)
+// ---------------------------------------------------------------------------
+
+export type ExerciseMediaType =
+  | 'glb'
+  | 'gltf'
+  | 'fbx'
+  | 'video_mp4'
+  | 'video_webm'
+  | 'placeholder_2frame_jpg';
+
+export type TrainerModelType = 'male_modest' | 'female_hijab_modest';
+
+export interface FemaleModestySpec {
+  hijabRequired: true;
+  looseLongSleeveTop: true;
+  fullLengthTrousers: true;
+  anatomicalMuscleOverlayMode: 'clothing_red_highlight';
+  noExposedSkinMuscleMesh: true;
+}
+
+export interface Exercise3DAssetSpec {
+  poseKey: ExercisePoseKey;
+  trainerType: TrainerModelType;
+  mediaType: ExerciseMediaType;
+  assetStatus: 'ready' | 'pending_external_asset';
+  primaryAssetUrl: string;
+  secondaryAssetUrl?: string;
+  posterUrl?: string;
+  silent: true;
+  noNarration: true;
+  noEmbeddedText: true;
+  muscleOverlayMode: 'clothing_red_highlight';
+  femaleModestySpec?: FemaleModestySpec;
+  noticeSo: string;
+}
+
+export const FEMALE_MODESTY_STANDARD: FemaleModestySpec = {
+  hijabRequired: true,
+  looseLongSleeveTop: true,
+  fullLengthTrousers: true,
+  anatomicalMuscleOverlayMode: 'clothing_red_highlight',
+  noExposedSkinMuscleMesh: true,
+};
+
+// Registry for future real 3D/video assets (empty until genuine assets are delivered & verified)
+const EXTERNAL_3D_ASSET_REGISTRY: Partial<
+  Record<
+    `${ExercisePoseKey}:${TrainerModelType}`,
+    {
+      mediaType: Exclude<ExerciseMediaType, 'placeholder_2frame_jpg'>;
+      url: string;
+      posterUrl?: string;
+    }
+  >
+> = {};
+
+export function getExerciseAssetManifest(
+  poseKey: string,
+  gender: AthleteGender = 'rag',
+): Exercise3DAssetSpec {
+  const clean = String(poseKey || '').trim().toLowerCase() as ExercisePoseKey;
+  const resolvedKey: ExercisePoseKey = EXERCISE_FRAME_SPECS[clean] ? clean : 'stretch';
+  const trainerType: TrainerModelType =
+    gender === 'dumar' ? 'female_hijab_modest' : 'male_modest';
+  const frameSpec = EXERCISE_FRAME_SPECS[resolvedKey];
+  const external = EXTERNAL_3D_ASSET_REGISTRY[`${resolvedKey}:${trainerType}`];
+
+  if (external) {
+    return {
+      poseKey: resolvedKey,
+      trainerType,
+      mediaType: external.mediaType,
+      assetStatus: 'ready',
+      primaryAssetUrl: external.url,
+      posterUrl: external.posterUrl || frameSpec.frames[0],
+      silent: true,
+      noNarration: true,
+      noEmbeddedText: true,
+      muscleOverlayMode: 'clothing_red_highlight',
+      ...(trainerType === 'female_hijab_modest' ? { femaleModestySpec: FEMALE_MODESTY_STANDARD } : {}),
+      noticeSo:
+        trainerType === 'female_hijab_modest'
+          ? 'Tababare dumar xijaaban oo dharka dushooda murqaha laga iftiiminayo (aamusnaan / bilaa cod).'
+          : 'Tababare rag asturan oo dharka dushooda murqaha laga iftiiminayo (aamusnaan / bilaa cod).',
+    };
+  }
+
+  return {
+    poseKey: resolvedKey,
+    trainerType,
+    mediaType: 'placeholder_2frame_jpg',
+    assetStatus: 'pending_external_asset',
+    primaryAssetUrl: frameSpec.frames[0],
+    secondaryAssetUrl: frameSpec.frames[1],
+    posterUrl: frameSpec.frames[0],
+    silent: true,
+    noNarration: true,
+    noEmbeddedText: true,
+    muscleOverlayMode: 'clothing_red_highlight',
+    ...(trainerType === 'female_hijab_modest' ? { femaleModestySpec: FEMALE_MODESTY_STANDARD } : {}),
+    noticeSo:
+      'Sawirro Ku-Meel-Gaar ah (2-Sawir JPG) — Faylasha 3D dhabta ah (GLB/GLTF/FBX/MP4) weli lama soo gelin; loop-ka sawirradani ma aha 3D animation.',
+  };
+}
+

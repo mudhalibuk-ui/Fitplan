@@ -355,6 +355,8 @@
         premierWalletNumber: '0630000101',
         merchantName: 'FitPlan Somalia',
         supportPhone: '0615000101',
+        supportWhatsappNumber: '',
+        supportWhatsappConfigured: false,
         supportHours: 'Sabti – Khamiis · 08:00 AM – 09:00 PM',
         evcApiConfigured: false,
         currency: 'USD'
@@ -2707,6 +2709,27 @@
       baasto:   { name: 'Baasto / Makarooni karsan', state: 'cooked', kcal: 158, p: 5.8, c: 30.9, f: 0.9, fiber: 1.8, unit: 'koob', unitG: 140, source: 'USDA FDC (Pasta cooked)' },
       hilib_ari:{ name: 'Hilib ari karsan (baruur yar)', state: 'cooked', kcal: 143, p: 27.1, c: 0.0, f: 3.0, fiber: 0.0, unit: 'cad/saxan yar', unitG: 120, source: 'USDA FDC (Goat meat cooked lean)' },
       hilib_lo: { name: 'Hilib lo’ karsan (baruur yar)', state: 'cooked', kcal: 215, p: 27.5, c: 0.0, f: 11.2, fiber: 0.0, unit: 'cad/saxan yar', unitG: 120, source: 'USDA FDC (Lean beef cooked)' },
+      hilib_geel: { name: 'Hilib geel karsan (baruur yar)', state: 'cooked', kcal: 158, p: 27.0, c: 0.0, f: 5.0, fiber: 0.0, unit: 'cad/saxan yar', unitG: 120, source: 'FAO regional est. (lean camel cooked)' },
+      beer_ari: { name: 'Beer ari karsan', state: 'cooked', kcal: 175, p: 25.5, c: 2.5, f: 6.5, fiber: 0.0, unit: 'saxan yar', unitG: 120, source: 'Provisional liver est.' },
+      beer_lo:  { name: 'Beer lo’ karsan', state: 'cooked', kcal: 175, p: 26.5, c: 3.8, f: 4.7, fiber: 0.0, unit: 'saxan yar', unitG: 120, source: 'USDA FDC 169451 (Beef liver cooked)' },
+      beer_geel:{ name: 'Beer geel karsan', state: 'cooked', kcal: 168, p: 25.0, c: 3.0, f: 5.5, fiber: 0.0, unit: 'saxan yar', unitG: 120, source: 'Provisional camel liver est.' },
+      qamadi_bulgur: { name: 'Qamadi jajaban (bulgur karsan)', state: 'cooked', kcal: 83, p: 3.1, c: 18.6, f: 0.2, fiber: 4.5, unit: 'koob', unitG: 180, source: 'USDA FDC 170287 (Bulgur cooked — NOT cambuulo)' },
+      baradho:  { name: 'Baradho karsan', state: 'cooked', kcal: 87, p: 1.9, c: 20.1, f: 0.1, fiber: 1.8, unit: 'xabbo/koob', unitG: 150, source: 'USDA FDC 170030 (Potato boiled)' },
+      soor_maize: { name: 'Soor galley (biyo lagu kariyey)', state: 'cooked', kcal: 70, p: 1.6, c: 15.2, f: 0.4, fiber: 1.4, unit: 'koob', unitG: 200, source: 'USDA FDC 170289 (Cornmeal cooked)' },
+      soor_sorghum: { name: 'Soor masaggo (biyo lagu kariyey)', state: 'cooked', kcal: 98, p: 3.1, c: 21.0, f: 0.9, fiber: 2.0, unit: 'koob', unitG: 200, source: 'Estimated sorghum cooked' },
+      digir_cad:{ name: 'Digir cad (cowpeas karsan)', state: 'cooked', kcal: 116, p: 7.7, c: 20.8, f: 0.5, fiber: 6.5, unit: 'koob', unitG: 170, source: 'USDA FDC 173757 (Cowpeas boiled)' },
+      garow:    { name: 'Garow / Chickpeas karsan', state: 'cooked', kcal: 164, p: 8.9, c: 27.4, f: 2.6, fiber: 7.6, unit: 'koob', unitG: 165, source: 'USDA FDC (Chickpeas boiled)' },
+      saliid_macsaro: { name: 'Saliid macsaro (sesame oil)', state: 'raw', kcal: 884, p: 0.0, c: 0.0, f: 100.0, fiber: 0.0, unit: 'qaaddo yar', unitG: 4.5, source: 'USDA FDC 171015 (Sesame oil)' },
+      moos:     { name: 'Moos (banana)', state: 'raw', kcal: 89, p: 1.1, c: 22.8, f: 0.3, fiber: 2.6, unit: 'xabbo', unitG: 118, source: 'USDA FDC 173944' },
+      tufaax:   { name: 'Tufaax (apple)', state: 'raw', kcal: 52, p: 0.3, c: 13.8, f: 0.2, fiber: 2.4, unit: 'xabbo', unitG: 160, source: 'USDA FDC 171688' },
+      cambe:    { name: 'Cambe (mango)', state: 'raw', kcal: 60, p: 0.8, c: 15.0, f: 0.4, fiber: 1.6, unit: 'koob', unitG: 165, source: 'USDA FDC 169910' },
+      babaay:   { name: 'Babaay (papaya)', state: 'raw', kcal: 43, p: 0.5, c: 10.8, f: 0.3, fiber: 1.7, unit: 'koob', unitG: 145, source: 'USDA FDC 169926' },
+      timir:    { name: 'Timir (dates)', state: 'raw', kcal: 277, p: 1.8, c: 75.0, f: 0.2, fiber: 6.7, unit: 'xabbo', unitG: 8, source: 'USDA FDC 168191' },
+      laws:     { name: 'Laws / Loos duban', state: 'cooked', kcal: 587, p: 24.4, c: 21.3, f: 49.7, fiber: 8.4, unit: 'cantoobo', unitG: 28, source: 'USDA FDC 173806' },
+      yoogarti: { name: 'Yoogarti caadi ah', state: 'cooked', kcal: 61, p: 3.5, c: 4.7, f: 3.3, fiber: 0.0, unit: 'koob yar', unitG: 150, source: 'USDA FDC 171284' },
+      shaah_sade: { name: 'Shaah sade (sonkor la’aan)', state: 'cooked', kcal: 1, p: 0.0, c: 0.3, f: 0.0, fiber: 0.0, unit: 'koob', unitG: 240, source: 'USDA FDC 171917' },
+      qaxwo:    { name: 'Qaxwo / Coffee madow (sonkor la’aan)', state: 'cooked', kcal: 2, p: 0.1, c: 0.0, f: 0.0, fiber: 0.0, unit: 'koob', unitG: 240, source: 'USDA FDC 171890' },
+      cappuccino: { name: 'Cappuccino (caano & espresso, sonkor la’aan)', state: 'cooked', kcal: 42, p: 2.2, c: 3.3, f: 2.3, fiber: 0.0, unit: 'koob', unitG: 200, source: 'Estimated espresso + milk' },
       digaag:   { name: 'Digaag (maqaar la’aan)', state: 'cooked', kcal: 165, p: 31.0, c: 0.0, f: 3.6, fiber: 0.0, unit: 'cad', unitG: 140, source: 'USDA FDC (Chicken breast cooked)' },
       kalluun:  { name: 'Kalluun duban', state: 'cooked', kcal: 144, p: 28.0, c: 0.0, f: 3.2, fiber: 0.0, unit: 'cad', unitG: 150, source: 'USDA FDC / FAO Marine Fish' },
       ukun:     { name: 'Ukun la kariyey', state: 'cooked', kcal: 147, p: 12.6, c: 1.1, f: 9.9, fiber: 0.0, unit: 'xabbo', unitG: 50, source: 'USDA FDC (Whole egg cooked)' },
@@ -2849,13 +2872,13 @@
       },
       qamadi_camel: {
         status: 'estimated_reference',
-        cookingMethod: 'Cambuulo/digir karsan + hilib ari + ansalaato',
-        oilAssumption: '~1.5 qaaddo yar (7g) saliid',
+        cookingMethod: 'Qamadi jajaban (bulgur) karsan + hilib geel + ansalaato',
+        oilAssumption: '~1.5 qaaddo yar (6g) saliid',
         items: [
-          { id: 'cambuulo', g: 165 },
-          { id: 'hilib_ari', g: 120 },
+          { id: 'qamadi_bulgur', g: 220 },
+          { id: 'hilib_geel', g: 135 },
           { id: 'khudaar', g: 130 },
-          { id: 'saliid', g: 7 }
+          { id: 'saliid', g: 6 }
         ]
       },
       misir_plate: {
@@ -2871,12 +2894,12 @@
       },
       potato_chicken: {
         status: 'estimated_reference',
-        cookingMethod: 'Kalluun duban + digir karsan + khudaar/saladh',
+        cookingMethod: 'Baradho karsan + digaag duban (maqaar la’aan) + khudaar/saladh',
         oilAssumption: '~1.5 qaaddo yar (6g) saliid dubidda',
         items: [
-          { id: 'kalluun', g: 160 },
-          { id: 'digir', g: 120 },
-          { id: 'khudaar', g: 180 },
+          { id: 'baradho', g: 220 },
+          { id: 'digaag', g: 150 },
+          { id: 'khudaar', g: 130 },
           { id: 'saliid', g: 6 }
         ]
       },
@@ -6699,7 +6722,8 @@
         const month1EstKg = Math.round((m.weightKg + monthlyProjRate) * 10) / 10;
         const clampedMonth1Kg = m.weightDiffKg < 0 ? Math.max(m.targetWeightKg, month1EstKg) : Math.min(m.targetWeightKg, month1EstKg);
         const supportPhoneDisplay = state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101';
-        const waSupportDigits = normalizeWhatsAppDigits(supportPhoneDisplay);
+        const waSupportConfigured = Boolean(state.hormuudConfig.supportWhatsappConfigured && state.hormuudConfig.supportWhatsappNumber);
+        const waSupportDigits = waSupportConfigured ? normalizeWhatsAppDigits(state.hormuudConfig.supportWhatsappNumber) : '';
         const waPrePayMsg = encodeURIComponent(`Salaam FitPlan, magacaygu waa ${state.fullName || 'Macmiil'}. Waxaan rabaa xirmada ${activePlan.label} ($${activePlan.priceUsd}), su'aal yar ayaan qabaa kahor bixinta.`);
 
         return `
@@ -7043,10 +7067,16 @@
                     Dir Lambarka &amp; Sug Xaqiijinta ($${activePlan.priceUsd}) →
                   </button>
                   <div class="pt-1 text-center">
+                    ${waSupportConfigured && waSupportDigits ? `
                     <a href="https://wa.me/${escapeAttr(waSupportDigits)}?text=${waPrePayMsg}" target="_blank" rel="noopener"
                       class="inline-flex items-center gap-1.5 text-[11px] font-bold text-emeraldBrand hover:underline">
                       Su’aal ma qabtaa kahor bixinta? WhatsApp nagala hadal →
                     </a>
+                    ` : `
+                    <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-offWhite/45 cursor-not-allowed">
+                      WhatsApp Support weli lama dejin (Admin Settings)
+                    </span>
+                    `}
                   </div>
                 </div>
 
@@ -10699,7 +10729,8 @@
       const isSupport = state.activeInfoModal === 'support';
       const supportPhone = state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101';
       const supportHours = state.hormuudConfig.supportHours || 'Sabti – Khamiis · 08:00 AM – 09:00 PM';
-      const waDigits = normalizeWhatsAppDigits(supportPhone);
+      const waConfigured = Boolean(state.hormuudConfig.supportWhatsappConfigured && state.hormuudConfig.supportWhatsappNumber);
+      const waDigits = waConfigured ? normalizeWhatsAppDigits(state.hormuudConfig.supportWhatsappNumber) : '';
       const waText = encodeURIComponent(
         state.pendingOrderRef
           ? `Salaam FitPlan, waxaan u baahanahay caawimaad dalabka ${state.pendingOrderRef}`
@@ -10746,10 +10777,17 @@
                     Saacadaha Shaqada: <strong class="text-offWhite">${escapeHtmlText(supportHours)}</strong>
                   </div>
                   <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                    ${waConfigured && waDigits ? `
                     <a href="https://wa.me/${escapeAttr(waDigits)}?text=${waText}" target="_blank" rel="noopener"
                       class="py-2.5 px-3 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs text-center transition">
                       WhatsApp Toos Ah
                     </a>
+                    ` : `
+                    <button type="button" disabled
+                      class="py-2.5 px-3 rounded-xl bg-navyLight border border-offWhite/15 text-offWhite/40 font-bold text-xs text-center cursor-not-allowed">
+                      WhatsApp Lama Dejin
+                    </button>
+                    `}
                     <a href="tel:${escapeAttr(supportPhone)}"
                       class="py-2.5 px-3 rounded-xl bg-amberBrand/20 border border-amberBrand/50 text-amberBrand hover:bg-amberBrand hover:text-navy font-extrabold text-xs text-center transition">
                       Wac Hadda
@@ -10861,6 +10899,8 @@
           state.hormuudConfig.premierWalletNumber = data.premierWalletNumber || '0630000101';
           state.hormuudConfig.merchantName = data.merchantName || 'FitPlan Somalia';
           state.hormuudConfig.supportPhone = data.supportPhone || data.receiverNumber;
+          state.hormuudConfig.supportWhatsappNumber = data.supportWhatsappNumber || '';
+          state.hormuudConfig.supportWhatsappConfigured = Boolean(data.supportWhatsappConfigured);
           state.hormuudConfig.supportHours = data.supportHours || 'Sabti – Khamiis · 08:00 AM – 09:00 PM';
           state.hormuudConfig.evcApiConfigured = Boolean(data.evcApiConfigured);
           if (state.activeInfoModal) {

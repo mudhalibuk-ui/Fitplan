@@ -71,16 +71,38 @@ interface AiDiagnosis {
   clinicalWarnings?: string[];
 }
 
-interface RecalibrationItem {
+interface ActivePlanItem {
   id: string;
+  versionNum?: number;
+  status?: string;
+  source?: string;
   remainingDays: number;
-  currentWeightKg: number;
-  adherenceLevel: string;
-  mainStruggle: string;
-  energySleep: string;
-  notes: string;
+  currentWeightKg?: number;
   diagnosis: AiDiagnosis | null;
+  approvedAt?: string;
   createdAt: string;
+}
+
+interface SafetyFlagsInfo {
+  requiresReview?: boolean;
+  stopAutomaticGeneration?: boolean;
+  reasons?: string[];
+  guidanceMessage?: string;
+}
+
+interface ActiveDraftItem {
+  id: string;
+  status: 'DRAFT' | 'NEEDS_REVIEW' | 'APPROVED' | 'SUPERSEDED';
+  remainingDays: number;
+  answers?: Record<string, any>;
+  safetyFlags?: SafetyFlagsInfo;
+  candidatePlan: AiDiagnosis | null;
+  regenCount: number;
+  maxRegens: number;
+  regensRemaining: number;
+  regenFeedback?: Array<{ reason: string; notes?: string; at?: string; regenNumber?: number }>;
+  createdAt: string;
+  updatedAt: string;
 }
 
 interface BaselineProfile {
@@ -129,6 +151,15 @@ const SLEEP_OPTIONS = [
   { id: 'poor', label: 'Liidata (<5 saac / daal badan)' },
 ];
 
+const REGEN_REASON_OPTIONS = [
+  { id: 'unsuitable_food', label: 'Cuntadani iguma habboona / ma cuno' },
+  { id: 'food_unavailable', label: 'Cuntada qaar ma heli karo' },
+  { id: 'portion_size', label: 'Qiyaasta saxanka way igu badan/yar tahay' },
+  { id: 'workout_too_hard', label: 'Jimicsigu wuu igu adag yahay' },
+  { id: 'bad_schedule', label: 'Jadwalka waqtigu iguma fiicna' },
+  { id: 'other', label: 'Sabab kale' },
+];
+
 function formatDateSo(iso: string): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -153,16 +184,28 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
 
   const [passInfo, setPassInfo] = useState<PassPayload | null>(null);
   const [profile, setProfile] = useState<BaselineProfile>({});
-  const [history, setHistory] = useState<RecalibrationItem[]>([]);
-  const [selectedRecal, setSelectedRecal] = useState<RecalibrationItem | null>(null);
+  const [activePlan, setActivePlan] = useState<ActivePlanItem | null>(null);
+  const [activeDraft, setActiveDraft] = useState<ActiveDraftItem | null>(null);
+  const [supportWhatsappConfigured, setSupportWhatsappConfigured] = useState<boolean>(false);
 
   const [currentWeightInput, setCurrentWeightInput] = useState<string>('');
   const [adherenceLevel, setAdherenceLevel] = useState<string>('medium');
   const [mainStruggle, setMainStruggle] = useState<string>('weight_stalled');
   const [energySleep, setEnergySleep] = useState<string>('moderate');
+  const [waterIntake, setWaterIntake] = useState<string>('');
+  const [mealAvailability, setMealAvailability] = useState<string>('');
+  const [newInjuryText, setNewInjuryText] = useState<string>('');
+  const [newMedicalText, setNewMedicalText] = useState<string>('');
+  const [pregnantConcern, setPregnantConcern] = useState<boolean>(false);
+  const [severeSymptoms, setSevereSymptoms] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string>('');
+
+  const [regenReason, setRegenReason] = useState<string>('unsuitable_food');
+  const [regenNotes, setRegenNotes] = useState<string>('');
+  const [draftActionLoading, setDraftActionLoading] = useState<boolean>(false);
+  const [supportResult, setSupportResult] = useState<{ requestId?: string; message?: string; whatsappUrl?: string | null; whatsappConfigured?: boolean } | null>(null);
 
   const loadPassData = useCallback(async (codeToLoad: string, tokenOverride?: string) => {
     const cleaned = codeToLoad.trim().toUpperCase();
@@ -221,16 +264,16 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
       if (data.requiresToken) {
         setRequiresUnlock(true);
         setProfile({});
-        setHistory([]);
-        setSelectedRecal(null);
+        setActivePlan(null);
+        setActiveDraft(null);
         return;
       }
       setRequiresUnlock(false);
       if (data.pass.passToken) setPassToken(data.pass.passToken);
       setProfile(data.profile || {});
-      const hist = Array.isArray(data.history) ? (data.history as RecalibrationItem[]) : [];
-      setHistory(hist);
-      setSelectedRecal(hist[0] || null);
+      setActivePlan(data.activePlan || null);
+      setActiveDraft(data.activeDraft || null);
+      setSupportWhatsappConfigured(Boolean(data.supportWhatsappConfigured));
       if (data.profile?.weight && !currentWeightInput) {
         setCurrentWeightInput(String(data.profile.weight));
       }
@@ -302,8 +345,9 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
 
     setSubmitting(true);
     setSubmitError('');
+    setSupportResult(null);
     try {
-      const res = await fetch(`/api/checkin/${encodeURIComponent(passInfo.passCode)}/recalibrate`, {
+      const res = await fetch(`/api/checkin/${encodeURIComponent(passInfo.passCode)}/draft`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: {
@@ -315,18 +359,26 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
           adherenceLevel,
           mainStruggle,
           energySleep,
+          waterIntake: waterIntake.trim(),
+          mealAvailability: mealAvailability.trim(),
+          newInjuriesOrPain: newInjuryText.trim() ? [newInjuryText.trim()] : [],
+          newMedicalChanges: newMedicalText.trim() ? [newMedicalText.trim()] : [],
+          pregnantConcern,
+          severeSymptoms,
           notes: notes.trim(),
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
-        setSubmitError(data.message || 'Dib-u-habaynta FitPlan way fashilantay.');
+        setSubmitError(data.message || 'Diyaarinta qorshaha kumeel-gaarka ah (draft) way fashilantay.');
         return;
       }
       if (data.pass) setPassInfo(data.pass);
-      if (data.recalibration) {
-        setHistory((prev) => [data.recalibration, ...prev]);
-        setSelectedRecal(data.recalibration);
+      if (data.supportWhatsappConfigured !== undefined) {
+        setSupportWhatsappConfigured(Boolean(data.supportWhatsappConfigured));
+      }
+      if (data.draft) {
+        setActiveDraft(data.draft);
         setNotes('');
       }
     } catch {
@@ -336,9 +388,106 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
     }
   }
 
+  async function handleRegenerateDraft() {
+    if (!passInfo || !activeDraft) return;
+    setDraftActionLoading(true);
+    setSubmitError('');
+    try {
+      const res = await fetch(`/api/checkin/${encodeURIComponent(passInfo.passCode)}/draft/regenerate`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(passToken ? { 'x-pass-token': passToken } : {}),
+        },
+        body: JSON.stringify({
+          reason: regenReason,
+          notes: regenNotes.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setSubmitError(data.message || 'Dib-u-samaynta draft-ka way fashilantay.');
+        return;
+      }
+      if (data.draft) setActiveDraft(data.draft);
+      if (data.pass) setPassInfo(data.pass);
+      setRegenNotes('');
+    } catch {
+      setSubmitError('Xiriirka server-ka ayaan shaqayn.');
+    } finally {
+      setDraftActionLoading(false);
+    }
+  }
+
+  async function handleApproveDraft() {
+    if (!passInfo || !activeDraft || activeDraft.status !== 'DRAFT') return;
+    setDraftActionLoading(true);
+    setSubmitError('');
+    try {
+      const res = await fetch(`/api/checkin/${encodeURIComponent(passInfo.passCode)}/draft/approve`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(passToken ? { 'x-pass-token': passToken } : {}),
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setSubmitError(data.message || 'Oggolaanshaha qorshaha cusub way fashilantay.');
+        return;
+      }
+      if (data.pass) setPassInfo(data.pass);
+      if (data.activePlan) setActivePlan(data.activePlan);
+      setActiveDraft(null);
+      setSupportResult(null);
+    } catch {
+      setSubmitError('Xiriirka server-ka ayaan shaqayn.');
+    } finally {
+      setDraftActionLoading(false);
+    }
+  }
+
+  async function handleCreateSupportRequest(launchWhatsapp: boolean) {
+    if (!passInfo) return;
+    setDraftActionLoading(true);
+    setSubmitError('');
+    try {
+      const reason =
+        activeDraft?.status === 'NEEDS_REVIEW'
+          ? 'Xaalad caafimaad/dhaawac oo u baahan dib-u-eegis (NEEDS_REVIEW)'
+          : `Ka dib ${(activeDraft?.regenCount ?? 0)} dib-u-samayn draft, waxaan u baahanahay caawimo`;
+      const res = await fetch(`/api/checkin/${encodeURIComponent(passInfo.passCode)}/support-request`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(passToken ? { 'x-pass-token': passToken } : {}),
+        },
+        body: JSON.stringify({ reason, launchWhatsapp, source: 'qr_checkin' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setSubmitError(data.message || 'Gudbinta codsiga adeegga way fashilantay.');
+        return;
+      }
+      setSupportResult({
+        requestId: data.requestId,
+        whatsappConfigured: Boolean(data.whatsappConfigured),
+        whatsappUrl: data.whatsappUrl || null,
+        message: 'Codsigaaga waxaa loo diray Adeegga Macaamiisha (NEW).',
+      });
+    } catch {
+      setSubmitError('Xiriirka server-ka ayaan shaqayn.');
+    } finally {
+      setDraftActionLoading(false);
+    }
+  }
+
   const startWeight = Number(profile.weight) || null;
   const targetWeight = Number(profile.targetWeight) || null;
-  const activeDiagnosis = selectedRecal?.diagnosis || null;
+  const activeDiagnosis = activePlan?.diagnosis || null;
 
   return (
     <div className="min-h-screen bg-[#0F1E2E] text-[#F8FAFC] pb-14 print:bg-white print:text-slate-900">
@@ -710,6 +859,54 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="waterIntakeInput" className="block text-xs font-bold text-[#F59E0B] mb-1.5">
+                      Biyo-cabidda &amp; Helitaanka Cuntada (Ikhtiyaari)
+                    </label>
+                    <input
+                      id="waterIntakeInput"
+                      type="text"
+                      value={waterIntake}
+                      onChange={(e) => setWaterIntake(e.target.value)}
+                      placeholder="Biyo: tusaale 2L / maalin"
+                      className="w-full mb-2 bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-3.5 py-2 text-xs text-[#F8FAFC] outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={mealAvailability}
+                      onChange={(e) => setMealAvailability(e.target.value)}
+                      placeholder="Cuntooyinka aad heli karto / kugu adag"
+                      className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-3.5 py-2 text-xs text-[#F8FAFC] outline-none"
+                    />
+                  </div>
+                  <div className="space-y-2 text-xs">
+                    <div className="font-bold text-amber-300">Hubinta Ammaanka Caafimaadka (Ikhtiyaari)</div>
+                    <input
+                      type="text"
+                      value={newInjuryText}
+                      onChange={(e) => setNewInjuryText(e.target.value)}
+                      placeholder="Dhaawac ama xanuun cusub (tusaale: jilib xanuun)"
+                      className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-3.5 py-2 text-xs text-[#F8FAFC] outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={newMedicalText}
+                      onChange={(e) => setNewMedicalText(e.target.value)}
+                      placeholder="Isbeddel caafimaad / daawo cusub"
+                      className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-3.5 py-2 text-xs text-[#F8FAFC] outline-none"
+                    />
+                    <label className="flex items-center gap-2 text-slate-200">
+                      <input type="checkbox" checked={pregnantConcern} onChange={(e) => setPregnantConcern(e.target.checked)} />
+                      <span>Waxaa jira uur / shaki uur</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-slate-200">
+                      <input type="checkbox" checked={severeSymptoms} onChange={(e) => setSevereSymptoms(e.target.checked)} />
+                      <span>Xanuun daran / neef-tuur / dawakhaad</span>
+                    </label>
+                  </div>
+                </div>
+
                 {submitError && (
                   <div className="p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-200 text-xs">
                     {submitError}
@@ -724,49 +921,216 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
                   {submitting ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>FitPlan waxay diyaarinaysaa jadwalkaaga cusub ({passInfo.remainingDays} maalmood)...</span>
+                      <span>Waxaa la diyaarinayaa Draft cusub ({passInfo.remainingDays} maalmood)...</span>
                     </>
                   ) : (
                     <>
                       <Sparkles className="w-4 h-4" />
-                      <span>Falanqee &amp; Soo Saar Jadwal Cusub ({passInfo.remainingDays} Maalmood) →</span>
+                      <span>Diyaari Qorshe Cusub (Draft Preview — Lama Xisaabinayo ilaa Aad Oggolaato) →</span>
                     </>
                   )}
                 </button>
               </form>
             )}
 
-            {/* History Selector */}
-            {history.length > 1 && (
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 print:hidden">
-                <span className="text-xs font-bold text-slate-400 shrink-0">Dib-u-habayntii hore:</span>
-                {history.map((item, idx) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSelectedRecal(item)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap border transition ${
-                      selectedRecal?.id === item.id
-                        ? 'bg-[#10B981]/20 border-[#10B981] text-[#10B981]'
-                        : 'bg-[#152639] border-slate-700 text-slate-300'
-                    }`}
-                  >
-                    #{history.length - idx} • {formatDateSo(item.createdAt)} ({item.remainingDays} maalin)
-                  </button>
-                ))}
-              </div>
+            {/* Draft / Clinical Review Stop Panel (Flow B) */}
+            {activeDraft && (
+              <section className="space-y-4 print:hidden">
+                {activeDraft.status === 'NEEDS_REVIEW' ? (
+                  <div className="bg-amber-500/10 border-2 border-amber-400/50 rounded-2xl p-5 space-y-3">
+                    <div className="flex items-start gap-3">
+                      <AlertTriangle className="w-6 h-6 text-[#F59E0B] shrink-0 mt-0.5" />
+                      <div className="space-y-1.5">
+                        <h3 className="text-base font-extrabold text-[#F59E0B]">
+                          Qorshaha Otomaatigga ah Waa La Joojiyey (Needs Review)
+                        </h3>
+                        <p className="text-xs text-slate-200 leading-relaxed">
+                          {activeDraft.safetyFlags?.guidanceMessage ||
+                            'Xaaladdaada caafimaad waxay u baahan tahay dib-u-eegis xirfadle. Qorshahaagii hore weli waa active.'}
+                        </p>
+                        {Array.isArray(activeDraft.safetyFlags?.reasons) && activeDraft.safetyFlags.reasons.length > 0 && (
+                          <ul className="text-xs text-amber-100 space-y-1 pt-1">
+                            {activeDraft.safetyFlags.reasons.map((r, i) => (
+                              <li key={i}>• {r}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ) : activeDraft.candidatePlan ? (
+                  <div className="bg-[#152639] border-2 border-amber-400/60 rounded-2xl p-5 sm:p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="px-2.5 py-1 rounded-md bg-amber-400 text-[#0F1E2E] font-black text-[11px] uppercase tracking-wider">
+                        Draft Preview — Wali Lama Hawlgelin
+                      </span>
+                      <span className="text-xs font-bold text-slate-300">
+                        Dib-u-samaynta Draft: {activeDraft.regenCount} / {activeDraft.maxRegens}
+                      </span>
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-extrabold text-[#F8FAFC]">
+                        {activeDraft.candidatePlan.diagnosisTitle}
+                      </h3>
+                      <p className="text-xs text-slate-200 mt-1 leading-relaxed">
+                        {activeDraft.candidatePlan.diagnosisSummary}
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-center">
+                      <div className="bg-[#0F1E2E] rounded-xl p-2.5 border border-slate-700">
+                        <div className="font-black text-[#10B981]">{activeDraft.candidatePlan.updatedMetrics?.targetCalories ?? '—'} kcal</div>
+                        <div className="text-[10px] text-slate-400">Kaloori</div>
+                      </div>
+                      <div className="bg-[#0F1E2E] rounded-xl p-2.5 border border-slate-700">
+                        <div className="font-black text-[#F8FAFC]">{activeDraft.candidatePlan.updatedMetrics?.proteinGrams ?? 0}g P</div>
+                        <div className="text-[10px] text-slate-400">Protein</div>
+                      </div>
+                      <div className="bg-[#0F1E2E] rounded-xl p-2.5 border border-slate-700">
+                        <div className="font-black text-[#F8FAFC]">{activeDraft.candidatePlan.updatedMetrics?.carbGrams ?? 0}g C</div>
+                        <div className="text-[10px] text-slate-400">Carbs</div>
+                      </div>
+                      <div className="bg-[#0F1E2E] rounded-xl p-2.5 border border-slate-700">
+                        <div className="font-black text-[#F8FAFC]">{activeDraft.candidatePlan.updatedMetrics?.fatGrams ?? 0}g F</div>
+                        <div className="text-[10px] text-slate-400">Fat</div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                      <div className="bg-[#0F1E2E] rounded-xl p-3 border border-slate-700 space-y-1">
+                        <div className="font-extrabold text-[#10B981]">Isbeddelka Cuntada</div>
+                        {(activeDraft.candidatePlan.mealAdjustments || []).map((m, i) => (
+                          <div key={i}>• {m}</div>
+                        ))}
+                      </div>
+                      <div className="bg-[#0F1E2E] rounded-xl p-3 border border-slate-700 space-y-1">
+                        <div className="font-extrabold text-[#F59E0B]">Isbeddelka Jimicsiga</div>
+                        {(activeDraft.candidatePlan.workoutAdjustments || []).map((w, i) => (
+                          <div key={i}>• {w}</div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                      <button
+                        type="button"
+                        disabled={draftActionLoading}
+                        onClick={handleApproveDraft}
+                        className="flex-1 py-3 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] disabled:opacity-60 text-[#0F1E2E] font-extrabold text-sm transition"
+                      >
+                        Oggolow Qorshaha Cusub (1 fursad keliya ayaa go’aysa)
+                      </button>
+                    </div>
+
+                    {activeDraft.regensRemaining > 0 && (
+                      <div className="pt-3 border-t border-slate-700/70 space-y-2 text-xs">
+                        <div className="font-bold text-slate-300">
+                          Kuma qanacsanid? Dib u samee adigoo dooranaya sababta ({activeDraft.regensRemaining} jeer oo bilaash ah ayaa kuu haray):
+                        </div>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <select
+                            value={regenReason}
+                            onChange={(e) => setRegenReason(e.target.value)}
+                            className="bg-[#0F1E2E] border border-slate-700 rounded-xl px-3 py-2 text-xs text-[#F8FAFC]"
+                          >
+                            {REGEN_REASON_OPTIONS.map((opt) => (
+                              <option key={opt.id} value={opt.id}>{opt.label}</option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            value={regenNotes}
+                            onChange={(e) => setRegenNotes(e.target.value)}
+                            placeholder="Faahfaahin kooban (ikhtiyaari)"
+                            className="flex-1 bg-[#0F1E2E] border border-slate-700 rounded-xl px-3 py-2 text-xs text-[#F8FAFC]"
+                          />
+                          <button
+                            type="button"
+                            disabled={draftActionLoading}
+                            onClick={handleRegenerateDraft}
+                            className="px-4 py-2 rounded-xl bg-[#0F1E2E] border border-[#F59E0B] text-[#F59E0B] hover:bg-[#F59E0B] hover:text-[#0F1E2E] font-bold transition whitespace-nowrap"
+                          >
+                            Dib u Samee
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
+                {/* Support / WhatsApp Handoff (triggered by NEEDS_REVIEW or 3/3 regens) */}
+                {(activeDraft.status === 'NEEDS_REVIEW' || activeDraft.regensRemaining <= 0) && (
+                  <div className="bg-[#152639] border border-slate-700 rounded-2xl p-4 space-y-3 text-xs">
+                    <div className="font-extrabold text-[#F8FAFC]">
+                      Adeegga Macaamiisha FitPlan
+                    </div>
+                    <p className="text-slate-300 leading-relaxed">
+                      Waxaad codsi taageero u diri kartaa maamulka. Ma jiro wax fure sir ah (QR token/password) oo la gelinayo fariinta.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={draftActionLoading}
+                        onClick={() => handleCreateSupportRequest(false)}
+                        className="px-4 py-2.5 rounded-xl bg-[#0F1E2E] border border-[#10B981] text-[#10B981] font-bold hover:bg-[#10B981] hover:text-[#0F1E2E] transition"
+                      >
+                        U Dir Codsi Adeegga Macaamiisha
+                      </button>
+                      <button
+                        type="button"
+                        disabled={draftActionLoading || !supportWhatsappConfigured}
+                        onClick={() => handleCreateSupportRequest(true)}
+                        title={
+                          supportWhatsappConfigured
+                            ? 'Fur WhatsApp Support'
+                            : 'Lambarka WhatsApp Support weli lama dejin (Admin Settings)'
+                        }
+                        className={`px-4 py-2.5 rounded-xl font-bold transition ${
+                          supportWhatsappConfigured
+                            ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                            : 'bg-slate-800 border border-slate-700 text-slate-400 cursor-not-allowed'
+                        }`}
+                      >
+                        {supportWhatsappConfigured
+                          ? 'La Xiriir WhatsApp Support'
+                          : 'WhatsApp Weli Lama Dejin'}
+                      </button>
+                    </div>
+                    {!supportWhatsappConfigured && (
+                      <div className="text-[11px] text-amber-300">
+                        Lambarka WhatsApp Support weli maamuluhu ma dejin. Fadlan isticmaal badhanka &ldquo;U Dir Codsi Adeegga Macaamiisha&rdquo;.
+                      </div>
+                    )}
+                    {supportResult && (
+                      <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-100 space-y-1.5">
+                        <div><strong>{supportResult.message}</strong> (ID: {supportResult.requestId})</div>
+                        {supportResult.whatsappUrl && (
+                          <a
+                            href={supportResult.whatsappUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-block underline font-bold text-[#10B981]"
+                          >
+                            Fur Fariinta WhatsApp →
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
             )}
 
-            {/* Active AI Recalibrated Output */}
-            {selectedRecal && activeDiagnosis && (
+            {/* Current Active Approved Plan ONLY (archived historical plans are Admin-only) */}
+            {activePlan && activeDiagnosis && (
               <section className="space-y-5">
                 <div className="bg-[#152639] border-2 border-[#10B981]/50 rounded-2xl p-5 sm:p-6 space-y-4 print:bg-white print:border-slate-300">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="px-2.5 py-1 rounded-md bg-[#10B981] text-[#0F1E2E] font-black text-[11px] uppercase tracking-wider">
-                      Jadwalka Cusub ee FitPlan • {selectedRecal.remainingDays} Maalmood
+                      Qorshahaaga Hadda Jira • {activePlan.remainingDays} Maalmood
                     </span>
                     <span className="text-xs text-slate-400 print:text-slate-600">
-                      La cusboonaysiiyey: {formatDateSo(selectedRecal.createdAt)} • Miisaanka: {selectedRecal.currentWeightKg} kg
+                      La ansixiyey: {formatDateSo(activePlan.approvedAt || activePlan.createdAt)}
+                      {activePlan.currentWeightKg ? ` • Miisaanka: ${activePlan.currentWeightKg} kg` : ''}
                     </span>
                   </div>
 
@@ -868,7 +1232,7 @@ export default function AiCheckinPortal({ initialCode = '', initialToken = '', o
                 {/* Remaining Days Structured Schedule Phases */}
                 <div className="space-y-3">
                   <h4 className="text-sm sm:text-base font-extrabold text-[#F8FAFC] print:text-slate-900">
-                    Jadwalka Cusub ee {selectedRecal.remainingDays}-da Maalmood ee Haray
+                    Jadwalka Cusub ee {activePlan.remainingDays}-da Maalmood ee Haray
                   </h4>
                   <div className="space-y-3">
                     {(activeDiagnosis.remainingSchedulePhases || []).map((phase, idx) => (

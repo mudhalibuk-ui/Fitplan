@@ -9,19 +9,34 @@ import {
   Plus,
   RotateCcw,
   X,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
 import {
+  getExerciseAssetManifest,
   getExerciseFrameSpec,
   MUSCLE_SOMALI_DETAILS,
+  type AthleteGender,
   type Workout3DModalPayload,
 } from './workout3d/types';
+import { ExerciseMediaStage } from './workout3d/ExerciseMediaStage';
+
+export interface DetailedWorkoutLogInput {
+  dayNum: number;
+  sessionName: string;
+  exerciseName: string;
+  status: 'completed' | 'skipped';
+  durationSec: number;
+  setsDone?: number | null;
+  repsDone?: string;
+  weightKg?: number | null;
+  difficulty: 'easy' | 'moderate' | 'hard';
+  notes?: string;
+}
 
 interface Workout3DModalProps {
   payload: Workout3DModalPayload;
   onClose: () => void;
   onToggleExerciseDone: (dayNum: number, exIdx: number, totalEx: number) => void;
+  onSaveDetailedLog?: (log: DetailedWorkoutLogInput) => void | Promise<void>;
 }
 
 type ModalTab = 'motion' | 'muscle' | 'howto';
@@ -44,11 +59,13 @@ export function Workout3DModal({
   payload,
   onClose,
   onToggleExerciseDone,
+  onSaveDetailedLog,
 }: Workout3DModalProps) {
   const [activeIdx, setActiveIdx] = useState<number>(() =>
     Math.max(0, Math.min(payload.exercises.length - 1, payload.activeIndex || 0)),
   );
   const [activeTab, setActiveTab] = useState<ModalTab>('motion');
+  const [trainerGender, setTrainerGender] = useState<AthleteGender>(payload.gender || 'rag');
   const [activeFrame, setActiveFrame] = useState<0 | 1>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
@@ -60,11 +77,19 @@ export function Workout3DModal({
   const [localDoneMap, setLocalDoneMap] = useState<Record<number, boolean>>(
     () => ({ ...payload.exerciseDone }),
   );
+  const [showLogForm, setShowLogForm] = useState<boolean>(false);
+  const [logStatus, setLogStatus] = useState<'completed' | 'skipped'>('completed');
+  const [logSets, setLogSets] = useState<string>('3');
+  const [logReps, setLogReps] = useState<string>('10');
+  const [logWeightKg, setLogWeightKg] = useState<string>('');
+  const [logDifficulty, setLogDifficulty] = useState<'easy' | 'moderate' | 'hard'>('moderate');
+  const [logNotes, setLogNotes] = useState<string>('');
+  const [logSavedNotice, setLogSavedNotice] = useState<string>('');
 
   const exercise = payload.exercises[activeIdx] || payload.exercises[0];
   const isCurrentDone = payload.workoutDone || Boolean(localDoneMap[activeIdx]);
   const frameSpec = getExerciseFrameSpec(exercise?.poseKey || 'stretch');
-  const frameA = frameSpec.frames[0];
+  const assetSpec = getExerciseAssetManifest(exercise?.poseKey || 'stretch', trainerGender);
   const frameB = frameSpec.frames[1];
 
   const [timerPresetSec, setTimerPresetSec] = useState<number>(exercise?.defaultSec || 30);
@@ -162,7 +187,9 @@ export function Workout3DModal({
               <span aria-hidden="true">·</span>
               <span className="text-slate-500 font-medium">{exercise.setsReps || exercise.reps || `${timerPresetSec}s`}</span>
               <span aria-hidden="true">·</span>
-              <span className="text-slate-400 font-normal">Tilmaam 2-Sawir ah</span>
+              <span className="text-amber-700 font-semibold">
+                {assetSpec.assetStatus === 'pending_external_asset' ? '2-Sawir Ku-Meel-Gaar' : '3D / Video Diyaar'}
+              </span>
             </div>
             <h3 className="text-base sm:text-lg font-extrabold text-[#13202E] leading-snug truncate">
               {exercise.title}
@@ -180,102 +207,50 @@ export function Workout3DModal({
 
         {/* Scrollable Content */}
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
-          {/* Interactive 2-Stage Animated Anatomical Player */}
+          {/* Trainer Modesty Selector (Ready for Male / Hijab Female 3D Assets) */}
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-slate-600">Nooca Tababaraha (3D Slot):</span>
+            <div className="inline-flex rounded-xl bg-slate-100 border border-slate-200 p-0.5 gap-0.5">
+              <button
+                type="button"
+                onClick={() => setTrainerGender('rag')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition ${
+                  trainerGender === 'rag' ? 'bg-[#13202E] text-white' : 'text-slate-600 hover:text-[#13202E]'
+                }`}
+              >
+                Rag Asturan
+              </button>
+              <button
+                type="button"
+                onClick={() => setTrainerGender('dumar')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition ${
+                  trainerGender === 'dumar' ? 'bg-[#0D9488] text-white' : 'text-slate-600 hover:text-[#13202E]'
+                }`}
+              >
+                Dumar Xijaaban
+              </button>
+            </div>
+          </div>
+
+          {/* Interactive Media Stage (GLB/GLTF/FBX/Video Ready + Honest 2-JPG Fallback) */}
           <div className="rounded-2xl bg-[#EEF2F6] border border-slate-200 overflow-hidden">
             {activeTab === 'motion' && (
-              <div>
-                <div
-                  className="relative w-full aspect-[4/3] max-h-[295px] bg-[#EEF2F6] overflow-hidden cursor-pointer select-none"
-                  onClick={() => setIsZoomed((z) => !z)}
-                >
-                  {imgFailed ? (
-                    <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-2 bg-slate-100 text-slate-600">
-                      <div className="text-sm font-bold text-[#13202E]">{exercise.title}</div>
-                      <p className="text-xs leading-relaxed max-w-xs">{exercise.cue}</p>
-                    </div>
-                  ) : (
-                    <>
-                      <img
-                        src={frameA}
-                        alt={`${exercise.title} — ${frameSpec.phases[0]}`}
-                        referrerPolicy="no-referrer"
-                        onError={() => setImgFailed(true)}
-                        className={`absolute inset-0 w-full h-full object-contain transition-all duration-300 ease-out ${
-                          isZoomed ? 'scale-140' : 'scale-100'
-                        } ${activeFrame === 0 ? 'opacity-100' : 'opacity-0'}`}
-                      />
-                      <img
-                        src={frameB}
-                        alt={`${exercise.title} — ${frameSpec.phases[1]}`}
-                        referrerPolicy="no-referrer"
-                        onError={() => setImgFailed(true)}
-                        className={`absolute inset-0 w-full h-full object-contain transition-all duration-300 ease-out ${
-                          isZoomed ? 'scale-140' : 'scale-100'
-                        } ${activeFrame === 1 ? 'opacity-100' : 'opacity-0'}`}
-                      />
-                    </>
-                  )}
-
-                  {/* Top-Right Playback & Zoom Controls */}
-                  {!imgFailed && (
-                    <div
-                      className="absolute top-2.5 right-2.5 flex items-center gap-1.5"
-                      onClick={(ev) => ev.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setSpeedKey((s) => SPEED_CONFIG[s].next)}
-                        className="min-h-[36px] px-2.5 rounded-xl bg-white/95 border border-slate-200 text-xs font-bold text-[#13202E] hover:border-[#0D9488] whitespace-nowrap shadow-xs transition"
-                        title="Xawaaraha dhaqdhaqaaqa"
-                      >
-                        {SPEED_CONFIG[speedKey].label}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsPlaying((p) => !p)}
-                        aria-label={isPlaying ? 'Haki dhaqdhaqaaqa' : 'Sii wad dhaqdhaqaaqa'}
-                        className="min-h-[36px] min-w-[36px] rounded-xl bg-white/95 border border-slate-200 text-[#13202E] hover:border-[#0D9488] flex items-center justify-center shadow-xs transition"
-                      >
-                        {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsZoomed((z) => !z)}
-                        aria-label={isZoomed ? 'Yaree sawirka' : 'Weynee sawirka'}
-                        className="min-h-[36px] min-w-[36px] rounded-xl bg-white/95 border border-slate-200 text-[#13202E] hover:border-[#0D9488] flex items-center justify-center shadow-xs transition"
-                      >
-                        {isZoomed ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Synchronized 2-Step Phase Strip (Start <-> Peak) */}
-                <div className="p-2 bg-white border-t border-slate-200/80 grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectPhase(0)}
-                    className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-extrabold truncate transition ${
-                      activeFrame === 0
-                        ? 'bg-[#13202E] text-white'
-                        : 'bg-slate-100 text-slate-600 hover:text-[#13202E]'
-                    }`}
-                  >
-                    {frameSpec.phases[0]}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectPhase(1)}
-                    className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-extrabold truncate transition ${
-                      activeFrame === 1
-                        ? 'bg-[#B91C1C] text-white'
-                        : 'bg-slate-100 text-slate-600 hover:text-[#13202E]'
-                    }`}
-                  >
-                    {frameSpec.phases[1]}
-                  </button>
-                </div>
-              </div>
+              <ExerciseMediaStage
+                asset={assetSpec}
+                title={exercise.title}
+                cue={exercise.cue}
+                phaseLabels={frameSpec.phases}
+                activeFrame={activeFrame}
+                isPlaying={isPlaying}
+                speedLabel={SPEED_CONFIG[speedKey].label}
+                isZoomed={isZoomed}
+                imgFailed={imgFailed}
+                onImgError={() => setImgFailed(true)}
+                onTogglePlay={() => setIsPlaying((p) => !p)}
+                onCycleSpeed={() => setSpeedKey((s) => SPEED_CONFIG[s].next)}
+                onToggleZoom={() => setIsZoomed((z) => !z)}
+                onSelectPhase={handleSelectPhase}
+              />
             )}
 
             {activeTab === 'muscle' && (
@@ -485,6 +460,103 @@ export function Workout3DModal({
                 </React.Fragment>
               ))}
             </div>
+
+            {/* Optional Detailed Workout Log (only saves when explicitly clicked by user) */}
+            {onSaveDetailedLog && (
+              <div className="pt-2 border-t border-slate-100 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setShowLogForm((v) => !v)}
+                  className="text-xs font-extrabold text-[#0D9488] hover:underline"
+                >
+                  {showLogForm ? 'Qari diiwaanka faahfaahsan' : '+ Diiwaangeli sets / reps / miisaan / dhib'}
+                </button>
+                {showLogForm && (
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2.5 text-xs">
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={logStatus}
+                        onChange={(e) => setLogStatus(e.target.value as 'completed' | 'skipped')}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold text-[#13202E]"
+                      >
+                        <option value="completed">La Dhammeeyay (Completed)</option>
+                        <option value="skipped">La Dhaafay (Skipped)</option>
+                      </select>
+                      <select
+                        value={logDifficulty}
+                        onChange={(e) => setLogDifficulty(e.target.value as 'easy' | 'moderate' | 'hard')}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold text-[#13202E]"
+                      >
+                        <option value="easy">Fudud (Easy)</option>
+                        <option value="moderate">Dhexdhexaad (Moderate)</option>
+                        <option value="hard">Adag (Hard)</option>
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={20}
+                        value={logSets}
+                        onChange={(e) => setLogSets(e.target.value)}
+                        placeholder="Sets"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-[#13202E]"
+                      />
+                      <input
+                        type="text"
+                        value={logReps}
+                        onChange={(e) => setLogReps(e.target.value)}
+                        placeholder="Reps (t. 10)"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-[#13202E]"
+                      />
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        max={500}
+                        value={logWeightKg}
+                        onChange={(e) => setLogWeightKg(e.target.value)}
+                        placeholder="kg (ikht.)"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-[#13202E]"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={logNotes}
+                      onChange={(e) => setLogNotes(e.target.value)}
+                      placeholder="Qoraal gaaban (ikhtiyaari)"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-[#13202E]"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const elapsed = Math.max(0, timerPresetSec - timerRemaining);
+                        await onSaveDetailedLog({
+                          dayNum: payload.dayNum,
+                          sessionName: payload.sessionName,
+                          exerciseName: exercise.title,
+                          status: logStatus,
+                          durationSec: elapsed > 0 ? elapsed : timerPresetSec,
+                          setsDone: logSets ? Number(logSets) : null,
+                          repsDone: logReps.trim(),
+                          weightKg: logWeightKg ? Number(logWeightKg) : null,
+                          difficulty: logDifficulty,
+                          notes: logNotes.trim(),
+                        });
+                        setLogSavedNotice('Diiwaankaaga jimicsiga waa la kaydiyay.');
+                        setLogNotes('');
+                      }}
+                      className="w-full py-2 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white font-extrabold transition"
+                    >
+                      Kaydi Diiwaanka Jimicsiga
+                    </button>
+                    {logSavedNotice && (
+                      <div className="text-emerald-700 font-bold">{logSavedNotice}</div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

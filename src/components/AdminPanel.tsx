@@ -10,6 +10,7 @@ import {
   Link2,
   LogOut,
   Monitor,
+  Phone,
   Plus,
   RefreshCw,
   Search,
@@ -108,6 +109,8 @@ interface AdminSettings {
   premierWalletNumber: string;
   merchantName: string;
   supportPhone?: string;
+  supportWhatsappNumber?: string;
+  supportWhatsappConfigured?: boolean;
   supportHours?: string;
   evcApiConfigured: boolean;
   envAdminControlled: boolean;
@@ -148,7 +151,7 @@ interface ReferralsSummary {
   totalReferralRevenueUsd: number;
 }
 
-type AdminSection = 'orders' | 'analytics' | 'referrals' | 'customers' | 'settings';
+type AdminSection = 'orders' | 'analytics' | 'referrals' | 'customers' | 'support' | 'settings';
 type StatusFilter = 'ALL' | 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
 type MethodFilter = 'ALL' | 'manual' | 'evc_api';
 type VisitorFilter = 'ALL' | 'COMPLETED' | 'DROPPED' | 'PAID' | 'SUBMITTED_UNPAID';
@@ -209,6 +212,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
     premierWalletNumber: '0630000101',
     merchantName: 'FitPlan Somalia',
     supportPhone: '0615000101',
+    supportWhatsappNumber: '',
+    supportWhatsappConfigured: false,
     supportHours: 'Sabti – Khamiis · 08:00 AM – 09:00 PM',
     evcApiConfigured: false,
     envAdminControlled: false,
@@ -226,8 +231,21 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   const [premierNumberDraft, setPremierNumberDraft] = useState<string>('');
   const [merchantNameDraft, setMerchantNameDraft] = useState<string>('');
   const [supportPhoneDraft, setSupportPhoneDraft] = useState<string>('');
+  const [supportWhatsappDraft, setSupportWhatsappDraft] = useState<string>('');
   const [supportHoursDraft, setSupportHoursDraft] = useState<string>('');
   const [savingSettings, setSavingSettings] = useState<boolean>(false);
+
+  const [serviceRequests, setServiceRequests] = useState<Array<Record<string, any>>>([]);
+  const [supportFilter, setSupportFilter] = useState<'ALL' | 'NEW' | 'IN_PROGRESS' | 'RESOLVED'>('ALL');
+  const [supportLoading, setSupportLoading] = useState<boolean>(false);
+  const [editingRequestId, setEditingRequestId] = useState<string>('');
+  const [reqStatusDraft, setReqStatusDraft] = useState<'NEW' | 'IN_PROGRESS' | 'RESOLVED'>('IN_PROGRESS');
+  const [reqAdminDraft, setReqAdminDraft] = useState<string>('');
+  const [reqInternalNotesDraft, setReqInternalNotesDraft] = useState<string>('');
+  const [reqResolutionNotesDraft, setReqResolutionNotesDraft] = useState<string>('');
+
+  const [customer360Data, setCustomer360Data] = useState<Record<string, any> | null>(null);
+  const [customer360Loading, setCustomer360Loading] = useState<boolean>(false);
 
   const [currentPassDraft, setCurrentPassDraft] = useState<string>('');
   const [newPassDraft, setNewPassDraft] = useState<string>('');
@@ -326,6 +344,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
             setPremierNumberDraft((prev) => prev || data.settings.premierWalletNumber);
             setMerchantNameDraft((prev) => prev || data.settings.merchantName);
             setSupportPhoneDraft((prev) => prev || data.settings.supportPhone || data.settings.receiverNumber);
+            setSupportWhatsappDraft(data.settings.supportWhatsappNumber || '');
             setSupportHoursDraft((prev) => prev || data.settings.supportHours || 'Sabti – Khamiis · 08:00 AM – 09:00 PM');
           }
         }
@@ -402,13 +421,87 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
     }
   }, [token, fetchOverview]);
 
+  const fetchServiceRequests = useCallback(
+    async (authToken: string) => {
+      if (!authToken) return;
+      setSupportLoading(true);
+      try {
+        const qs = supportFilter !== 'ALL' ? `?status=${encodeURIComponent(supportFilter)}` : '';
+        const res = await fetch(`/api/admin/service-requests${qs}`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+          setServiceRequests(Array.isArray(data.requests) ? data.requests : []);
+        }
+      } catch {
+        setPanelNotice({ type: 'error', text: 'Soo dejinta codsiyada adeegga macaamiisha way fashilantay.' });
+      } finally {
+        setSupportLoading(false);
+      }
+    },
+    [supportFilter]
+  );
+
+  const openCustomer360 = useCallback(async (lookupKey: string) => {
+    if (!token || !lookupKey) return;
+    setCustomer360Loading(true);
+    setCustomer360Data(null);
+    try {
+      const res = await fetch(`/api/admin/customers/${encodeURIComponent(lookupKey)}/360`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setPanelNotice({ type: 'error', text: data.message || 'Soo saarista Customer 360 way fashilantay.' });
+        return;
+      }
+      setCustomer360Data(data.customer360);
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa ka dhacday Customer 360.' });
+    } finally {
+      setCustomer360Loading(false);
+    }
+  }, [token]);
+
+  async function handleSaveServiceRequest(id: string) {
+    if (!token || !id) return;
+    try {
+      const res = await fetch(`/api/admin/service-requests/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          status: reqStatusDraft,
+          assignedAdmin: reqAdminDraft.trim(),
+          internalNotes: reqInternalNotesDraft.trim(),
+          resolutionNotes: reqResolutionNotesDraft.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setPanelNotice({ type: 'error', text: data.message || 'Cusboonaysiinta codsiga way fashilantay.' });
+        return;
+      }
+      setEditingRequestId('');
+      setPanelNotice({ type: 'success', text: 'Codsiga adeegga macaamiisha waa la cusboonaysiiyey.' });
+      fetchServiceRequests(token);
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
+    }
+  }
+
   useEffect(() => {
     if (token && section === 'analytics') {
       fetchAnalytics(token);
     } else if (token && section === 'referrals') {
       fetchReferrals(token);
+    } else if (token && section === 'support') {
+      fetchServiceRequests(token);
     }
-  }, [token, section, fetchAnalytics, fetchReferrals]);
+  }, [token, section, fetchAnalytics, fetchReferrals, fetchServiceRequests]);
 
   // Auto-refresh orders or analytics every 15 seconds while viewing dashboard
   useEffect(() => {
@@ -418,12 +511,14 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
         fetchAnalytics(token);
       } else if (section === 'referrals') {
         fetchReferrals(token);
+      } else if (section === 'support') {
+        fetchServiceRequests(token);
       } else {
         fetchOverview(token);
       }
     }, 15000);
     return () => clearInterval(timer);
-  }, [token, section, fetchOverview, fetchAnalytics, fetchReferrals]);
+  }, [token, section, fetchOverview, fetchAnalytics, fetchReferrals, fetchServiceRequests]);
 
   async function handleSetupSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -590,6 +685,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
           premierWalletNumber: premierNumberDraft.trim(),
           merchantName: merchantNameDraft.trim(),
           supportPhone: supportPhoneDraft.trim(),
+          supportWhatsappNumber: supportWhatsappDraft.trim(),
           supportHours: supportHoursDraft.trim(),
         }),
       });
@@ -605,9 +701,12 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
         premierWalletNumber: data.settings.premierWalletNumber,
         merchantName: data.settings.merchantName,
         supportPhone: data.settings.supportPhone,
+        supportWhatsappNumber: data.settings.supportWhatsappNumber || '',
+        supportWhatsappConfigured: Boolean(data.settings.supportWhatsappConfigured),
         supportHours: data.settings.supportHours,
       }));
-      setPanelNotice({ type: 'success', text: 'Lambarada lacag-qabashada iyo adeegga macaamiisha waa la cusboonaysiiyey.' });
+      setSupportWhatsappDraft(data.settings.supportWhatsappNumber || '');
+      setPanelNotice({ type: 'success', text: 'Lambarada lacag-qabashada iyo WhatsApp Support waa la cusboonaysiiyey.' });
     } catch {
       setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
     } finally {
@@ -1003,6 +1102,19 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
 
             <button
               type="button"
+              onClick={() => setSection('support')}
+              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
+                section === 'support'
+                  ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30'
+                  : 'text-slate-300 hover:bg-slate-800/60 hover:text-[#F8FAFC]'
+              }`}
+            >
+              <Phone className="w-4 h-4" />
+              <span>Codsi Adeeg (Support)</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSection('settings')}
               className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
                 section === 'settings'
@@ -1051,6 +1163,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                 ? 'Linkiyada Xayeysiinta & Xisaabinta'
                 : section === 'customers'
                 ? 'Macaamiisha La Fasaxay'
+                : section === 'support'
+                ? 'Codsiyada Adeegga Macaamiisha'
                 : 'Dejinta Lambarka & EVC API'}
             </span>
           </div>
@@ -1062,11 +1176,12 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                 fetchOverview(token);
                 if (section === 'analytics') fetchAnalytics(token);
                 if (section === 'referrals') fetchReferrals(token);
+                if (section === 'support') fetchServiceRequests(token);
               }}
-              disabled={dataLoading || analyticsLoading || referralsLoading}
+              disabled={dataLoading || analyticsLoading || referralsLoading || supportLoading}
               className="py-2 px-4 rounded-xl bg-[#152639] border border-slate-700 hover:border-[#10B981] text-xs font-semibold text-[#F8FAFC] flex items-center gap-2 transition whitespace-nowrap shrink-0"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${dataLoading || analyticsLoading || referralsLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${dataLoading || analyticsLoading || referralsLoading || supportLoading ? 'animate-spin' : ''}`} />
               <span>Cusboonaysii</span>
             </button>
             <button
@@ -1202,16 +1317,43 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                 <div className="pt-3 border-t border-slate-700/60 space-y-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="supportPhoneInput">
-                      Lambarka Adeegga Macaamiisha / WhatsApp (Customer Service)
+                      Lambarka Wicitaanka Adeegga Macaamiisha (Phone)
                     </label>
                     <input
                       id="supportPhoneInput"
                       type="text"
                       value={supportPhoneDraft}
                       onChange={(e) => setSupportPhoneDraft(e.target.value)}
-                      placeholder="Tusaale: 252615000101 ama 0615000101"
+                      placeholder="Tusaale: 0615000101"
                       className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
                     />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="block text-xs font-semibold text-slate-300" htmlFor="supportWhatsappInput">
+                        Lambarka WhatsApp Support (Gali lambar sax ah ama bannee si uu u xirnaado)
+                      </label>
+                      <span
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                          settings.supportWhatsappConfigured
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-amber-500/20 text-amber-300'
+                        }`}
+                      >
+                        {settings.supportWhatsappConfigured ? 'Diyaar (Configured)' : 'Ma Xirna (Unconfigured)'}
+                      </span>
+                    </div>
+                    <input
+                      id="supportWhatsappInput"
+                      type="text"
+                      value={supportWhatsappDraft}
+                      onChange={(e) => setSupportWhatsappDraft(e.target.value)}
+                      placeholder="Lama dejin — geli lambar code-ka dalka wata (tusaale: 25261xxxxxxx)"
+                      className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
+                    />
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Inta uusan lambarkani ku jirin, badhannada WhatsApp Support ee macaamiisha way xirnaan doonaan.
+                    </p>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="supportHoursInput">
@@ -1610,6 +1752,143 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                   </div>
                 )}
               </div>
+            </div>
+          ) : section === 'support' ? (
+            <div className="space-y-4">
+              <div className="bg-[#152639] border border-slate-700/70 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-[#F8FAFC]">Codsiyada Adeegga Macaamiisha (Customer Service)</h2>
+                  <p className="text-xs text-slate-400 mt-0.5">Maamul codsiyada ka yimid QR Check-in (NEEDS_REVIEW ama 3 dib-u-samayn kadib). Ma jiraan QR tokens oo halkan ka muuqda.</p>
+                </div>
+                <div className="flex items-center gap-1.5 text-xs">
+                  {(['ALL', 'NEW', 'IN_PROGRESS', 'RESOLVED'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setSupportFilter(st)}
+                      className={`px-3 py-1.5 rounded-lg font-bold border transition ${
+                        supportFilter === st
+                          ? 'bg-[#10B981]/20 border-[#10B981] text-[#10B981]'
+                          : 'bg-[#0F1E2E] border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {supportLoading ? (
+                <div className="bg-[#152639] border border-slate-700/70 rounded-xl p-8 text-center text-sm text-slate-400">
+                  Waxaa la soo dejinayaa codsiyada...
+                </div>
+              ) : serviceRequests.length === 0 ? (
+                <div className="bg-[#152639] border border-slate-700/70 rounded-xl p-8 text-center text-sm text-slate-400">
+                  Ma jiraan codsiyo adeeg oo hadda yaalla.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {serviceRequests.map((sr) => {
+                    const isEditing = editingRequestId === sr.id;
+                    return (
+                      <div key={sr.id} className="bg-[#152639] border border-slate-700/70 rounded-xl p-4 space-y-2.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`px-2 py-0.5 rounded-full font-bold ${
+                              sr.status === 'RESOLVED'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : sr.status === 'IN_PROGRESS'
+                                ? 'bg-blue-500/20 text-blue-300'
+                                : 'bg-amber-500/20 text-amber-300'
+                            }`}>
+                              {sr.status}
+                            </span>
+                            <span className="font-bold text-[#F8FAFC]">{sr.customer_name || 'Macmiil'}</span>
+                            <span className="font-mono text-slate-400">{sr.pass_code || sr.order_reference_id || '—'}</span>
+                            <span className="text-slate-400">{sr.remaining_days ?? 0} maalin haray</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {(sr.pass_code || sr.order_reference_id) && (
+                              <button
+                                type="button"
+                                onClick={() => openCustomer360(sr.pass_code || sr.order_reference_id)}
+                                className="px-2.5 py-1 rounded-lg border border-slate-600 text-slate-200 hover:border-[#10B981] font-semibold"
+                              >
+                                Customer 360
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingRequestId('');
+                                } else {
+                                  setEditingRequestId(sr.id);
+                                  setReqStatusDraft((sr.status as any) || 'IN_PROGRESS');
+                                  setReqAdminDraft(sr.assigned_admin || '');
+                                  setReqInternalNotesDraft(sr.internal_notes || '');
+                                  setReqResolutionNotesDraft(sr.resolution_notes || '');
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#0F1E2E] border border-[#10B981]/50 text-[#10B981] font-bold"
+                            >
+                              {isEditing ? 'Xir' : 'Maamul'}
+                            </button>
+                          </div>
+                        </div>
+                        <div className="text-slate-200">{sr.reason}</div>
+                        <div className="text-[11px] text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
+                          <span>La abuuray: {formatDateTime(sr.created_at)}</span>
+                          {sr.assigned_admin && <span>Maamule: {sr.assigned_admin}</span>}
+                          {sr.whatsapp_launched_at && <span>WhatsApp furmay: {formatDateTime(sr.whatsapp_launched_at)}</span>}
+                          {sr.resolved_at && <span>La xalliyay: {formatDateTime(sr.resolved_at)}</span>}
+                        </div>
+                        {isEditing && (
+                          <div className="pt-3 border-t border-slate-700/70 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <select
+                              value={reqStatusDraft}
+                              onChange={(e) => setReqStatusDraft(e.target.value as any)}
+                              className="bg-[#0F1E2E] border border-slate-700 rounded-lg px-3 py-2 text-[#F8FAFC]"
+                            >
+                              <option value="NEW">NEW</option>
+                              <option value="IN_PROGRESS">IN_PROGRESS</option>
+                              <option value="RESOLVED">RESOLVED</option>
+                            </select>
+                            <input
+                              type="text"
+                              value={reqAdminDraft}
+                              onChange={(e) => setReqAdminDraft(e.target.value)}
+                              placeholder="Assigned Admin"
+                              className="bg-[#0F1E2E] border border-slate-700 rounded-lg px-3 py-2 text-[#F8FAFC]"
+                            />
+                            <textarea
+                              rows={2}
+                              value={reqInternalNotesDraft}
+                              onChange={(e) => setReqInternalNotesDraft(e.target.value)}
+                              placeholder="Qoraallo gudaha ah (Internal notes)"
+                              className="bg-[#0F1E2E] border border-slate-700 rounded-lg px-3 py-2 text-[#F8FAFC]"
+                            />
+                            <textarea
+                              rows={2}
+                              value={reqResolutionNotesDraft}
+                              onChange={(e) => setReqResolutionNotesDraft(e.target.value)}
+                              placeholder="Qoraalka xalka (Resolution notes)"
+                              className="bg-[#0F1E2E] border border-slate-700 rounded-lg px-3 py-2 text-[#F8FAFC]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveServiceRequest(sr.id)}
+                              className="sm:col-span-2 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] font-extrabold"
+                            >
+                              Kaydi Isbeddelka
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           ) : section === 'referrals' ? (
             <div className="space-y-6">
@@ -2061,6 +2340,13 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
 
                               <td className="py-3 px-4 align-middle text-right whitespace-nowrap">
                                 <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => openCustomer360(order.pass_code || order.reference_id)}
+                                    className="px-2.5 py-1.5 rounded-lg border border-slate-600 hover:border-[#10B981] text-slate-200 font-semibold text-xs transition whitespace-nowrap shrink-0"
+                                  >
+                                    360 / Taariikh
+                                  </button>
                                   {order.status !== 'APPROVED' && (
                                     <button
                                       type="button"
@@ -2154,6 +2440,109 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
           )}
         </main>
       </div>
+
+      {/* Admin-only Customer 360 & History Drawer (Zero QR tokens exposed) */}
+      {(customer360Loading || customer360Data) && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-3 sm:p-6"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setCustomer360Data(null);
+              setCustomer360Loading(false);
+            }
+          }}
+        >
+          <div className="w-full max-w-3xl max-h-[90vh] bg-[#152639] border border-slate-700 rounded-2xl overflow-hidden flex flex-col text-xs">
+            <div className="px-5 py-3.5 border-b border-slate-700 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-bold text-[#10B981] uppercase">Customer 360 (Maamulka Keliya)</div>
+                <h3 className="text-base font-extrabold text-[#F8FAFC]">
+                  {customer360Loading ? 'Waa la soo dejinayaa...' : customer360Data?.customerName || 'Macmiil'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomer360Data(null);
+                  setCustomer360Loading(false);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#0F1E2E] border border-slate-700 text-slate-300 font-bold"
+              >
+                Xir
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-4">
+              {customer360Loading ? (
+                <div className="text-center py-8 text-slate-400">Soo saarista xogta Customer 360...</div>
+              ) : customer360Data ? (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div className="bg-[#0F1E2E] border border-slate-700 rounded-xl p-3">
+                      <div className="text-slate-400">Telefoon</div>
+                      <div className="font-mono font-bold text-[#F59E0B] mt-0.5">{customer360Data.phone || 'Lama hayo (Unavailable)'}</div>
+                    </div>
+                    <div className="bg-[#0F1E2E] border border-slate-700 rounded-xl p-3">
+                      <div className="text-slate-400">Pass Code</div>
+                      <div className="font-mono font-bold text-[#F8FAFC] mt-0.5">{customer360Data.subscription?.passCode || 'Lama hayo'}</div>
+                    </div>
+                    <div className="bg-[#0F1E2E] border border-slate-700 rounded-xl p-3">
+                      <div className="text-slate-400">Maalmaha Haray</div>
+                      <div className="font-bold text-[#10B981] mt-0.5">
+                        {customer360Data.subscription ? `${customer360Data.subscription.remainingDays} / ${customer360Data.subscription.totalDays}` : 'Lama hayo'}
+                      </div>
+                    </div>
+                    <div className="bg-[#0F1E2E] border border-slate-700 rounded-xl p-3">
+                      <div className="text-slate-400">Dib-u-habaynta</div>
+                      <div className="font-bold text-[#F8FAFC] mt-0.5">
+                        {customer360Data.subscription ? `${customer360Data.subscription.recalibrationsUsed} / ${customer360Data.subscription.maxRecalibrations}` : 'Lama hayo'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-[#0F1E2E] border border-slate-700 rounded-xl p-3.5 space-y-1.5">
+                    <div className="font-bold text-[#10B981]">Profile-kii Asalka Ahaa</div>
+                    {customer360Data.profile ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-slate-200">
+                        <div>Yoolka: <strong>{customer360Data.profile.goal || 'Lama hayo'}</strong></div>
+                        <div>Jinsi: <strong>{customer360Data.profile.gender || 'Lama hayo'}</strong></div>
+                        <div>Miisaanka: <strong>{customer360Data.profile.weight || customer360Data.profile.weightKg || 'Lama hayo'}</strong></div>
+                        <div>Dhererka: <strong>{customer360Data.profile.height || customer360Data.profile.heightCm || 'Lama hayo'}</strong></div>
+                        <div>Dhaqdhaqaaq: <strong>{customer360Data.profile.activityLevel || customer360Data.profile.activity || 'Lama hayo'}</strong></div>
+                        <div>DOB: <strong>{customer360Data.profile.dob || customer360Data.profile.birthYear || 'Lama hayo'}</strong></div>
+                      </div>
+                    ) : (
+                      <div className="text-slate-400">Lama hayo (Unavailable)</div>
+                    )}
+                  </div>
+
+                  <div className="bg-[#0F1E2E] border border-slate-700 rounded-xl p-3.5 space-y-2">
+                    <div className="font-bold text-[#F59E0B]">
+                      Qorsheyaasha (Active &amp; Archived Versions: {(customer360Data.planVersions || []).length}) · Drafts: {(customer360Data.recalibrationDrafts || []).length} · Workout Logs: {(customer360Data.workoutLogs || []).length}
+                    </div>
+                    {(customer360Data.timeline || []).length === 0 ? (
+                      <div className="text-slate-400">Weli ma jirto taariikh diiwaangashan.</div>
+                    ) : (
+                      <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                        {(customer360Data.timeline as Array<Record<string, string>>).map((ev, idx) => (
+                          <div key={idx} className="border-l-2 border-[#10B981]/50 pl-3 py-1">
+                            <div className="font-bold text-[#F8FAFC]">{ev.title}</div>
+                            <div className="text-slate-300">{ev.detail}</div>
+                            <div className="text-[10px] text-slate-500">{formatDateTime(ev.at)}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="text-[11px] text-slate-400">
+                    Ammaanka: Wax QR/Pass token ama fure sir ah halkan lagama soo bandhigo.
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

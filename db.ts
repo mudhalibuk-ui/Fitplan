@@ -90,6 +90,67 @@ export interface ReferralPartnerUpsertInput {
   updated_at: string;
 }
 
+export interface PlanVersionUpsertInput {
+  id: string;
+  pass_code: string;
+  version_num: number;
+  status: 'ACTIVE' | 'ARCHIVED' | 'DRAFT';
+  source: string;
+  remaining_days: number;
+  plan_json: string;
+  approved_at: string;
+  created_at: string;
+}
+
+export interface RecalibrationDraftUpsertInput {
+  id: string;
+  pass_code: string;
+  status: 'DRAFT' | 'NEEDS_REVIEW' | 'APPROVED' | 'SUPERSEDED';
+  remaining_days: number;
+  answers_json: string;
+  safety_flags_json: string;
+  candidate_plan_json: string;
+  regen_count: number;
+  max_regens: number;
+  regen_feedback_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ServiceRequestUpsertInput {
+  id: string;
+  customer_name: string;
+  pass_code: string;
+  order_reference_id: string;
+  reason: string;
+  remaining_days: number;
+  status: 'NEW' | 'IN_PROGRESS' | 'RESOLVED';
+  source: string;
+  whatsapp_launched_at: string;
+  internal_notes: string;
+  resolution_notes: string;
+  assigned_admin: string;
+  resolved_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkoutLogUpsertInput {
+  id: string;
+  pass_code: string;
+  day_num: number;
+  session_name: string;
+  exercise_name: string;
+  status: 'completed' | 'skipped';
+  duration_sec: number;
+  sets_done: number;
+  reps_done: string;
+  weight_kg: number | null;
+  difficulty: string;
+  notes: string;
+  created_at: string;
+}
+
 export interface FitPlanDb extends DbRunner {
   transaction<T>(fn: (tx: DbRunner) => Promise<T>): Promise<T>;
   upsertSetting(key: string, value: string, updatedAt: string, runner?: DbRunner): Promise<void>;
@@ -98,6 +159,10 @@ export interface FitPlanDb extends DbRunner {
   upsertRecalibration(recal: RecalUpsertInput, runner?: DbRunner): Promise<void>;
   upsertVisitorSession(visit: VisitorSessionUpsertInput, runner?: DbRunner): Promise<void>;
   upsertReferralPartner(partner: ReferralPartnerUpsertInput, runner?: DbRunner): Promise<void>;
+  upsertPlanVersion(ver: PlanVersionUpsertInput, runner?: DbRunner): Promise<void>;
+  upsertRecalibrationDraft(draft: RecalibrationDraftUpsertInput, runner?: DbRunner): Promise<void>;
+  upsertServiceRequest(reqItem: ServiceRequestUpsertInput, runner?: DbRunner): Promise<void>;
+  insertWorkoutLog(log: WorkoutLogUpsertInput, runner?: DbRunner): Promise<void>;
 }
 
 function toSqliteParams(params: unknown[] = []): SQLInputValue[] {
@@ -283,6 +348,84 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS plan_versions (
+      id VARCHAR(100) PRIMARY KEY,
+      pass_code VARCHAR(80) NOT NULL,
+      version_num INT NOT NULL,
+      status VARCHAR(32) NOT NULL,
+      source VARCHAR(64) NOT NULL DEFAULT '',
+      remaining_days INT NOT NULL DEFAULT 0,
+      plan_json LONGTEXT NOT NULL,
+      approved_at VARCHAR(64) NOT NULL DEFAULT '',
+      created_at VARCHAR(64) NOT NULL,
+      INDEX idx_plan_versions_pass (pass_code),
+      INDEX idx_plan_versions_status (pass_code, status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS recalibration_drafts (
+      id VARCHAR(100) PRIMARY KEY,
+      pass_code VARCHAR(80) NOT NULL,
+      status VARCHAR(32) NOT NULL,
+      remaining_days INT NOT NULL DEFAULT 0,
+      answers_json LONGTEXT NOT NULL,
+      safety_flags_json LONGTEXT NOT NULL,
+      candidate_plan_json LONGTEXT NOT NULL,
+      regen_count INT NOT NULL DEFAULT 0,
+      max_regens INT NOT NULL DEFAULT 3,
+      regen_feedback_json LONGTEXT NOT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL,
+      INDEX idx_recal_drafts_pass (pass_code),
+      INDEX idx_recal_drafts_status (pass_code, status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS service_requests (
+      id VARCHAR(100) PRIMARY KEY,
+      customer_name VARCHAR(191) NOT NULL DEFAULT '',
+      pass_code VARCHAR(80) NOT NULL DEFAULT '',
+      order_reference_id VARCHAR(100) NOT NULL DEFAULT '',
+      reason VARCHAR(512) NOT NULL DEFAULT '',
+      remaining_days INT NOT NULL DEFAULT 0,
+      status VARCHAR(32) NOT NULL DEFAULT 'NEW',
+      source VARCHAR(64) NOT NULL DEFAULT '',
+      whatsapp_launched_at VARCHAR(64) NOT NULL DEFAULT '',
+      internal_notes TEXT NULL,
+      resolution_notes TEXT NULL,
+      assigned_admin VARCHAR(120) NOT NULL DEFAULT '',
+      resolved_at VARCHAR(64) NOT NULL DEFAULT '',
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL,
+      INDEX idx_service_requests_status (status),
+      INDEX idx_service_requests_pass (pass_code),
+      INDEX idx_service_requests_ref (order_reference_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS workout_logs (
+      id VARCHAR(100) PRIMARY KEY,
+      pass_code VARCHAR(80) NOT NULL,
+      day_num INT NOT NULL,
+      session_name VARCHAR(160) NOT NULL DEFAULT '',
+      exercise_name VARCHAR(191) NOT NULL,
+      status VARCHAR(24) NOT NULL,
+      duration_sec INT NOT NULL DEFAULT 0,
+      sets_done INT NOT NULL DEFAULT 0,
+      reps_done VARCHAR(64) NOT NULL DEFAULT '',
+      weight_kg DOUBLE NULL,
+      difficulty VARCHAR(32) NOT NULL DEFAULT '',
+      notes VARCHAR(512) NOT NULL DEFAULT '',
+      created_at VARCHAR(64) NOT NULL,
+      INDEX idx_workout_logs_pass (pass_code),
+      INDEX idx_workout_logs_pass_day (pass_code, day_num)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   const [cols] = await pool.query<RowDataPacket[]>(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_orders' AND COLUMN_NAME = 'profile_snapshot'`
   );
@@ -310,6 +453,7 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
     ['edahab_number', '0650000101'],
     ['premier_wallet_number', '0630000101'],
     ['manual_merchant_name', 'FitPlan Somalia'],
+    ['support_whatsapp_number', ''],
   ];
   for (const [k, v] of seeds) {
     await pool.query(
@@ -460,6 +604,80 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS plan_versions (
+      id TEXT PRIMARY KEY,
+      pass_code TEXT NOT NULL,
+      version_num INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT '',
+      remaining_days INTEGER NOT NULL DEFAULT 0,
+      plan_json TEXT NOT NULL,
+      approved_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_plan_versions_pass ON plan_versions(pass_code);
+    CREATE INDEX IF NOT EXISTS idx_plan_versions_status ON plan_versions(pass_code, status);
+
+    CREATE TABLE IF NOT EXISTS recalibration_drafts (
+      id TEXT PRIMARY KEY,
+      pass_code TEXT NOT NULL,
+      status TEXT NOT NULL,
+      remaining_days INTEGER NOT NULL DEFAULT 0,
+      answers_json TEXT NOT NULL,
+      safety_flags_json TEXT NOT NULL,
+      candidate_plan_json TEXT NOT NULL,
+      regen_count INTEGER NOT NULL DEFAULT 0,
+      max_regens INTEGER NOT NULL DEFAULT 3,
+      regen_feedback_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_recal_drafts_pass ON recalibration_drafts(pass_code);
+    CREATE INDEX IF NOT EXISTS idx_recal_drafts_status ON recalibration_drafts(pass_code, status);
+
+    CREATE TABLE IF NOT EXISTS service_requests (
+      id TEXT PRIMARY KEY,
+      customer_name TEXT NOT NULL DEFAULT '',
+      pass_code TEXT NOT NULL DEFAULT '',
+      order_reference_id TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      remaining_days INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'NEW',
+      source TEXT NOT NULL DEFAULT '',
+      whatsapp_launched_at TEXT NOT NULL DEFAULT '',
+      internal_notes TEXT NOT NULL DEFAULT '',
+      resolution_notes TEXT NOT NULL DEFAULT '',
+      assigned_admin TEXT NOT NULL DEFAULT '',
+      resolved_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_service_requests_status ON service_requests(status);
+    CREATE INDEX IF NOT EXISTS idx_service_requests_pass ON service_requests(pass_code);
+    CREATE INDEX IF NOT EXISTS idx_service_requests_ref ON service_requests(order_reference_id);
+
+    CREATE TABLE IF NOT EXISTS workout_logs (
+      id TEXT PRIMARY KEY,
+      pass_code TEXT NOT NULL,
+      day_num INTEGER NOT NULL,
+      session_name TEXT NOT NULL DEFAULT '',
+      exercise_name TEXT NOT NULL,
+      status TEXT NOT NULL,
+      duration_sec INTEGER NOT NULL DEFAULT 0,
+      sets_done INTEGER NOT NULL DEFAULT 0,
+      reps_done TEXT NOT NULL DEFAULT '',
+      weight_kg REAL,
+      difficulty TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_workout_logs_pass ON workout_logs(pass_code);
+    CREATE INDEX IF NOT EXISTS idx_workout_logs_pass_day ON workout_logs(pass_code, day_num);
+
     CREATE INDEX IF NOT EXISTS idx_visitor_sessions_last_active ON visitor_sessions(last_active_at);
     CREATE INDEX IF NOT EXISTS idx_visitor_sessions_highest_step ON visitor_sessions(highest_step);
   `);
@@ -493,6 +711,7 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
   seedSetting.run('edahab_number', '0650000101', now);
   seedSetting.run('premier_wallet_number', '0630000101', now);
   seedSetting.run('manual_merchant_name', 'FitPlan Somalia', now);
+  seedSetting.run('support_whatsapp_number', '', now);
 
   return db;
 }
@@ -699,6 +918,76 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
             notes = VALUES(notes),
             updated_at = VALUES(updated_at)`,
           [p.code, p.name, p.phone, p.commission_pct, p.notes, p.created_at, p.updated_at]
+        );
+      },
+      async upsertPlanVersion(v, runner = rootRunner) {
+        await runner.run(
+          `INSERT INTO plan_versions (
+            id, pass_code, version_num, status, source, remaining_days, plan_json, approved_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE
+            status = VALUES(status),
+            source = VALUES(source),
+            remaining_days = VALUES(remaining_days),
+            plan_json = VALUES(plan_json),
+            approved_at = VALUES(approved_at)`,
+          [v.id, v.pass_code, v.version_num, v.status, v.source, v.remaining_days, v.plan_json, v.approved_at, v.created_at]
+        );
+      },
+      async upsertRecalibrationDraft(d, runner = rootRunner) {
+        await runner.run(
+          `INSERT INTO recalibration_drafts (
+            id, pass_code, status, remaining_days, answers_json, safety_flags_json,
+            candidate_plan_json, regen_count, max_regens, regen_feedback_json, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE
+            status = VALUES(status),
+            remaining_days = VALUES(remaining_days),
+            answers_json = VALUES(answers_json),
+            safety_flags_json = VALUES(safety_flags_json),
+            candidate_plan_json = VALUES(candidate_plan_json),
+            regen_count = VALUES(regen_count),
+            max_regens = VALUES(max_regens),
+            regen_feedback_json = VALUES(regen_feedback_json),
+            updated_at = VALUES(updated_at)`,
+          [
+            d.id, d.pass_code, d.status, d.remaining_days, d.answers_json, d.safety_flags_json,
+            d.candidate_plan_json, d.regen_count, d.max_regens, d.regen_feedback_json, d.created_at, d.updated_at,
+          ]
+        );
+      },
+      async upsertServiceRequest(s, runner = rootRunner) {
+        await runner.run(
+          `INSERT INTO service_requests (
+            id, customer_name, pass_code, order_reference_id, reason, remaining_days,
+            status, source, whatsapp_launched_at, internal_notes, resolution_notes,
+            assigned_admin, resolved_at, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE
+            status = VALUES(status),
+            whatsapp_launched_at = IF(VALUES(whatsapp_launched_at) <> '', VALUES(whatsapp_launched_at), whatsapp_launched_at),
+            internal_notes = VALUES(internal_notes),
+            resolution_notes = VALUES(resolution_notes),
+            assigned_admin = VALUES(assigned_admin),
+            resolved_at = VALUES(resolved_at),
+            updated_at = VALUES(updated_at)`,
+          [
+            s.id, s.customer_name, s.pass_code, s.order_reference_id, s.reason, s.remaining_days,
+            s.status, s.source, s.whatsapp_launched_at, s.internal_notes, s.resolution_notes,
+            s.assigned_admin, s.resolved_at, s.created_at, s.updated_at,
+          ]
+        );
+      },
+      async insertWorkoutLog(l, runner = rootRunner) {
+        await runner.run(
+          `INSERT INTO workout_logs (
+            id, pass_code, day_num, session_name, exercise_name, status,
+            duration_sec, sets_done, reps_done, weight_kg, difficulty, notes, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            l.id, l.pass_code, l.day_num, l.session_name, l.exercise_name, l.status,
+            l.duration_sec, l.sets_done, l.reps_done, l.weight_kg, l.difficulty, l.notes, l.created_at,
+          ]
         );
       },
     };
@@ -914,6 +1203,76 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
           notes = excluded.notes,
           updated_at = excluded.updated_at`,
         [p.code, p.name, p.phone, p.commission_pct, p.notes, p.created_at, p.updated_at]
+      );
+    },
+    async upsertPlanVersion(v, runner = sqliteRunner) {
+      await runner.run(
+        `INSERT INTO plan_versions (
+          id, pass_code, version_num, status, source, remaining_days, plan_json, approved_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          status = excluded.status,
+          source = excluded.source,
+          remaining_days = excluded.remaining_days,
+          plan_json = excluded.plan_json,
+          approved_at = excluded.approved_at`,
+        [v.id, v.pass_code, v.version_num, v.status, v.source, v.remaining_days, v.plan_json, v.approved_at, v.created_at]
+      );
+    },
+    async upsertRecalibrationDraft(d, runner = sqliteRunner) {
+      await runner.run(
+        `INSERT INTO recalibration_drafts (
+          id, pass_code, status, remaining_days, answers_json, safety_flags_json,
+          candidate_plan_json, regen_count, max_regens, regen_feedback_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          status = excluded.status,
+          remaining_days = excluded.remaining_days,
+          answers_json = excluded.answers_json,
+          safety_flags_json = excluded.safety_flags_json,
+          candidate_plan_json = excluded.candidate_plan_json,
+          regen_count = excluded.regen_count,
+          max_regens = excluded.max_regens,
+          regen_feedback_json = excluded.regen_feedback_json,
+          updated_at = excluded.updated_at`,
+        [
+          d.id, d.pass_code, d.status, d.remaining_days, d.answers_json, d.safety_flags_json,
+          d.candidate_plan_json, d.regen_count, d.max_regens, d.regen_feedback_json, d.created_at, d.updated_at,
+        ]
+      );
+    },
+    async upsertServiceRequest(s, runner = sqliteRunner) {
+      await runner.run(
+        `INSERT INTO service_requests (
+          id, customer_name, pass_code, order_reference_id, reason, remaining_days,
+          status, source, whatsapp_launched_at, internal_notes, resolution_notes,
+          assigned_admin, resolved_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          status = excluded.status,
+          whatsapp_launched_at = CASE WHEN excluded.whatsapp_launched_at <> '' THEN excluded.whatsapp_launched_at ELSE whatsapp_launched_at END,
+          internal_notes = excluded.internal_notes,
+          resolution_notes = excluded.resolution_notes,
+          assigned_admin = excluded.assigned_admin,
+          resolved_at = excluded.resolved_at,
+          updated_at = excluded.updated_at`,
+        [
+          s.id, s.customer_name, s.pass_code, s.order_reference_id, s.reason, s.remaining_days,
+          s.status, s.source, s.whatsapp_launched_at, s.internal_notes, s.resolution_notes,
+          s.assigned_admin, s.resolved_at, s.created_at, s.updated_at,
+        ]
+      );
+    },
+    async insertWorkoutLog(l, runner = sqliteRunner) {
+      await runner.run(
+        `INSERT INTO workout_logs (
+          id, pass_code, day_num, session_name, exercise_name, status,
+          duration_sec, sets_done, reps_done, weight_kg, difficulty, notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          l.id, l.pass_code, l.day_num, l.session_name, l.exercise_name, l.status,
+          l.duration_sec, l.sets_done, l.reps_done, l.weight_kg, l.difficulty, l.notes, l.created_at,
+        ]
       );
     },
   };

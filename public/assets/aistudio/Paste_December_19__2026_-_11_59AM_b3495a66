@@ -1,0 +1,1437 @@
+# FITPLAN SOMALIA — MASTER SYSTEM UPGRADE & IMPLEMENTATION PROMPT
+
+## 1. ROLE AND PRIMARY OBJECTIVE
+
+Act as a senior full-stack software engineer, system architect, database engineer, nutrition-data engineer, AI product engineer, UX/UI designer, and quality assurance engineer.
+
+Your task is to inspect, upgrade, complete, and validate the existing **FitPlan Somalia** production application.
+
+This is an existing application. It is NOT a new-project development task.
+
+You must work with the current codebase, existing architecture, current database, existing payment system, existing hosting configuration, current customer application, and current Admin Panel.
+
+The objective is to deliver a reliable, production-ready Somali nutrition and fitness platform.
+
+### Critical implementation rule
+
+Before modifying anything:
+
+1. Inspect the complete project structure.
+2. Identify the existing application architecture and technology stack.
+3. Inspect the current database schema and all relevant migrations.
+4. Inspect the customer application, Admin Panel, backend APIs, QR Check-in system, payment flows, and nutrition logic.
+5. Identify which requested features are already correctly implemented.
+6. Identify incomplete, inaccurate, duplicated, or broken features.
+7. Preserve completed and working functionality.
+8. Implement only what is missing or requires correction.
+
+Do not unnecessarily rewrite working modules or create duplicate systems.
+
+If a requested requirement is already correctly implemented and verified, retain it and report that it was already complete.
+
+Do not simply explain what should be done. Implement the required changes in the existing project.
+
+---
+
+## 2. PROJECT PRESERVATION AND TECHNICAL RULES
+
+The existing FitPlan project must remain the source of truth.
+
+Preserve:
+
+- Existing project structure.
+- Existing Node.js backend.
+- Existing React/TypeScript components.
+- Existing customer-facing application.
+- Existing embedded application and integration structure.
+- Existing MySQL database and data.
+- Existing authentication and customer identification.
+- Existing subscription packages.
+- Existing payment integrations.
+- Existing QR access system.
+- Existing Admin Panel.
+- Existing hosting and deployment configuration.
+- Existing environment variables and secrets.
+
+### Database requirements
+
+The production system currently uses MySQL.
+
+Do not migrate the production database to Supabase, SQLite, PostgreSQL, or another database.
+
+Do not replace the current database.
+
+Use backward-compatible database migrations.
+
+Before adding or modifying tables:
+
+- Inspect existing tables.
+- Inspect existing column names and data types.
+- Check indexes and constraints.
+- Check foreign keys and relationships.
+- Check for existing records that could be affected.
+- Preserve existing customer and payment records.
+- Ensure migration scripts are safe to run more than once where practical.
+
+Never delete production records simply to simplify development.
+
+Never expose API keys, passwords, session tokens, QR tokens, payment credentials, or other secrets in frontend code or logs.
+
+Do not hardcode production credentials.
+
+---
+
+## 3. CUSTOMER ELIGIBILITY AND ONBOARDING
+
+The normal FitPlan program is for adults aged 18 and above.
+
+Collect the following information during onboarding:
+
+- Full name.
+- Date of birth and calculated age.
+- Gender.
+- Height in centimeters.
+- Current weight in kilograms.
+- Target weight in kilograms, except where pregnancy-specific safety makes this inappropriate.
+- Daily activity level.
+- Nutrition goal.
+- Workout goal.
+- Workout experience.
+- Food preferences.
+- Food allergies and intolerances.
+- Relevant health information.
+
+All required onboarding fields must be validated.
+
+Do not accept unrealistic or invalid measurements without validation.
+
+Clearly distinguish required and optional fields.
+
+### Nutrition goals
+
+Provide these options:
+
+1. Weight Loss.
+2. Weight Gain.
+3. Muscle Gain.
+4. Maintenance & General Fitness.
+
+### Daily activity level
+
+Provide five options:
+
+1. Sedentary.
+2. Lightly Active.
+3. Moderately Active.
+4. Very Active.
+5. Extra Active.
+
+Use the selected activity level appropriately in energy calculations.
+
+Do not confuse nutrition goals with workout goals.
+
+---
+
+## 4. FEMALE-SPECIFIC HEALTH AND LIFE-STAGE PATHWAYS
+
+Female onboarding must include a conditional question about the person's current status.
+
+Provide four choices:
+
+1. Pregnant.
+2. Breastfeeding.
+3. Gave birth but not breastfeeding.
+4. Normal status.
+
+Ask additional questions only when relevant.
+
+### Pregnancy
+
+When the user selects Pregnant, ask the pregnancy stage:
+
+- 1–3 months.
+- 4–6 months.
+- 7–9 months.
+
+Do not ask for a target weight in the usual weight-loss or weight-gain way during pregnancy.
+
+Do not generate an aggressive weight-loss plan during pregnancy.
+
+Use a medically cautious pathway. Where professional guidance is required, clearly state that a qualified healthcare professional should guide the plan.
+
+Do not present an AI-generated pregnancy nutrition plan as a medical prescription.
+
+### Breastfeeding
+
+When the user selects Breastfeeding, ask:
+
+- Child's age: 0–6 months or over 6 months.
+- Birth type: Vaginal delivery or C-section.
+- Whether abdominal/core separation has been identified.
+- Whether the user has received medical clearance for exercise.
+- Whether there is pain, injury, or a recovery concern.
+
+Adjust recommendations conservatively.
+
+Do not recommend aggressive calorie restriction or unsafe exercise.
+
+### Postpartum, not breastfeeding
+
+Ask:
+
+- How many months have passed since birth?
+- Birth type: Vaginal delivery or C-section.
+- Whether the user has medical clearance for exercise.
+- Whether the user experiences pain or recovery difficulties.
+
+Use this information to avoid inappropriate workout recommendations.
+
+### Normal status
+
+Do not ask unnecessary pregnancy or postpartum questions.
+
+Body firmness, body composition, and stretch-mark concerns must not be treated as pregnancy-status categories. They belong in optional body goals or body-composition preferences.
+
+---
+
+## 5. HEALTH SCREENING AND SAFETY
+
+For all customers, collect relevant health screening information.
+
+Ask about:
+
+- Existing medical conditions.
+- Injuries.
+- Mobility restrictions.
+- Relevant medication.
+- Other conditions that may affect diet or exercise.
+
+Provide an optional free-text field for additional information.
+
+### Safety rules
+
+The AI must not diagnose, treat, or claim to cure a medical condition.
+
+If the customer reports a condition, injury, medication, pregnancy-related concern, or other issue that requires professional review:
+
+1. Identify the issue.
+2. Stop unsafe automatic plan generation.
+3. Mark the application or recalibration as requiring review.
+4. Explain clearly that qualified healthcare guidance is required.
+5. Allow Customer Service to assist with coordination, not medical diagnosis.
+
+Do not allow an AI-generated plan to override medical advice.
+
+---
+
+## 6. ALLERGIES, INTOLERANCES, AND FOOD PREFERENCES
+
+Allergies and intolerances must be separate fields.
+
+### Food allergies
+
+Require the customer to select either:
+
+- No known food allergies.
+- Specific food allergies.
+- Other allergy, with a text field.
+
+Allergy restrictions must be enforced strictly across every meal, ingredient, recipe, snack, and replacement option.
+
+Never generate a recipe containing a declared allergen.
+
+### Food intolerances
+
+Collect intolerance information separately.
+
+In Automatic Meal Plan mode, exclude relevant intolerances by default.
+
+In My Food Choice mode, show an understandable warning and suitable alternatives.
+
+Never silently replace an ingredient without informing the customer.
+
+### Food preferences
+
+Include text fields for:
+
+- Foods the customer likes.
+- Foods the customer dislikes.
+- Foods unavailable to the customer.
+
+These preference fields should be text-based, not a large collection of unnecessary visual options.
+
+Preferences must influence recommendations, but food allergies remain strict safety restrictions.
+
+---
+
+## 7. SOMALI FOOD DATABASE AND NUTRITION ENGINE
+
+This is one of the most important parts of FitPlan.
+
+Build a structured, accurate, extensible Somali food database.
+
+The system must use actual ingredients and measured ingredient quantities instead of assigning generic calorie values to meal names.
+
+Each food item should have appropriate fields such as:
+
+- Food ID.
+- Somali name.
+- English name.
+- Food category.
+- Calories per 100 g.
+- Protein per 100 g.
+- Carbohydrates per 100 g.
+- Fat per 100 g.
+- Fiber per 100 g, where available.
+- Sodium and other relevant nutrients, where available.
+- Preparation state.
+- Raw or cooked state.
+- Source and evidence.
+- Data quality status.
+- Measurement notes.
+
+Keep nutrient data traceable to reliable food-composition references or documented recipe measurements.
+
+Do not invent nutrient values to make the database appear complete.
+
+When reliable measurements are unavailable, mark the record as estimated or provisional and make the uncertainty visible internally.
+
+### Measurement rules
+
+Grams are the authoritative measurement.
+
+Household measures may be displayed as secondary guidance, but must not replace gram-based calculations.
+
+Distinguish:
+
+- Raw ingredients.
+- Cooked ingredients.
+- Fermented ingredients.
+- Prepared recipes.
+- Final cooked serving weight.
+
+Water contributes zero calories.
+
+Do not count water as a calorie-bearing ingredient.
+
+Do not double-count the same dry ingredient through starter and added flour.
+
+Cooking oil must be measured and calculated separately.
+
+Sauces must be measured and calculated separately.
+
+Do not assume that the whole amount of cooking oil added to a pan is consumed by one serving unless the recipe data supports that assumption.
+
+### Recipe calculation
+
+Each meal must contain a structured ingredient breakdown.
+
+For every recipe:
+
+1. Identify ingredients.
+2. Record ingredient quantities.
+3. Calculate ingredient-level nutrients.
+4. Account for preparation state.
+5. Account for cooking yield.
+6. Calculate the final serving's nutrient contribution.
+7. Record the final cooked batch weight when available.
+
+Do not claim that a final cooked meal weight is measured if the system only sums raw ingredient weights.
+
+Where cooking yield is unknown, label the result appropriately and do not falsely present it as a measured final serving.
+
+Do not substitute unrelated recipes when an identifier is missing. Return a clear unavailable-data state instead.
+
+---
+
+## 8. SOMALI BREAKFAST DATABASE
+
+Implement detailed Somali breakfast choices and their ingredients.
+
+### Canjeero
+
+Support:
+
+- Whole-wheat canjeero.
+- White/refined-flour canjeero.
+- Mixed-flour canjeero.
+
+The fermentation starter uses machine-ground maize and water only.
+
+Fresh flour is added separately.
+
+Do not include wheat in the starter unless the actual recipe specifies it.
+
+Do not count the starter's maize solids twice.
+
+Water contributes zero calories.
+
+Use zero griddle oil unless the customer or measured recipe explicitly includes oil.
+
+### Breakfast protein choices
+
+Support:
+
+- Eggs.
+- Goat meat.
+- Camel meat.
+- Beef.
+- Goat liver.
+- Camel liver.
+- Beef liver.
+
+Calculate actual quantities and nutrient values.
+
+### Rooti
+
+Support:
+
+- Homemade Somali rooti.
+- Commercial white bread.
+- Whole-wheat bread.
+
+Allow the customer to select the type.
+
+### Oats and porridge
+
+Support oats with:
+
+- Milk.
+- Banana.
+- Other fruit.
+- Optional sugar.
+- Optional honey.
+
+Calculate all optional ingredients separately.
+
+### Beans and legumes
+
+Support:
+
+- Cowpeas (digir cad).
+- Kidney beans (digir cas).
+- Fava beans (fuul).
+- Chickpeas (garow).
+
+Measure sesame oil (saliid macsaro), sugar, and other additions separately.
+
+### Breakfast drinks
+
+Support:
+
+- Shaah.
+- Qaxwo.
+- Coffee.
+- Cappuccino.
+
+Provide ingredient choices where relevant:
+
+- Milk type.
+- Sugar.
+- Other toppings.
+- Product or brand label for commercial cappuccino products, where needed.
+
+Do not assign the same nutrition value to all drink types.
+
+---
+
+## 9. SOMALI LUNCH DATABASE
+
+Support common Somali meals with flexible, ingredient-level composition.
+
+### Rice
+
+Support:
+
+- Plain/white rice.
+- Isku-karis.
+- Tomato rice/sugo.
+- Surbiyaan/zurbian.
+
+### Pasta
+
+Support:
+
+- Pasta.
+- Spaghetti.
+- Makarooni.
+- Pasta with suugo.
+
+### Soor
+
+Support maize-based and sorghum-based soor.
+
+Allow pairing with:
+
+- Meat soup.
+- Milk.
+
+### Qamadi
+
+Qamadi means cracked wheat or bulgur in this context.
+
+Do not incorrectly identify qamadi as beans or cambuulo.
+
+### Protein options
+
+Support:
+
+- Goat meat.
+- Camel meat.
+- Beef.
+- Chicken.
+- Fish.
+
+Where fish species are known, use species-specific records rather than treating all fish as identical.
+
+### Additional Somali meal options
+
+Include:
+
+- Rice and pasta combinations (federation).
+- Muufo with maraq.
+- Sabaayad or kimis.
+- Suqaar with vegetables.
+- Other verified Somali meal recipes.
+
+### Sides and additions
+
+Support:
+
+- Banana.
+- Tomato, onion, cucumber, and cabbage salad.
+- Green chili/hot sauce.
+- Lemon.
+- Broth or soup.
+- Avocado.
+
+Measure sauces, oils, side portions, and ingredients independently.
+
+Do not use a generic fixed calorie estimate for all rice, pasta, or meat dishes.
+
+---
+
+## 10. DINNER DATABASE
+
+Support both light and heavy dinner options.
+
+### Light dinner options
+
+Include:
+
+- Milk with boiled egg and optional vegetables.
+- Selected protein with vegetables.
+- Whole-wheat bread with protein and vegetables.
+- Light soup.
+- Grilled fish salad.
+- Oats with milk.
+- Cambuulo or beans.
+- Beans salad.
+
+### Heavy dinner options
+
+Allow appropriate lunch-style meals, including:
+
+- Rice.
+- Pasta.
+- Soor.
+- Qamadi/bulgur.
+- Federation.
+- Muufo with maraq.
+- Sabaayad or kimis.
+- Suqaar with vegetables.
+
+Allow customers to add or remove items such as eggs, rooti, or milk where appropriate.
+
+Every option must use ingredient-level nutrient calculations.
+
+---
+
+## 11. SNACKS AND DRINKS
+
+Provide flexible snack choices, including:
+
+- Banana.
+- Apple.
+- Mango.
+- Papaya.
+- Dates.
+- Nuts.
+- Yogurt.
+- Milk.
+- Biscuits.
+- Other verified food items.
+
+Measure portions in grams.
+
+Calculate calories and macros based on the selected food and quantity.
+
+Do not use the same nutrient values for all fruits, nuts, or biscuits.
+
+---
+
+## 12. MEAL PLAN MODES AND MEAL FREQUENCY
+
+Customers must choose between two modes:
+
+1. Automatic Meal Plan.
+2. My Food Choice.
+
+### Automatic Meal Plan
+
+The system selects suitable meals according to:
+
+- Nutrition goal.
+- Energy requirements.
+- Activity level.
+- Allergies.
+- Intolerances.
+- Food preferences.
+- Available foods.
+- Chosen meal frequency.
+- Relevant health restrictions.
+
+### My Food Choice
+
+The customer chooses the meals they want.
+
+The system calculates appropriate serving quantities and nutritional totals.
+
+Apply allergy restrictions strictly.
+
+Show intolerance warnings.
+
+Do not silently substitute disliked or unavailable foods.
+
+### Meal frequency
+
+Ask how many times the customer actually eats each day, including main meals and snacks.
+
+Allow a practical range of 2–6 eating occasions.
+
+Do not force everyone to eat three main meals.
+
+Distribute the daily nutrition target according to the customer's chosen frequency.
+
+### Meal timing
+
+Let customers choose general meal periods:
+
+- Breakfast: Morning.
+- Lunch: Midday.
+- Dinner: Evening.
+- Snacks: Between meals.
+
+Do not force an exact clock time.
+
+The customer may choose their preferred schedule and the plan must respect it.
+
+Do not include a fasting program in this standard onboarding flow. Fasting is a separate future product.
+
+---
+
+## 13. NUTRITION CALCULATION ENGINE
+
+Use a consistent, documented calculation pipeline.
+
+Consider:
+
+- Age.
+- Sex.
+- Height.
+- Weight.
+- Activity level.
+- Goal.
+- Relevant health restrictions.
+- Food preferences.
+
+Calculate energy targets and nutrient targets using appropriate, documented formulas and conservative adjustments.
+
+Avoid extreme calorie deficits or surpluses.
+
+Do not create a false impression of medical precision.
+
+Pregnancy and breastfeeding must follow the safety pathway described above.
+
+Ensure that daily meal totals reconcile with the daily targets.
+
+If a meal is changed, recalculate the total nutrition automatically.
+
+If an ingredient quantity changes, recalculate the recipe and meal totals.
+
+The displayed values must reflect the actual saved plan data, not hardcoded sample numbers.
+
+---
+
+## 14. WORKOUT ONBOARDING
+
+Nutrition goals and workout goals must be separate.
+
+### Workout goals
+
+Provide:
+
+- Weight Loss.
+- Muscle Gain.
+- Strength.
+- General Fitness.
+- Maintenance.
+
+### Workout level
+
+Require one of:
+
+- Beginner.
+- Intermediate.
+- Advanced.
+
+### Equipment
+
+Require one of:
+
+- No equipment.
+- Basic equipment.
+- Full gym.
+
+### Workout location
+
+Require one of:
+
+- Home.
+- Gym.
+- Outdoor.
+
+### Session duration
+
+Provide:
+
+- 15 minutes.
+- 30 minutes.
+- 45 minutes.
+- 60 minutes.
+
+### Weekly workout frequency
+
+Let the customer select the number of workout sessions per week, from 2 to 7.
+
+Do not ask the customer to select exact weekdays.
+
+The AI should select actual workout days and rest days based on the goal, experience, recovery, equipment, and physical restrictions.
+
+### Preferred workout time
+
+Provide:
+
+- Morning.
+- Afternoon.
+- Evening.
+
+---
+
+## 15. WORKOUT PLAN GENERATION
+
+The AI should select:
+
+- Workout days.
+- Rest days.
+- Exercise split.
+- Exercises.
+- Warm-up.
+- Cool-down.
+- Sets.
+- Repetitions.
+- Rest intervals.
+- Exercise duration.
+- Progression.
+- Recovery structure.
+
+Adapt the plan to:
+
+- Workout goal.
+- Experience level.
+- Equipment.
+- Location.
+- Session duration.
+- Health restrictions.
+- Performance feedback.
+- Recovery feedback.
+
+Do not place heavy training for the same muscle groups on consecutive days without appropriate recovery.
+
+If the user chooses seven weekly workout sessions, include appropriate light activity or recovery sessions. Do not interpret seven sessions as seven intense workouts.
+
+Do not prescribe exercises that conflict with medical or injury restrictions.
+
+The plan should show a clear weekly schedule and explain the purpose of each session.
+
+---
+
+## 16. WORKOUT TRACKING
+
+Provide both simple and detailed tracking.
+
+### Simple tracking
+
+Allow the customer to mark an exercise or session:
+
+- Completed.
+- Skipped.
+
+### Detailed tracking
+
+Allow recording:
+
+- Duration.
+- Sets.
+- Repetitions.
+- Equipment weight.
+- Perceived difficulty.
+- Exercises skipped.
+
+Track weekly performance.
+
+Use actual completion data to help adjust future training recommendations.
+
+Do not claim a workout was completed when the customer has not recorded completion.
+
+---
+
+## 17. 3D EXERCISE ANIMATION SYSTEM
+
+The desired workout experience includes genuine 3D exercise demonstrations.
+
+Requirements:
+
+- Real 3D animated exercise demonstrations.
+- Silent animations.
+- No narration.
+- No embedded text in the video.
+- Male and female trainer models.
+- Separate suitable trainer assets where necessary.
+- Clear movement and exercise technique.
+- Target muscles highlighted in red.
+- Non-target muscles shown neutrally.
+- Muscle highlighting must be an overlay on clothing.
+- Do not expose anatomy or skin.
+
+### Female trainer appearance
+
+The female trainer must wear:
+
+- Hijab covering the hair and neck.
+- Modest loose long-sleeve clothing.
+- Full-length trousers.
+- Non-revealing and non-tight clothing.
+
+### Male trainer appearance
+
+Use modest athletic clothing.
+
+### Exercise information
+
+Display the following in the user interface beneath the animation:
+
+- Exercise name.
+- Target muscles.
+- Instructions.
+- Sets and repetitions.
+- Rest duration.
+- Important safety cues.
+
+### Asset integrity
+
+Inspect the current workout animation implementation.
+
+If the current implementation is only a pair of images or a simple image loop, do not label it as genuine 3D.
+
+Integrate actual available 3D models or animation/video assets where they exist.
+
+If genuine 3D assets are not available in the current workspace, build a correct asset integration architecture and document which assets still require generation or acquisition.
+
+Never claim that 3D animations are complete when only static images are being displayed.
+
+---
+
+## 18. CUSTOMER DASHBOARD AND DAILY HABITS
+
+Create a useful customer dashboard using actual saved data.
+
+Show relevant information such as:
+
+- Active nutrition plan.
+- Daily meals.
+- Daily calorie and macro progress.
+- Water tracking.
+- Sleep tracking.
+- Workout schedule.
+- Workout completion.
+- Habit progress.
+- Current goal.
+- Subscription status and remaining days.
+
+Do not display invented statistics.
+
+Allow users to track relevant daily habits.
+
+Keep the interface clear, responsive, and easy to use on mobile and desktop.
+
+### Profile editing restriction
+
+Customers must not be allowed to freely change important profile data through unrelated dashboard screens.
+
+The QR Check-in flow is the designated way for customers to update their information and request plan recalibration.
+
+Preserve the existing approved profile-editing rules.
+
+---
+
+## 19. EXISTING ADMIN PANEL — EXTEND, DO NOT REPLACE
+
+The project already has an Admin Panel.
+
+Do not create a second Admin Panel.
+
+Inspect the existing Admin Panel and extend its current architecture.
+
+Retain existing sections and operations, including:
+
+- Orders and customer requests.
+- Visitor analytics.
+- Referrals.
+- Customers.
+- Subscription settings.
+- Payment settings.
+- Existing administrative functions.
+
+Add a comprehensive Customer 360 and Customer History view.
+
+### Customer 360
+
+For each customer, show the available information in a clear timeline.
+
+Include:
+
+- Initial visit and onboarding.
+- Available onboarding answers.
+- Funnel progression.
+- Orders and payments.
+- Subscription package.
+- Payment status.
+- Pass reference.
+- Subscription start date.
+- Subscription end date.
+- Remaining subscription days.
+- Original profile.
+- Original weight and goals.
+- QR Check-in activity.
+- Recalibration answers.
+- Previous plan records.
+- Current active plan.
+- Recalibration approvals.
+- Customer Service requests.
+- Support notes and resolution status.
+
+Only show information actually present in the database.
+
+For missing legacy information, display “Unavailable” or an equivalent status.
+
+Never fabricate historical answers or events.
+
+Never expose private QR authentication tokens or secrets in Admin interfaces.
+
+### Administrative visibility
+
+Historical plans, QR history, and internal customer records must be available to authorized Admin users only.
+
+Customers should only see their current active plan.
+
+---
+
+## 20. QR CHECK-IN AND PLAN RECALIBRATION
+
+Customers initiate QR Check-in themselves.
+
+Do not introduce automatic QR reminders or unsolicited QR check-in notifications.
+
+Preserve the existing QR access mechanism, authentication, and secure token handling.
+
+The QR Check-in process should adapt questions based on:
+
+- Current profile.
+- Previous answers.
+- Current plan.
+- Progress.
+- Adherence.
+- Reported difficulties.
+- Relevant health changes.
+
+Ask relevant questions such as:
+
+- Current weight.
+- Food-plan adherence.
+- Workout adherence.
+- Obstacles.
+- Sleep.
+- Water intake.
+- Energy and recovery.
+- New injuries or health changes.
+- Meal availability and preferences.
+
+Do not make every customer answer an unnecessarily long fixed questionnaire.
+
+The AI should ask only relevant follow-up questions.
+
+### Medical safety during QR Check-in
+
+If a new injury, medical condition, pregnancy-related concern, or other safety issue is reported:
+
+1. Stop automatic plan generation.
+2. Mark the check-in as requiring review.
+3. Explain what professional guidance or clearance is needed.
+4. Keep the previous active plan in place where appropriate.
+5. Do not let Customer Service act as a medical professional.
+
+---
+
+## 21. RECALIBRATION LIMITS AND SUBSCRIPTION RULES
+
+Keep the existing limit of a maximum of 6 approved recalibrations per subscription.
+
+The following actions must NOT consume one of the six approved recalibrations:
+
+- Opening QR Check-in.
+- Answering questions.
+- Generating a draft.
+- Previewing a plan.
+- Requesting regeneration.
+- Leaving without approval.
+
+Consume exactly one recalibration only when the customer approves and activates the new plan.
+
+A new subscription resets the recalibration allowance according to the existing subscription rules.
+
+### Subscription expiry
+
+The new plan must cover only the remaining period of the current active subscription.
+
+Do not extend the customer's subscription expiry date during recalibration.
+
+Expired subscriptions must not receive a new recalibrated plan unless they purchase a new package.
+
+Display remaining subscription days accurately.
+
+Do not allow recalibration if the subscription is expired.
+
+---
+
+## 22. CUSTOMER APPROVAL, REGENERATION, AND DRAFTS
+
+Use approval flow B:
+
+1. AI generates a candidate plan.
+2. Customer previews the candidate plan.
+3. Customer chooses Approve New Plan or Regenerate.
+
+### Approval
+
+When the customer approves:
+
+- Activate the new plan immediately.
+- Replace the previous active plan.
+- Archive the old plan for Admin-only history.
+- Increment the approved recalibration count exactly once.
+- Preserve the original subscription expiry date.
+- Record approval date and relevant plan version information.
+
+### Regeneration
+
+When the customer requests another version, ask the reason.
+
+Options should include:
+
+- Food choices are unsuitable.
+- Workout is too difficult.
+- Schedule is unsuitable.
+- Portion sizes need adjustment.
+- Food is unavailable.
+- Other.
+
+Use the feedback when creating the next candidate plan.
+
+Allow a maximum of 3 regeneration requests per QR Check-in session.
+
+Regeneration attempts do not consume the six approved recalibrations.
+
+### After three regeneration requests
+
+After the third regeneration request, ask the customer to contact Customer Service through WhatsApp.
+
+The WhatsApp support number must be editable in the existing Admin Panel.
+
+Create a prefilled WhatsApp message that includes:
+
+- Customer name.
+- A safe customer reference ID.
+- Reason for requesting assistance.
+- Remaining subscription days.
+
+Do NOT include:
+
+- QR tokens.
+- Pass authentication tokens.
+- Passwords.
+- Private access credentials.
+- Other secrets.
+
+Record the support request in the service request system.
+
+Record a WhatsApp launch attempt, but do not claim that the message was delivered unless delivery is actually confirmed.
+
+### Draft handling
+
+If the customer leaves without approving:
+
+- Save the candidate plan as a draft.
+- Keep the previous active plan unchanged.
+- Do not consume an approved recalibration.
+- Allow the customer to resume the draft later.
+
+Do not show previous plans or QR history to customers.
+
+Only the current active plan should be customer-visible.
+
+---
+
+## 23. CUSTOMER SERVICE REQUEST MANAGEMENT
+
+Integrate customer service requests into the existing Admin Panel.
+
+Each request should have a clear status:
+
+- New.
+- In Progress.
+- Resolved.
+
+Allow authorized Admin users to add:
+
+- Internal notes.
+- Resolution notes.
+- Responsible administrator.
+- Resolution date/time.
+
+Display requests in the corresponding Customer History.
+
+Do not introduce unnecessary Admin notifications.
+
+Do not present Customer Service as medical care.
+
+---
+
+## 24. SUBSCRIPTION PRICING AND PAYMENT PRESERVATION
+
+Keep the existing subscription prices exactly as they are:
+
+| Package | Price |
+|---|---:|
+| 1 Month | $5 |
+| 3 Months | $10 |
+| 6 Months | $15 |
+
+Do not change prices or remove existing packages.
+
+Preserve the current payment architecture and payment-related backend logic.
+
+Preserve EVC Plus integration and all existing payment configuration.
+
+Do not claim EVC Plus is operational if the provider has not activated the required API or credentials.
+
+Do not replace payment flows with mock payments.
+
+Do not fabricate successful transactions.
+
+Do not introduce the separate proposed “FitPlan Deep Assessment $50” product in this implementation.
+
+That product is outside the scope of this upgrade.
+
+---
+
+## 25. DATABASE CONSISTENCY AND BACKEND INTEGRATION
+
+Audit the complete system for inconsistent or duplicated nutrition and workout logic.
+
+Pay particular attention to:
+
+- Embedded customer application code.
+- React and TypeScript components.
+- Backend plan-generation logic.
+- QR recalibration APIs.
+- Food database records.
+- Recipe identifiers.
+- Recipe calculations.
+- Existing Admin Panel APIs.
+- Customer history records.
+
+If the same recipe or calculation is represented in multiple places, establish a consistent source of truth or a reliable synchronization strategy.
+
+Review legacy recipe identifiers and hardcoded sample meal data.
+
+Correct inaccurate mappings.
+
+For example:
+
+- A recipe named qamadi must not map to an unrelated beans recipe.
+- A recipe named potato and chicken must not map to unrelated fish and beans ingredients.
+
+Do not silently substitute unrelated recipes.
+
+All APIs must validate inputs and enforce customer ownership and authorization.
+
+Admin APIs must require proper administrative authorization.
+
+QR access must remain secure.
+
+Use transactions where multiple related database operations must succeed or fail together.
+
+Avoid duplicate recalibration records and duplicate approval counts.
+
+---
+
+## 26. SECURITY AND RELIABILITY
+
+Review:
+
+- Authentication.
+- Session management.
+- Authorization.
+- QR token validation.
+- Customer record ownership.
+- Admin permissions.
+- Input validation.
+- SQL injection protection.
+- XSS protection.
+- Sensitive-data exposure.
+- Error handling.
+- API response validation.
+
+Do not trust frontend-only validation.
+
+Enforce important rules in the backend as well.
+
+Do not log secrets or authentication tokens.
+
+Do not expose internal records to unauthorized customers.
+
+Use safe and understandable error messages.
+
+---
+
+## 27. USER EXPERIENCE AND DESIGN
+
+Maintain FitPlan's existing brand identity and design language.
+
+Improve the experience without unnecessarily replacing the established interface.
+
+The app must be:
+
+- Mobile responsive.
+- Desktop responsive.
+- Clear and intuitive.
+- Suitable for Somali customers.
+- Easy to navigate.
+- Consistent across customer and Admin screens.
+
+Use clear Somali labels where the existing customer application is Somali.
+
+Preserve English technical terminology where appropriate.
+
+Use accessible controls, proper validation, loading states, empty states, and error states.
+
+Avoid overly complicated onboarding screens.
+
+Show progress during onboarding and plan generation.
+
+---
+
+## 28. TESTING AND ACCEPTANCE CRITERIA
+
+After implementation, test the entire application.
+
+### Build and code quality
+
+Verify:
+
+- Installation and dependency integrity.
+- Compilation.
+- TypeScript type checking.
+- Build.
+- Linting, where available.
+- Relevant unit tests.
+- Relevant integration tests.
+
+Do not claim a test passed unless it was actually executed.
+
+### Nutrition tests
+
+Verify:
+
+- Ingredient-level calorie calculations.
+- Protein, carbohydrate, and fat totals.
+- Raw versus cooked food handling.
+- Fermentation starter calculations.
+- Oil and sauce calculations.
+- Recipe yield calculations.
+- Meal totals.
+- Daily totals.
+- Allergy exclusions.
+- Intolerance behavior.
+- Automatic and manual meal modes.
+- Correct recipe-to-ingredient mappings.
+
+### Workout tests
+
+Verify:
+
+- Workout goal selection.
+- Beginner, Intermediate, and Advanced levels.
+- Equipment restrictions.
+- Location restrictions.
+- Workout frequency from 2–7 sessions.
+- AI-selected workout and rest days.
+- Recovery rules.
+- Exercise completion and skipped records.
+- Detailed workout tracking.
+
+### QR and approval tests
+
+Verify:
+
+- Secure QR access.
+- Conditional questions.
+- Adaptive questions.
+- Draft creation.
+- Draft resumption.
+- Regeneration limit of 3 per session.
+- Recalibration approval limit of 6 per subscription.
+- Approval count increments only once.
+- No increment for unapproved drafts.
+- Old plan archival.
+- New plan activation.
+- Expiry date preservation.
+- Expired subscription restrictions.
+- WhatsApp support request creation.
+
+### Admin tests
+
+Verify:
+
+- Customer 360 view.
+- Customer History.
+- Payment records.
+- Subscription details.
+- QR activity history.
+- Previous plan history.
+- Customer Service requests.
+- Request status updates.
+- Authorization and sensitive-data protections.
+
+### Production health checks
+
+Verify relevant live application endpoints where access is available.
+
+At minimum, validate the customer-facing root page and the existing public payment configuration endpoint.
+
+Do not treat an HTTP 200 response alone as proof that every business workflow works.
+
+Do not run destructive production tests or create fake customer payments.
+
+---
+
+## 29. IMPLEMENTATION PROCESS
+
+Work in the following order:
+
+### Phase 1 — Audit
+
+Inspect the existing system and produce an internal implementation checklist.
+
+Identify already completed, incomplete, and broken functionality.
+
+### Phase 2 — Data and nutrition
+
+Audit the Somali food database, ingredient data, recipe mappings, and nutrition calculations.
+
+Correct inaccurate mappings and calculations while preserving existing records.
+
+### Phase 3 — Customer application
+
+Complete the onboarding, nutrition plan, workout plan, tracking, and dashboard.
+
+### Phase 4 — QR and recalibration
+
+Complete adaptive check-in, draft, regeneration, approval, and subscription enforcement.
+
+### Phase 5 — Admin and customer service
+
+Extend the current Admin Panel and provide the required Customer 360, history, and service request management.
+
+### Phase 6 — Testing and stabilization
+
+Run the available tests, fix regressions, and verify the application's production-facing health.
+
+Do not skip earlier validation steps just to move faster.
+
+---
+
+## 30. FINAL REPORT AND DELIVERY REQUIREMENTS
+
+When implementation is complete, provide a clear report with:
+
+1. Files inspected.
+2. Files modified.
+3. Features already complete and retained.
+4. Features newly implemented.
+5. Nutrition database and recipe corrections.
+6. Database changes and migrations.
+7. Backend API changes.
+8. Customer application changes.
+9. Admin Panel changes.
+10. QR and recalibration changes.
+11. Tests actually executed and their results.
+12. Remaining limitations or external dependencies.
+13. Deployment instructions, if required.
+
+Do not claim that an external dependency is complete when it is not.
+
+Specifically disclose whether genuine 3D animation assets still need to be created or integrated.
+
+Do not claim that EVC Plus is activated unless the provider-side setup has been verified.
+
+Do not fabricate test results.
+
+### GitHub and deployment safety
+
+Do not push changes, commit to the repository, merge branches, overwrite production files, or deploy automatically without explicit authorization.
+
+First report the implementation and test results.
+
+Preserve the current GitHub repository and branch configuration.
+
+If GitHub synchronization is available, identify the selected repository and branch before any push.
+
+Never push to the main branch unexpectedly.
+
+---
+
+# FINAL INSTRUCTION
+
+Your objective is to make the existing FitPlan Somalia application a complete, reliable, accurate, secure, and production-ready platform.
+
+Inspect first. Preserve working features. Correct incomplete or inaccurate functionality. Implement the requirements in the existing system. Test the result. Report honestly.
+
+Do not merely generate sample screens or mock implementations.
+
+Do not replace real database operations with hardcoded sample data.
+
+Do not create duplicate Admin Panels, databases, payment systems, or QR systems.
+
+Make the existing application work as one integrated system.

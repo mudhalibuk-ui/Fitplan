@@ -20,6 +20,12 @@ import {
   validateAndNormalizeRecalibration,
   validateProfileAdultEligibility,
 } from './src/lib/fitplanClinical';
+import {
+  buildSafeWhatsAppSupportUrl,
+  evaluateHealthSafetyGate,
+  isWhatsappSupportConfigured,
+  sanitizeWhatsappNumber,
+} from './src/lib/fitplanDomain';
 
 dotenv.config();
 
@@ -921,6 +927,8 @@ export async function createFitPlanApp(options?: {
       const premierWalletNumber = await getSetting('premier_wallet_number', '0630000101');
       const merchantName = await getSetting('manual_merchant_name', 'FitPlan Somalia');
       const supportPhone = await getSetting('support_phone', receiverNumber);
+      const supportWhatsappNumber = sanitizeWhatsappNumber(await getSetting('support_whatsapp_number', ''));
+      const supportWhatsappConfigured = isWhatsappSupportConfigured(supportWhatsappNumber);
       const supportHours = await getSetting('support_hours', 'Sabti – Khamiis · 08:00 AM – 09:00 PM');
       const evcConfig = getEvcApiConfig();
       res.json({
@@ -930,6 +938,8 @@ export async function createFitPlanApp(options?: {
         premierWalletNumber,
         merchantName,
         supportPhone,
+        supportWhatsappNumber,
+        supportWhatsappConfigured,
         supportHours,
         evcApiConfigured: evcConfig.configured,
         plans: PLAN_TIERS_SERVER
@@ -1957,38 +1967,118 @@ Return strict JSON matching:
         parsedProfile = {};
       }
 
-      const historyRows = await db.all<{
+      // Customers ONLY receive their current active plan and current draft (if any).
+      // Archived historical plans & QR check-in history remain strictly Admin-only (Customer 360).
+      const activeVersionRow = await db.get<{
         id: string;
-        pass_code: string;
+        version_num: number;
+        status: string;
+        source: string;
         remaining_days: number;
-        current_weight_kg: number;
-        adherence_level: string;
-        main_struggle: string;
-        energy_sleep: string;
-        notes: string;
-        ai_diagnosis_json: string;
+        plan_json: string;
+        approved_at: string;
         created_at: string;
-      }>('SELECT * FROM plan_recalibrations WHERE pass_code = ? ORDER BY created_at DESC LIMIT 20', [pass.pass_code]);
+      }>(
+        `SELECT * FROM plan_versions WHERE pass_code = ? AND status = 'ACTIVE' ORDER BY version_num DESC LIMIT 1`,
+        [pass.pass_code],
+      );
 
-      const history = historyRows.map((row) => {
-        let diagnosis = null;
+      let activePlan: Record<string, unknown> | null = null;
+      if (activeVersionRow) {
+        let parsedPlan: unknown = null;
         try {
-          diagnosis = JSON.parse(row.ai_diagnosis_json);
+          parsedPlan = JSON.parse(activeVersionRow.plan_json || 'null');
         } catch {
-          diagnosis = null;
+          parsedPlan = null;
         }
-        return {
-          id: row.id,
-          remainingDays: row.remaining_days,
-          currentWeightKg: row.current_weight_kg,
-          adherenceLevel: row.adherence_level,
-          mainStruggle: row.main_struggle,
-          energySleep: row.energy_sleep,
-          notes: row.notes,
-          diagnosis,
-          createdAt: row.created_at,
+        activePlan = {
+          id: activeVersionRow.id,
+          versionNum: activeVersionRow.version_num,
+          status: activeVersionRow.status,
+          source: activeVersionRow.source,
+          remainingDays: activeVersionRow.remaining_days,
+          diagnosis: parsedPlan,
+          approvedAt: activeVersionRow.approved_at,
+          createdAt: activeVersionRow.created_at,
         };
-      });
+      } else {
+        // Legacy fallback: expose ONLY the latest approved recalibration as activePlan (no archive list)
+        const latestLegacy = await db.get<{
+          id: string;
+          remaining_days: number;
+          current_weight_kg: number;
+          ai_diagnosis_json: string;
+          created_at: string;
+        }>(
+          'SELECT id, remaining_days, current_weight_kg, ai_diagnosis_json, created_at FROM plan_recalibrations WHERE pass_code = ? ORDER BY created_at DESC LIMIT 1',
+          [pass.pass_code],
+        );
+        if (latestLegacy) {
+          let diag = null;
+          try {
+            diag = JSON.parse(latestLegacy.ai_diagnosis_json || 'null');
+          } catch {
+            diag = null;
+          }
+          activePlan = {
+            id: latestLegacy.id,
+            versionNum: 1,
+            status: 'ACTIVE',
+            source: 'legacy_recalibration',
+            remainingDays: latestLegacy.remaining_days,
+            currentWeightKg: latestLegacy.current_weight_kg,
+            diagnosis: diag,
+            approvedAt: latestLegacy.created_at,
+            createdAt: latestLegacy.created_at,
+          };
+        }
+      }
+
+      const activeDraftRow = await db.get<{
+        id: string;
+        status: string;
+        remaining_days: number;
+        answers_json: string;
+        safety_flags_json: string;
+        candidate_plan_json: string;
+        regen_count: number;
+        max_regens: number;
+        regen_feedback_json: string;
+        created_at: string;
+        updated_at: string;
+      }>(
+        `SELECT * FROM recalibration_drafts WHERE pass_code = ? AND status IN ('DRAFT', 'NEEDS_REVIEW') ORDER BY updated_at DESC LIMIT 1`,
+        [pass.pass_code],
+      );
+
+      let activeDraft: Record<string, unknown> | null = null;
+      if (activeDraftRow) {
+        let answers = {};
+        let safetyFlags = {};
+        let candidatePlan = null;
+        let regenFeedback: unknown[] = [];
+        try { answers = JSON.parse(activeDraftRow.answers_json || '{}'); } catch { answers = {}; }
+        try { safetyFlags = JSON.parse(activeDraftRow.safety_flags_json || '{}'); } catch { safetyFlags = {}; }
+        try { candidatePlan = JSON.parse(activeDraftRow.candidate_plan_json || 'null'); } catch { candidatePlan = null; }
+        try { regenFeedback = JSON.parse(activeDraftRow.regen_feedback_json || '[]'); } catch { regenFeedback = []; }
+        activeDraft = {
+          id: activeDraftRow.id,
+          status: activeDraftRow.status,
+          remainingDays: activeDraftRow.remaining_days,
+          answers,
+          safetyFlags,
+          candidatePlan,
+          regenCount: Number(activeDraftRow.regen_count) || 0,
+          maxRegens: Number(activeDraftRow.max_regens) || 3,
+          regensRemaining: Math.max(0, (Number(activeDraftRow.max_regens) || 3) - (Number(activeDraftRow.regen_count) || 0)),
+          regenFeedback,
+          createdAt: activeDraftRow.created_at,
+          updatedAt: activeDraftRow.updated_at,
+        };
+      }
+
+      const supportWhatsappNumber = sanitizeWhatsappNumber(await getSetting('support_whatsapp_number', ''));
+      const supportWhatsappConfigured = isWhatsappSupportConfigured(supportWhatsappNumber);
 
       let savedProgress: Record<string, unknown> = {};
       try {
@@ -2009,7 +2099,10 @@ Return strict JSON matching:
         pass: passPayload,
         profile: parsedProfile,
         progress: savedProgress,
-        history,
+        activePlan,
+        activeDraft,
+        supportWhatsappConfigured,
+        supportWhatsappNumber: supportWhatsappConfigured ? supportWhatsappNumber : '',
       });
     } catch (err: any) {
       res.status(500).json({
@@ -2554,6 +2647,8 @@ Rules:
           premierWalletNumber: await getSetting('premier_wallet_number', '0630000101'),
           merchantName: await getSetting('manual_merchant_name', 'FitPlan Somalia'),
           supportPhone: await getSetting('support_phone', await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'))),
+          supportWhatsappNumber: sanitizeWhatsappNumber(await getSetting('support_whatsapp_number', '')),
+          supportWhatsappConfigured: isWhatsappSupportConfigured(await getSetting('support_whatsapp_number', '')),
           supportHours: await getSetting('support_hours', 'Sabti – Khamiis · 08:00 AM – 09:00 PM'),
           evcApiConfigured: evcConfig.configured,
           envAdminControlled: isEnvAdminPasscodeSet()
@@ -3007,6 +3102,24 @@ Rules:
       const rawPremier = sanitizeText(req.body?.premierWalletNumber, 24);
       const merchantName = sanitizeText(req.body?.merchantName, 60);
       const rawSupportPhone = sanitizeText(req.body?.supportPhone, 28) || rawEvc;
+      const rawWhatsappInput = req.body?.supportWhatsappNumber !== undefined
+        ? String(req.body.supportWhatsappNumber).trim()
+        : undefined;
+      let nextWhatsapp = sanitizeWhatsappNumber(await getSetting('support_whatsapp_number', ''));
+      if (rawWhatsappInput !== undefined) {
+        if (rawWhatsappInput === '') {
+          nextWhatsapp = '';
+        } else {
+          const digitsOnly = rawWhatsappInput.replace(/\D+/g, '');
+          if (digitsOnly.length < 8 || digitsOnly.length > 15) {
+            return res.status(400).json({
+              success: false,
+              message: 'Lambarka WhatsApp Support waa inuu lahaadaa 8 ilaa 15 god (ama bannee si loo demiyo).'
+            });
+          }
+          nextWhatsapp = digitsOnly;
+        }
+      }
       const rawSupportHours = sanitizeText(req.body?.supportHours, 80) || 'Sabti – Khamiis · 08:00 AM – 09:00 PM';
 
       const cleanEvc = sanitizePhone(rawEvc);
@@ -3029,6 +3142,7 @@ Rules:
       await setSetting('premier_wallet_number', rawPremier);
       await setSetting('manual_merchant_name', merchantName);
       await setSetting('support_phone', rawSupportPhone);
+      await setSetting('support_whatsapp_number', nextWhatsapp);
       await setSetting('support_hours', rawSupportHours);
 
       res.json({
@@ -3039,12 +3153,896 @@ Rules:
           premierWalletNumber: rawPremier,
           merchantName,
           supportPhone: rawSupportPhone,
+          supportWhatsappNumber: nextWhatsapp,
+          supportWhatsappConfigured: isWhatsappSupportConfigured(nextWhatsapp),
           supportHours: rawSupportHours
         }
       });
     } catch (err) {
       console.error('Admin update settings error:', err);
       res.status(500).json({ success: false, message: 'Kaydinta dejinta way fashilantay.' });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // WORKOUT LOGS API (passToken / session authenticated)
+  // ---------------------------------------------------------------------------
+  app.post('/api/passes/workout-logs', rateLimitMiddleware('workout-log-write', 60, 5 * 60 * 1000), async (req, res) => {
+    try {
+      const passCode = sanitizeText(req.body?.passCode, 80).toUpperCase();
+      if (!passCode) {
+        return res.status(400).json({ success: false, message: 'Pass Code waa waajib.' });
+      }
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [passCode]);
+      if (!pass) {
+        return res.status(404).json({ success: false, message: 'Pass Code lama helin.' });
+      }
+      const passToken = extractPassTokenFromRequest(req);
+      const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
+      if (!tokenCheck.valid) {
+        return res.status(401).json({ success: false, requiresToken: true, message: 'Pass Token waa waajib.' });
+      }
+
+      const dayNum = Number(req.body?.dayNum);
+      if (!Number.isInteger(dayNum) || dayNum < 1 || dayNum > 365) {
+        return res.status(400).json({ success: false, message: 'Maalinta jimicsiga sax ma aha.' });
+      }
+      const exerciseName = sanitizeText(req.body?.exerciseName, 140);
+      if (!exerciseName) {
+        return res.status(400).json({ success: false, message: 'Magaca jimicsiga waa waajib.' });
+      }
+      const status = req.body?.status === 'skipped' ? 'skipped' : 'completed';
+      const durationSec = Math.max(0, Math.min(14400, Math.round(Number(req.body?.durationSec) || 0)));
+      const setsDone = Math.max(0, Math.min(30, Math.round(Number(req.body?.setsDone) || 0)));
+      const rawWeight = req.body?.weightKg;
+      const weightKg =
+        rawWeight !== undefined && rawWeight !== null && rawWeight !== '' && Number.isFinite(Number(rawWeight)) && Number(rawWeight) >= 0 && Number(rawWeight) <= 500
+          ? Number(rawWeight)
+          : null;
+      const difficulty = ['easy', 'moderate', 'hard'].includes(String(req.body?.difficulty || ''))
+        ? String(req.body.difficulty)
+        : 'moderate';
+      const id = `wl_${crypto.randomBytes(8).toString('hex')}`;
+      const now = new Date().toISOString();
+
+      await db.insertWorkoutLog({
+        id,
+        pass_code: pass.pass_code,
+        day_num: dayNum,
+        session_name: sanitizeText(req.body?.sessionName, 120),
+        exercise_name: exerciseName,
+        status,
+        duration_sec: durationSec,
+        sets_done: setsDone,
+        reps_done: sanitizeText(req.body?.repsDone, 60),
+        weight_kg: weightKg,
+        difficulty,
+        notes: sanitizeText(req.body?.notes, 280),
+        created_at: now,
+      });
+
+      res.json({ success: true, id, createdAt: now });
+    } catch (err) {
+      console.error('Workout log save error:', err);
+      res.status(500).json({ success: false, message: 'Kaydinta diiwaanka jimicsiga way fashilantay.' });
+    }
+  });
+
+  app.get('/api/passes/workout-logs/:passCode', rateLimitMiddleware('workout-log-read', 40, 5 * 60 * 1000), async (req, res) => {
+    try {
+      const passCode = sanitizeText(req.params.passCode, 80).toUpperCase();
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [passCode]);
+      if (!pass) return res.status(404).json({ success: false, message: 'Pass Code lama helin.' });
+      const passToken = extractPassTokenFromRequest(req);
+      const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
+      if (!tokenCheck.valid) {
+        return res.status(401).json({ success: false, requiresToken: true, message: 'Pass Token waa waajib.' });
+      }
+      const rows = await db.all<Record<string, unknown>>(
+        'SELECT id, day_num, session_name, exercise_name, status, duration_sec, sets_done, reps_done, weight_kg, difficulty, notes, created_at FROM workout_logs WHERE pass_code = ? ORDER BY created_at DESC LIMIT 60',
+        [pass.pass_code],
+      );
+      res.json({ success: true, logs: rows });
+    } catch (err) {
+      console.error('Workout log list error:', err);
+      res.status(500).json({ success: false, message: 'Soo dejinta diiwaanka jimicsiga way fashilantay.' });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // QR CHECK-IN APPROVAL FLOW B (DRAFT -> REGENERATE MAX 3 -> APPROVE ONCE)
+  // NEVER increments recalibrations_used until explicit customer approval!
+  // ---------------------------------------------------------------------------
+  const ALLOWED_REGEN_REASONS = new Set([
+    'unsuitable_food',
+    'workout_too_hard',
+    'bad_schedule',
+    'portion_size',
+    'food_unavailable',
+    'other',
+  ]);
+
+  function buildDeterministicDraftCandidate(params: {
+    metrics: ReturnType<typeof calculateAdultMetrics>;
+    remainingDays: number;
+    adherenceLevel: string;
+    mainStruggle: string;
+    energySleep: string;
+    barriers: string[];
+    femaleStatus: string;
+    regenReason?: string;
+    regenNotes?: string;
+    regenNumber?: number;
+  }) {
+    const { metrics, remainingDays, adherenceLevel, mainStruggle, energySleep, barriers, femaleStatus, regenReason, regenNotes, regenNumber } = params;
+    const safeWorkout = getSafeReplacementExercise(barriers, femaleStatus);
+    const mealAdjustments = [
+      `Qorshaha cusub wuxuu ku salaysan yahay qiyaas maalinle ah oo ~${metrics.targetCalories} kcal ah (${metrics.proteinGrams}g protein, ${metrics.carbGrams}g carbs, ${metrics.fatGrams}g fat).`,
+      'Saliidda cuntada si gooni ah u cabbir (1 qaaddo yar ≈ 4.5g / ~40 kcal).',
+    ];
+    if (regenReason === 'food_unavailable' || regenReason === 'unsuitable_food') {
+      mealAdjustments.push('Cuntooyinka la doorbidayo waxaa lagu beddelay kuwo Soomaali ah oo suuqa si fudud looga helo (fuul, digir cad, qamadi jajaban, bariis & digaag duban).');
+    } else if (regenReason === 'portion_size') {
+      mealAdjustments.push('Qiyaasta saxanka waxaa loo qaybiyey 3–4 waqti oo yaryar oo dherag waara bixiya.');
+    }
+    const workoutAdjustments = [
+      `Ku soco jimicsi ammaan ah: ${safeWorkout}.`,
+      regenReason === 'workout_too_hard'
+        ? 'Culayska iyo tirada sets-ka waa la fududeeyay si aad u joogtayso adigoon daalin.'
+        : regenReason === 'bad_schedule'
+          ? 'Waqtiga tababarka waxaa loo koobay 15–25 daqiiqo maalintii.'
+          : 'Ilaali 5 daqiiqo warm-up iyo 5 daqiiqo cool-down tababar kasta.',
+    ];
+    if (regenNotes) {
+      workoutAdjustments.push(`Fiiro gaar ah (sababta dib-u-habaynta #${regenNumber || 1}): ${regenNotes}`);
+    }
+    const rawCandidate = {
+      headlineSomali: `Qorshe Cusub (Draft #${regenNumber || 0}) — ${remainingDays} Maalmood ee Haray`,
+      diagnosisSomali: `Xogtaada cusub (${adherenceLevel}, caqabadda: ${mainStruggle}, hurdada: ${energySleep}) waxaa lagu sameeyay qiyaas cusub oo ilaalinaysa ammaanka iyo joogtaynta.`,
+      nextChunkTitle: `${remainingDays} Maalmood oo Joogto ah`,
+      actionSteps: [
+        `Joogtee ${metrics.waterLiters}L biyo maalintii.`,
+        'Haddii xanuun cusub ama dawakhaad dareento, jooji jimicsiga oo la tasho dhakhtar.',
+      ],
+      mealAdjustments,
+      workoutAdjustments,
+      coachMessageSomali: 'Markaad dib u eegto qorshahan cusub, riix "Oggolow Qorshaha Cusub" si uu u beddelo kii hore.',
+    };
+    const normalized = validateAndNormalizeRecalibration(rawCandidate, metrics, remainingDays, barriers, femaleStatus);
+    return {
+      diagnosisTitle: normalized.headlineSomali,
+      diagnosisSummary: normalized.diagnosisSomali,
+      rootCauses: [
+        `Heerka raacidda: ${adherenceLevel}`,
+        `Caqabadda ugu weyn: ${mainStruggle}`,
+        `Hurdada & tamarta: ${energySleep}`,
+        ...(regenReason ? [`Sababta codsiga dib-u-samaynta: ${regenReason}`] : []),
+      ],
+      updatedMetrics: {
+        targetCalories: normalized.updatedDailyCalories,
+        burnGoal: normalized.updatedBurnGoal,
+        proteinGrams: normalized.updatedProteinGrams,
+        carbGrams: normalized.updatedCarbGrams,
+        fatGrams: normalized.updatedFatGrams,
+        fiberGrams: metrics.fiberGrams,
+        waterLiters: `${normalized.updatedWaterLiters} L`,
+      },
+      mealAdjustments: normalized.mealAdjustments,
+      workoutAdjustments: normalized.workoutAdjustments,
+      supplementAdvice: 'Cunto dabiici ah & biyo ayaa mudnaan leh. La tasho dhakhtar ka hor supplements.',
+      remainingSchedulePhases: [
+        {
+          phaseLabel: `Qorshaha ${Math.max(1, remainingDays)}-da Maalmood ee Haray`,
+          dayRange: `1–${Math.max(1, remainingDays)} maalin`,
+          focusGoal: normalized.nextChunkTitle,
+          sampleMorning: 'Canjeero qamadi dhan (bilaa saliid birta) + ukun karsan ama fuul & rooti.',
+          sampleLunch: 'Baradho karsan & digaag duban ama qamadi jajaban (bulgur) & hilib geel.',
+          sampleDinner: 'Digir karsan & khudaar ama kalluun duban.',
+          workoutRoutine: normalized.workoutAdjustments.join(' • '),
+        },
+      ],
+      clinicalWarnings: normalized.clinicalWarnings,
+    };
+  }
+
+  app.post('/api/checkin/:code/draft', rateLimitMiddleware('checkin-draft', 15, 5 * 60 * 1000), async (req, res) => {
+    try {
+      const rawCode = sanitizeText(req.params.code, 80).toUpperCase();
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [rawCode]);
+      if (!pass) return res.status(404).json({ success: false, message: 'Koodhkan Check-in lama helin.' });
+      const passToken = extractPassTokenFromRequest(req);
+      const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
+      if (!tokenCheck.valid) {
+        return res.status(401).json({ success: false, requiresToken: true, message: 'Pass Token waa waajib.' });
+      }
+      const remainingDays = computeRemainingDays(pass.expires_at, pass.total_days);
+      if (remainingDays <= 0) {
+        return res.status(403).json({ success: false, expired: true, message: 'Muddadii xirmadaada way dhammaatay.' });
+      }
+      const currentWeightKg = Number(req.body?.currentWeightKg);
+      if (!Number.isFinite(currentWeightKg) || currentWeightKg < 35 || currentWeightKg > 250) {
+        return res.status(400).json({ success: false, message: 'Fadlan geli miisaankaaga hadda oo sax ah (35–250 kg).' });
+      }
+
+      const answers = {
+        currentWeightKg,
+        adherenceLevel: sanitizeText(req.body?.adherenceLevel, 40) || 'medium',
+        mainStruggle: sanitizeText(req.body?.mainStruggle, 60) || 'weight_stalled',
+        energySleep: sanitizeText(req.body?.energySleep, 40) || 'moderate',
+        waterIntake: sanitizeText(req.body?.waterIntake, 40) || '',
+        mealAvailability: sanitizeText(req.body?.mealAvailability, 160) || '',
+        newInjuriesOrPain: Array.isArray(req.body?.newInjuriesOrPain) ? req.body.newInjuriesOrPain.map((x: unknown) => sanitizeText(x, 100)).filter(Boolean) : [],
+        newMedicalChanges: Array.isArray(req.body?.newMedicalChanges) ? req.body.newMedicalChanges.map((x: unknown) => sanitizeText(x, 100)).filter(Boolean) : [],
+        pregnantConcern: Boolean(req.body?.pregnantConcern),
+        severeSymptoms: Boolean(req.body?.severeSymptoms),
+        notes: sanitizeText(req.body?.notes, 400),
+      };
+
+      const safetyGate = evaluateHealthSafetyGate({
+        medicalConditions: answers.newMedicalChanges,
+        newInjuriesOrPain: answers.newInjuriesOrPain,
+        pregnantConcern: answers.pregnantConcern,
+        severeSymptoms: answers.severeSymptoms,
+        medicationsSummary: answers.notes,
+      });
+
+      const now = new Date().toISOString();
+      const draftId = `drf_${crypto.randomBytes(8).toString('hex')}`;
+
+      // Supersede previous unapproved drafts for this pass
+      await db.run(
+        `UPDATE recalibration_drafts SET status = 'SUPERSEDED', updated_at = ? WHERE pass_code = ? AND status IN ('DRAFT', 'NEEDS_REVIEW')`,
+        [now, pass.pass_code],
+      );
+
+      if (safetyGate.stopAutomaticGeneration) {
+        await db.upsertRecalibrationDraft({
+          id: draftId,
+          pass_code: pass.pass_code,
+          status: 'NEEDS_REVIEW',
+          remaining_days: remainingDays,
+          answers_json: JSON.stringify(answers),
+          safety_flags_json: JSON.stringify(safetyGate),
+          candidate_plan_json: 'null',
+          regen_count: 0,
+          max_regens: 3,
+          regen_feedback_json: '[]',
+          created_at: now,
+          updated_at: now,
+        });
+        const supportWhatsappNumber = sanitizeWhatsappNumber(await getSetting('support_whatsapp_number', ''));
+        return res.json({
+          success: true,
+          needsReview: true,
+          draft: {
+            id: draftId,
+            status: 'NEEDS_REVIEW',
+            remainingDays,
+            answers,
+            safetyFlags: safetyGate,
+            candidatePlan: null,
+            regenCount: 0,
+            maxRegens: 3,
+            regensRemaining: 3,
+            regenFeedback: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+          supportWhatsappConfigured: isWhatsappSupportConfigured(supportWhatsappNumber),
+          pass: await buildPassPayload(req, pass, true),
+        });
+      }
+
+      let baselineProfile: Record<string, any> = {};
+      try { baselineProfile = JSON.parse(pass.profile_json || '{}'); } catch { baselineProfile = {}; }
+      const dobCheck = validateProfileAdultEligibility(baselineProfile, { allowLegacyBirthYear: true });
+      if (!dobCheck.valid) {
+        return res.status(400).json({ success: false, adultOnlyError: true, message: dobCheck.reason });
+      }
+      const barriers: string[] = Array.isArray(baselineProfile.barriers) ? baselineProfile.barriers.map(String) : [];
+      const femaleStatus = String(baselineProfile.femaleStatus || 'none');
+
+      let metrics;
+      try {
+        metrics = calculateAdultMetrics({
+          dob: baselineProfile.dob,
+          dobDay: baselineProfile.dobDay,
+          dobMonth: baselineProfile.dobMonth,
+          dobYear: baselineProfile.dobYear,
+          birthYear: baselineProfile.birthYear,
+          allowLegacyBirthYear: true,
+          gender: baselineProfile.gender,
+          weightKg: currentWeightKg,
+          heightCm: baselineProfile.height ?? baselineProfile.heightCm,
+          activityLevel: baselineProfile.activityLevel ?? baselineProfile.activity,
+          goal: baselineProfile.goal,
+          femaleStatus,
+          barriers,
+        });
+      } catch (calcErr: any) {
+        return res.status(400).json({
+          success: false,
+          message: calcErr?.message || 'Xogta profile-kaagu ma dhammaystirna si xisaab sax ah loo sameeyo.',
+        });
+      }
+
+      const candidatePlan = buildDeterministicDraftCandidate({
+        metrics,
+        remainingDays,
+        adherenceLevel: answers.adherenceLevel,
+        mainStruggle: answers.mainStruggle,
+        energySleep: answers.energySleep,
+        barriers,
+        femaleStatus,
+        regenNumber: 0,
+      });
+
+      await db.upsertRecalibrationDraft({
+        id: draftId,
+        pass_code: pass.pass_code,
+        status: 'DRAFT',
+        remaining_days: remainingDays,
+        answers_json: JSON.stringify(answers),
+        safety_flags_json: JSON.stringify(safetyGate),
+        candidate_plan_json: JSON.stringify(candidatePlan),
+        regen_count: 0,
+        max_regens: 3,
+        regen_feedback_json: '[]',
+        created_at: now,
+        updated_at: now,
+      });
+
+      res.json({
+        success: true,
+        needsReview: false,
+        draft: {
+          id: draftId,
+          status: 'DRAFT',
+          remainingDays,
+          answers,
+          safetyFlags: safetyGate,
+          candidatePlan,
+          regenCount: 0,
+          maxRegens: 3,
+          regensRemaining: 3,
+          regenFeedback: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+        pass: await buildPassPayload(req, pass, true),
+      });
+    } catch (err) {
+      console.error('Check-in draft error:', err);
+      res.status(500).json({ success: false, message: 'Samaynta qorshaha kumeel-gaarka ah (draft) way fashilantay.' });
+    }
+  });
+
+  app.post('/api/checkin/:code/draft/regenerate', rateLimitMiddleware('checkin-draft-regen', 20, 5 * 60 * 1000), async (req, res) => {
+    try {
+      const rawCode = sanitizeText(req.params.code, 80).toUpperCase();
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [rawCode]);
+      if (!pass) return res.status(404).json({ success: false, message: 'Koodhkan Check-in lama helin.' });
+      const passToken = extractPassTokenFromRequest(req);
+      const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
+      if (!tokenCheck.valid) {
+        return res.status(401).json({ success: false, requiresToken: true, message: 'Pass Token waa waajib.' });
+      }
+      const remainingDays = computeRemainingDays(pass.expires_at, pass.total_days);
+      if (remainingDays <= 0) {
+        return res.status(403).json({ success: false, expired: true, message: 'Muddadii xirmadaada way dhammaatay.' });
+      }
+
+      const reason = sanitizeText(req.body?.reason, 40);
+      const notes = sanitizeText(req.body?.notes, 280);
+      if (!ALLOWED_REGEN_REASONS.has(reason)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Fadlan dooro sababta aad u rabto in qorshaha dib loo sameeyo.',
+        });
+      }
+
+      const draft = await db.get<{
+        id: string;
+        status: string;
+        remaining_days: number;
+        answers_json: string;
+        safety_flags_json: string;
+        candidate_plan_json: string;
+        regen_count: number;
+        max_regens: number;
+        regen_feedback_json: string;
+        created_at: string;
+      }>(
+        `SELECT * FROM recalibration_drafts WHERE pass_code = ? AND status = 'DRAFT' ORDER BY updated_at DESC LIMIT 1`,
+        [pass.pass_code],
+      );
+      if (!draft) {
+        return res.status(404).json({ success: false, message: 'Ma jiro draft firfircoon oo dib loo samayn karo.' });
+      }
+
+      const maxRegens = Number(draft.max_regens) || 3;
+      const currentCount = Number(draft.regen_count) || 0;
+      if (currentCount >= maxRegens) {
+        return res.status(429).json({
+          success: false,
+          supportRequired: true,
+          message: `Waxaad dhammaysatay ${maxRegens} jeer oo dib-u-samayn draft ah. Fadlan la xiriir Adeegga Macaamiisha.`,
+        });
+      }
+
+      let answers: Record<string, any> = {};
+      let safetyFlags = {};
+      let feedbackArr: unknown[] = [];
+      try { answers = JSON.parse(draft.answers_json || '{}'); } catch { answers = {}; }
+      try { safetyFlags = JSON.parse(draft.safety_flags_json || '{}'); } catch { safetyFlags = {}; }
+      try { feedbackArr = JSON.parse(draft.regen_feedback_json || '[]'); } catch { feedbackArr = []; }
+
+      let baselineProfile: Record<string, any> = {};
+      try { baselineProfile = JSON.parse(pass.profile_json || '{}'); } catch { baselineProfile = {}; }
+      const barriers: string[] = Array.isArray(baselineProfile.barriers) ? baselineProfile.barriers.map(String) : [];
+      const femaleStatus = String(baselineProfile.femaleStatus || 'none');
+
+      const metrics = calculateAdultMetrics({
+        dob: baselineProfile.dob,
+        dobDay: baselineProfile.dobDay,
+        dobMonth: baselineProfile.dobMonth,
+        dobYear: baselineProfile.dobYear,
+        birthYear: baselineProfile.birthYear,
+        allowLegacyBirthYear: true,
+        gender: baselineProfile.gender,
+        weightKg: Number(answers.currentWeightKg),
+        heightCm: baselineProfile.height ?? baselineProfile.heightCm,
+        activityLevel: baselineProfile.activityLevel ?? baselineProfile.activity,
+        goal: baselineProfile.goal,
+        femaleStatus,
+        barriers,
+      });
+
+      const nextCount = currentCount + 1;
+      const now = new Date().toISOString();
+      const nextFeedback = [...feedbackArr, { reason, notes, at: now, regenNumber: nextCount }];
+      const nextCandidate = buildDeterministicDraftCandidate({
+        metrics,
+        remainingDays,
+        adherenceLevel: String(answers.adherenceLevel || 'medium'),
+        mainStruggle: String(answers.mainStruggle || 'weight_stalled'),
+        energySleep: String(answers.energySleep || 'moderate'),
+        barriers,
+        femaleStatus,
+        regenReason: reason,
+        regenNotes: notes,
+        regenNumber: nextCount,
+      });
+
+      await db.run(
+        `UPDATE recalibration_drafts SET candidate_plan_json = ?, regen_count = ?, regen_feedback_json = ?, updated_at = ? WHERE id = ?`,
+        [JSON.stringify(nextCandidate), nextCount, JSON.stringify(nextFeedback), now, draft.id],
+      );
+
+      res.json({
+        success: true,
+        supportRequired: nextCount >= maxRegens,
+        draft: {
+          id: draft.id,
+          status: 'DRAFT',
+          remainingDays,
+          answers,
+          safetyFlags,
+          candidatePlan: nextCandidate,
+          regenCount: nextCount,
+          maxRegens,
+          regensRemaining: Math.max(0, maxRegens - nextCount),
+          regenFeedback: nextFeedback,
+          createdAt: draft.created_at,
+          updatedAt: now,
+        },
+        pass: await buildPassPayload(req, pass, true),
+      });
+    } catch (err) {
+      console.error('Draft regenerate error:', err);
+      res.status(500).json({ success: false, message: 'Dib-u-samaynta qorshaha way fashilantay.' });
+    }
+  });
+
+  app.post('/api/checkin/:code/draft/approve', rateLimitMiddleware('checkin-draft-approve', 10, 5 * 60 * 1000), async (req, res) => {
+    try {
+      const rawCode = sanitizeText(req.params.code, 80).toUpperCase();
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [rawCode]);
+      if (!pass) return res.status(404).json({ success: false, message: 'Koodhkan Check-in lama helin.' });
+      const passToken = extractPassTokenFromRequest(req);
+      const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
+      if (!tokenCheck.valid) {
+        return res.status(401).json({ success: false, requiresToken: true, message: 'Pass Token waa waajib.' });
+      }
+      const remainingDays = computeRemainingDays(pass.expires_at, pass.total_days);
+      if (remainingDays <= 0) {
+        return res.status(403).json({ success: false, expired: true, message: 'Muddadii xirmadaada way dhammaatay.' });
+      }
+
+      const txResult = await db.transaction(async (tx) => {
+        const lockedPass = await tx.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [pass.pass_code]);
+        if (!lockedPass) return { errorStatus: 404, errorMessage: 'Pass lama helin.' };
+        const maxRecal = Number(lockedPass.max_recalibrations) || 6;
+        const usedRecal = Number(lockedPass.recalibrations_used) || 0;
+        if (usedRecal >= maxRecal) {
+          return {
+            errorStatus: 429,
+            errorMessage: `Waxaad dhammaysatay dhammaan ${maxRecal} fursadood ee dib-u-habaynta.`,
+            limitReached: true,
+          };
+        }
+
+        const draft = await tx.get<{
+          id: string;
+          status: string;
+          remaining_days: number;
+          answers_json: string;
+          candidate_plan_json: string;
+        }>(
+          `SELECT * FROM recalibration_drafts WHERE pass_code = ? AND status = 'DRAFT' ORDER BY updated_at DESC LIMIT 1`,
+          [pass.pass_code],
+        );
+        if (!draft) {
+          return { errorStatus: 404, errorMessage: 'Ma jiro draft diyaar u ah oggolaansho.' };
+        }
+
+        const now = new Date().toISOString();
+        const prevMaxVer = await tx.get<{ maxv: number }>(
+          'SELECT COALESCE(MAX(version_num), 0) AS maxv FROM plan_versions WHERE pass_code = ?',
+          [pass.pass_code],
+        );
+        const nextVersionNum = (Number(prevMaxVer?.maxv) || 0) + 1;
+
+        // Archive previous ACTIVE version(s)
+        await tx.run(
+          `UPDATE plan_versions SET status = 'ARCHIVED' WHERE pass_code = ? AND status = 'ACTIVE'`,
+          [pass.pass_code],
+        );
+
+        const newVersionId = `pv_${crypto.randomBytes(8).toString('hex')}`;
+        await db.upsertPlanVersion(
+          {
+            id: newVersionId,
+            pass_code: pass.pass_code,
+            version_num: nextVersionNum,
+            status: 'ACTIVE',
+            source: 'qr_checkin_approved',
+            remaining_days: remainingDays,
+            plan_json: draft.candidate_plan_json,
+            approved_at: now,
+            created_at: now,
+          },
+          tx,
+        );
+
+        let answers: Record<string, any> = {};
+        try { answers = JSON.parse(draft.answers_json || '{}'); } catch { answers = {}; }
+        const recalId = `rc_${crypto.randomBytes(8).toString('hex')}`;
+        await db.upsertRecalibration(
+          {
+            id: recalId,
+            pass_code: pass.pass_code,
+            remaining_days: remainingDays,
+            current_weight_kg: Number(answers.currentWeightKg) || 0,
+            adherence_level: String(answers.adherenceLevel || 'medium'),
+            main_struggle: String(answers.mainStruggle || ''),
+            energy_sleep: String(answers.energySleep || ''),
+            notes: String(answers.notes || ''),
+            ai_diagnosis_json: draft.candidate_plan_json,
+            created_at: now,
+          },
+          tx,
+        );
+
+        await tx.run(
+          `UPDATE recalibration_drafts SET status = 'APPROVED', updated_at = ? WHERE id = ?`,
+          [now, draft.id],
+        );
+
+        // Preserve expires_at unchanged; increment recalibrations_used by EXACTLY 1
+        await tx.run(
+          `UPDATE plan_passes SET recalibrations_used = recalibrations_used + 1, last_recalibrated_at = ? WHERE pass_code = ?`,
+          [now, pass.pass_code],
+        );
+
+        const updatedPass = await tx.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [pass.pass_code]);
+        let parsedPlan = null;
+        try { parsedPlan = JSON.parse(draft.candidate_plan_json || 'null'); } catch { parsedPlan = null; }
+        return {
+          updatedPass,
+          activePlan: {
+            id: newVersionId,
+            versionNum: nextVersionNum,
+            status: 'ACTIVE',
+            source: 'qr_checkin_approved',
+            remainingDays,
+            diagnosis: parsedPlan,
+            approvedAt: now,
+            createdAt: now,
+          },
+        };
+      });
+
+      if ('errorStatus' in txResult && txResult.errorStatus) {
+        return res.status(txResult.errorStatus).json({
+          success: false,
+          limitReached: Boolean((txResult as any).limitReached),
+          message: txResult.errorMessage,
+        });
+      }
+
+      const passPayload = txResult.updatedPass ? await buildPassPayload(req, txResult.updatedPass, true) : null;
+      res.json({
+        success: true,
+        pass: passPayload,
+        activePlan: txResult.activePlan,
+      });
+    } catch (err) {
+      console.error('Draft approve error:', err);
+      res.status(500).json({ success: false, message: 'Oggolaanshaha qorshaha cusub way fashilantay.' });
+    }
+  });
+
+  app.post('/api/checkin/:code/support-request', rateLimitMiddleware('checkin-support', 10, 10 * 60 * 1000), async (req, res) => {
+    try {
+      const rawCode = sanitizeText(req.params.code, 80).toUpperCase();
+      const pass = await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [rawCode]);
+      if (!pass) return res.status(404).json({ success: false, message: 'Koodhkan Check-in lama helin.' });
+      const passToken = extractPassTokenFromRequest(req);
+      const tokenCheck = await verifyPassAccessToken(pass.pass_code, passToken);
+      if (!tokenCheck.valid) {
+        return res.status(401).json({ success: false, requiresToken: true, message: 'Pass Token waa waajib.' });
+      }
+
+      const remainingDays = computeRemainingDays(pass.expires_at, pass.total_days);
+      const reason = sanitizeText(req.body?.reason, 220) || 'Codsi taageero dib-u-habaynta qorshaha';
+      const launchWhatsapp = Boolean(req.body?.launchWhatsapp);
+      const configuredWhatsapp = sanitizeWhatsappNumber(await getSetting('support_whatsapp_number', ''));
+      const whatsappConfigured = isWhatsappSupportConfigured(configuredWhatsapp);
+      const safeWhatsappUrl =
+        launchWhatsapp && whatsappConfigured
+          ? buildSafeWhatsAppSupportUrl(configuredWhatsapp, {
+              customerName: pass.customer_name,
+              safeReferenceId: pass.order_reference_id || pass.pass_code,
+              reason,
+              remainingDays,
+            })
+          : null;
+
+      const now = new Date().toISOString();
+      const id = `sr_${crypto.randomBytes(8).toString('hex')}`;
+      await db.upsertServiceRequest({
+        id,
+        customer_name: pass.customer_name || 'Macmiil',
+        pass_code: pass.pass_code,
+        order_reference_id: pass.order_reference_id || '',
+        reason,
+        remaining_days: remainingDays,
+        status: 'NEW',
+        source: sanitizeText(req.body?.source, 40) || 'qr_checkin',
+        whatsapp_launched_at: safeWhatsappUrl ? now : '',
+        internal_notes: '',
+        resolution_notes: '',
+        assigned_admin: '',
+        resolved_at: '',
+        created_at: now,
+        updated_at: now,
+      });
+
+      res.json({
+        success: true,
+        requestId: id,
+        status: 'NEW',
+        whatsappConfigured,
+        whatsappUrl: safeWhatsappUrl,
+      });
+    } catch (err) {
+      console.error('Support request error:', err);
+      res.status(500).json({ success: false, message: 'Gudbinta codsiga adeegga macaamiisha way fashilantay.' });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // ADMIN CUSTOMER 360 & SERVICE REQUESTS (Admin-only, ZERO QR/pass tokens exposed!)
+  // ---------------------------------------------------------------------------
+  app.get('/api/admin/customers/:key/360', requireAdmin, async (req, res) => {
+    try {
+      const rawKey = sanitizeText(req.params.key, 120);
+      if (!rawKey) return res.status(400).json({ success: false, message: 'Furaha macmiilka waa maqan yahay.' });
+
+      const cleanUpper = rawKey.toUpperCase();
+      const cleanPhone = sanitizePhone(rawKey);
+
+      const pass = await db.get<PlanPassRow>(
+        'SELECT * FROM plan_passes WHERE pass_code = ? OR order_reference_id = ?',
+        [cleanUpper, cleanUpper],
+      );
+
+      const orders = await db.all<PaymentOrderRow>(
+        pass?.order_reference_id
+          ? 'SELECT id, reference_id, plan_id, amount_usd, payment_method, customer_name, sender_phone, goal, status, rejection_reason, verified_by, referral_code, created_at, updated_at FROM payment_orders WHERE reference_id = ? OR (sender_phone = ? AND sender_phone <> \'\') ORDER BY created_at DESC LIMIT 20'
+          : 'SELECT id, reference_id, plan_id, amount_usd, payment_method, customer_name, sender_phone, goal, status, rejection_reason, verified_by, referral_code, created_at, updated_at FROM payment_orders WHERE reference_id = ? OR (sender_phone = ? AND sender_phone <> \'\') ORDER BY created_at DESC LIMIT 20',
+        [pass?.order_reference_id || cleanUpper, cleanPhone || '__NONE__'],
+      );
+
+      const primaryPass =
+        pass ||
+        (orders[0]
+          ? await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE order_reference_id = ?', [orders[0].reference_id])
+          : undefined);
+
+      const passCode = primaryPass?.pass_code || '';
+      const planVersions = passCode
+        ? await db.all<Record<string, unknown>>(
+            'SELECT id, version_num, status, source, remaining_days, plan_json, approved_at, created_at FROM plan_versions WHERE pass_code = ? ORDER BY version_num DESC LIMIT 30',
+            [passCode],
+          )
+        : [];
+      const recalibrationDrafts = passCode
+        ? await db.all<Record<string, unknown>>(
+            'SELECT id, status, remaining_days, answers_json, safety_flags_json, regen_count, max_regens, regen_feedback_json, created_at, updated_at FROM recalibration_drafts WHERE pass_code = ? ORDER BY updated_at DESC LIMIT 25',
+            [passCode],
+          )
+        : [];
+      const legacyRecalibrations = passCode
+        ? await db.all<Record<string, unknown>>(
+            'SELECT id, remaining_days, current_weight_kg, adherence_level, main_struggle, energy_sleep, notes, ai_diagnosis_json, created_at FROM plan_recalibrations WHERE pass_code = ? ORDER BY created_at DESC LIMIT 25',
+            [passCode],
+          )
+        : [];
+      const workoutLogs = passCode
+        ? await db.all<Record<string, unknown>>(
+            'SELECT id, day_num, session_name, exercise_name, status, duration_sec, sets_done, reps_done, weight_kg, difficulty, notes, created_at FROM workout_logs WHERE pass_code = ? ORDER BY created_at DESC LIMIT 50',
+            [passCode],
+          )
+        : [];
+      const serviceRequests = await db.all<Record<string, unknown>>(
+        'SELECT * FROM service_requests WHERE (pass_code = ? AND pass_code <> \'\') OR (order_reference_id = ? AND order_reference_id <> \'\') ORDER BY created_at DESC LIMIT 25',
+        [passCode || '__NONE__', primaryPass?.order_reference_id || orders[0]?.reference_id || cleanUpper],
+      );
+
+      let profile: Record<string, unknown> | null = null;
+      if (primaryPass?.profile_json) {
+        try {
+          const parsed = JSON.parse(primaryPass.profile_json);
+          profile = parsed && Object.keys(parsed).length > 0 ? parsed : null;
+        } catch {
+          profile = null;
+        }
+      }
+
+      const timeline: Array<{ type: string; at: string; title: string; detail: string }> = [];
+      for (const o of orders) {
+        timeline.push({
+          type: 'order',
+          at: o.created_at,
+          title: `Dalab Lacag (${o.plan_id.toUpperCase()} — $${o.amount_usd})`,
+          detail: `${o.reference_id} · ${o.status}`,
+        });
+      }
+      if (primaryPass) {
+        timeline.push({
+          type: 'subscription',
+          at: primaryPass.started_at,
+          title: `QR Pass la hawlgeliyay (${primaryPass.pass_code})`,
+          detail: `Ilaa ${primaryPass.expires_at} · Isticmaalka dib-u-habaynta: ${primaryPass.recalibrations_used}/${primaryPass.max_recalibrations}`,
+        });
+      }
+      for (const d of recalibrationDrafts) {
+        timeline.push({
+          type: 'draft',
+          at: String(d.updated_at || d.created_at || ''),
+          title: `Check-in Draft (${String(d.status || '')})`,
+          detail: `Dib-u-samayn: ${Number(d.regen_count) || 0}/${Number(d.max_regens) || 3}`,
+        });
+      }
+      for (const pv of planVersions) {
+        timeline.push({
+          type: 'plan_version',
+          at: String(pv.approved_at || pv.created_at || ''),
+          title: `Qorshaha v${String(pv.version_num)} (${String(pv.status)})`,
+          detail: `Isha: ${String(pv.source)} · ${String(pv.remaining_days)} maalin haray`,
+        });
+      }
+      for (const sr of serviceRequests) {
+        timeline.push({
+          type: 'service_request',
+          at: String(sr.created_at || ''),
+          title: `Codsi Adeeg (${String(sr.status)})`,
+          detail: String(sr.reason || ''),
+        });
+      }
+      timeline.sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+
+      // Explicitly omit any pass_token / access_token secrets from Admin Customer 360 response
+      res.json({
+        success: true,
+        customer360: {
+          key: rawKey,
+          customerName: primaryPass?.customer_name || orders[0]?.customer_name || 'Lama hayo',
+          phone: orders[0]?.sender_phone || null,
+          profile,
+          subscription: primaryPass
+            ? {
+                passCode: primaryPass.pass_code,
+                orderReferenceId: primaryPass.order_reference_id,
+                planId: primaryPass.plan_id,
+                totalDays: primaryPass.total_days,
+                remainingDays: computeRemainingDays(primaryPass.expires_at, primaryPass.total_days),
+                startedAt: primaryPass.started_at,
+                expiresAt: primaryPass.expires_at,
+                recalibrationsUsed: primaryPass.recalibrations_used,
+                maxRecalibrations: primaryPass.max_recalibrations,
+                lastRecalibratedAt: primaryPass.last_recalibrated_at || null,
+              }
+            : null,
+          orders,
+          planVersions,
+          recalibrationDrafts,
+          legacyRecalibrations,
+          workoutLogs,
+          serviceRequests,
+          timeline,
+        },
+      });
+    } catch (err) {
+      console.error('Admin Customer 360 error:', err);
+      res.status(500).json({ success: false, message: 'Soo saarista Customer 360 way fashilantay.' });
+    }
+  });
+
+  app.get('/api/admin/service-requests', requireAdmin, async (req, res) => {
+    try {
+      const statusFilter = sanitizeText(req.query.status, 30).toUpperCase();
+      const allowed = new Set(['NEW', 'IN_PROGRESS', 'RESOLVED']);
+      const rows = allowed.has(statusFilter)
+        ? await db.all<Record<string, unknown>>(
+            'SELECT * FROM service_requests WHERE status = ? ORDER BY created_at DESC LIMIT 100',
+            [statusFilter],
+          )
+        : await db.all<Record<string, unknown>>(
+            'SELECT * FROM service_requests ORDER BY created_at DESC LIMIT 100',
+          );
+      res.json({ success: true, requests: rows });
+    } catch (err) {
+      console.error('Admin service requests list error:', err);
+      res.status(500).json({ success: false, message: 'Soo dejinta codsiyada adeegga way fashilantay.' });
+    }
+  });
+
+  app.patch('/api/admin/service-requests/:id', requireAdmin, async (req, res) => {
+    try {
+      const id = sanitizeText(req.params.id, 80);
+      const existing = await db.get<Record<string, any>>('SELECT * FROM service_requests WHERE id = ?', [id]);
+      if (!existing) {
+        return res.status(404).json({ success: false, message: 'Codsigan lama helin.' });
+      }
+      const nextStatusRaw = sanitizeText(req.body?.status, 30).toUpperCase();
+      const nextStatus = ['NEW', 'IN_PROGRESS', 'RESOLVED'].includes(nextStatusRaw)
+        ? nextStatusRaw
+        : String(existing.status);
+      const internalNotes = req.body?.internalNotes !== undefined
+        ? sanitizeText(req.body.internalNotes, 1000)
+        : String(existing.internal_notes || '');
+      const resolutionNotes = req.body?.resolutionNotes !== undefined
+        ? sanitizeText(req.body.resolutionNotes, 1000)
+        : String(existing.resolution_notes || '');
+      const assignedAdmin = req.body?.assignedAdmin !== undefined
+        ? sanitizeText(req.body.assignedAdmin, 80)
+        : String(existing.assigned_admin || '');
+      const now = new Date().toISOString();
+      const resolvedAt = nextStatus === 'RESOLVED' ? (existing.resolved_at || now) : '';
+
+      await db.run(
+        `UPDATE service_requests SET status = ?, internal_notes = ?, resolution_notes = ?, assigned_admin = ?, resolved_at = ?, updated_at = ? WHERE id = ?`,
+        [nextStatus, internalNotes, resolutionNotes, assignedAdmin, resolvedAt, now, id],
+      );
+
+      const updated = await db.get<Record<string, unknown>>('SELECT * FROM service_requests WHERE id = ?', [id]);
+      res.json({ success: true, request: updated });
+    } catch (err) {
+      console.error('Admin update service request error:', err);
+      res.status(500).json({ success: false, message: 'Cusboonaysiinta codsiga adeegga way fashilantay.' });
     }
   });
 
@@ -3324,6 +4322,30 @@ export async function startServer() {
       },
       appType: 'spa',
     });
+    if (disableHmr) {
+      app.get('/@vite/client', async (_req, res, next) => {
+        try {
+          const transformed = await vite.transformRequest('/@vite/client');
+          if (!transformed?.code) {
+            return next();
+          }
+          const patched = transformed.code
+            .replace(
+              /\btransport\.connect\s*\(\s*createHMRHandler\s*\(\s*handleMessage\s*\)\s*\)\s*;?/,
+              '/* HMR WebSocket disabled */'
+            )
+            .replace(
+              /throw\s+new\s+Error\s*\(\s*["']send was called before connect["']\s*\)\s*;?/,
+              'return; /* HMR disabled */'
+            );
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache');
+          res.send(patched);
+        } catch {
+          next();
+        }
+      });
+    }
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
