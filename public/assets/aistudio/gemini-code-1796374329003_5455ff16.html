@@ -468,6 +468,17 @@
           );
         }
         if (typeof render === 'function') render();
+      } else if (ev.data && ev.data.type === 'FITPLAN_TRACKER_SYNCED') {
+        if (typeof render === 'function') render();
+      } else if (ev.data && ev.data.type === 'FITPLAN_OPEN_BOOK_TAB') {
+        const nextMode = ev.data.mode;
+        if (nextMode === 'today' || nextMode === 'full' || nextMode === 'tools') {
+          state.bookViewMode = nextMode;
+        }
+        if (typeof render === 'function') render();
+        if (ev.data.downloadPdf && state.isPaid && typeof handleStandAloneBookDownload === 'function') {
+          setTimeout(() => handleStandAloneBookDownload(undefined, null), 120);
+        }
       }
     });
 

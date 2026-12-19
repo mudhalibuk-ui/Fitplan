@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import AdminPanel from './components/AdminPanel';
 import AiCheckinPortal from './components/AiCheckinPortal';
 import { OfflineIndicator } from './components/PWAInstallButton';
@@ -16,6 +16,14 @@ import {
   type FoodCatalogInitialPayload,
   type SavedFoodCatalogState,
 } from './components/SomaliFoodCatalogModal';
+import { CustomerAppShell } from './components/customer/CustomerAppShell';
+import {
+  buildClassicIframeSrc,
+  loadSavedBook,
+  resolveInitialClassicMode,
+  type ClassicViewMode,
+  type EntryLocationParams,
+} from './lib/customerStore';
 import { buildSyncedMealPlanFromCatalog } from './lib/fitplanDomain';
 import type { Workout3DModalPayload } from './components/workout3d/types';
 import {
@@ -77,16 +85,9 @@ function getCheckinTokenFromLocation(): string {
   return (new URLSearchParams(window.location.search).get('t') || '').trim();
 }
 
-function getInitialEntryParamsFromLocation(): {
-  pass: string;
-  passToken: string;
-  start: boolean;
-  quiz: boolean;
-  home: boolean;
-  ref: string;
-} {
+function getInitialEntryParamsFromLocation(): EntryLocationParams {
   if (typeof window === 'undefined') {
-    return { pass: '', passToken: '', start: false, quiz: false, home: false, ref: '' };
+    return { pass: '', passToken: '', start: false, quiz: false, home: false, classic: false, app: false, ref: '' };
   }
   const sp = new URLSearchParams(window.location.search);
   const path = (window.location.pathname || '').replace(/\/+$/, '').toLowerCase();
@@ -121,10 +122,12 @@ function getInitialEntryParamsFromLocation(): {
     path === '/onboard';
   const quiz = sp.get('quiz') === '1' || path === '/quiz';
   const home = sp.get('home') === '1';
+  const classic = sp.get('classic') === '1';
+  const app = sp.get('app') === '1' || path === '/app';
   const pass = (sp.get('pass') || '').trim();
   const passToken = extractFragmentToken(window.location.hash) || (sp.get('t') || '').trim();
 
-  return { pass, passToken, start, quiz, home, ref: storedRef };
+  return { pass, passToken, start, quiz, home, classic, app, ref: storedRef };
 }
 
 class ViewErrorBoundary extends React.Component<
@@ -172,6 +175,12 @@ export default function App() {
   const [checkinCode, setCheckinCode] = useState<string | null>(getCheckinCodeFromLocation);
   const [checkinToken, setCheckinToken] = useState<string>(getCheckinTokenFromLocation);
   const [entryParams, setEntryParams] = useState(getInitialEntryParamsFromLocation);
+  const [classicMode, setClassicMode] = useState<ClassicViewMode>(() => {
+    const p = getInitialEntryParamsFromLocation();
+    return resolveInitialClassicMode(p, Boolean(loadSavedBook()));
+  });
+  const [openedClassicFromSmartApp, setOpenedClassicFromSmartApp] = useState<boolean>(false);
+  const [externalCatalogRevision, setExternalCatalogRevision] = useState<number>(0);
   const [adminToken, setAdminToken] = useState<string>('');
   const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
   const [workout3DPayload, setWorkout3DPayload] = useState<Workout3DModalPayload | null>(null);
@@ -182,6 +191,8 @@ export default function App() {
   } | null>(null);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const pendingPdfTriggerRef = useRef<boolean>(false);
+  const pendingBookTabRef = useRef<'today' | 'full' | 'tools' | null>(null);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const pwaRef = useRef({ isInstallable, isInstalled, isIOS, install });
   pwaRef.current = { isInstallable, isInstalled, isIOS, install };
@@ -267,6 +278,20 @@ export default function App() {
     } catch {
       // ignore malformed local storage
     }
+
+    if (pendingBookTabRef.current || pendingPdfTriggerRef.current) {
+      win.postMessage(
+        {
+          type: 'FITPLAN_OPEN_BOOK_TAB',
+          mode: pendingBookTabRef.current || 'tools',
+          downloadPdf: pendingPdfTriggerRef.current,
+        },
+        window.location.origin,
+      );
+      pendingBookTabRef.current = null;
+      pendingPdfTriggerRef.current = false;
+    }
+
     postGoogleSleepStateToIframe();
   };
 
@@ -350,7 +375,7 @@ export default function App() {
         });
       } else if (ev.data && ev.data.type === 'FITPLAN_OPEN_FOOD_CATALOG') {
         const p = (ev.data.payload || {}) as FoodCatalogInitialPayload;
-        setFoodCatalogPayload(p);
+        setFoodCatalogPayload({ ...p, lockPrescribedGrams: true });
       }
     };
 
@@ -365,22 +390,31 @@ export default function App() {
   }, []);
 
   const showingSubView = showAdmin || checkinCode !== null;
-  const iframeQuery = new URLSearchParams();
-  if (entryParams.pass) iframeQuery.set('pass', entryParams.pass);
-  if (entryParams.start) iframeQuery.set('start', '1');
-  if (entryParams.quiz) iframeQuery.set('quiz', '1');
-  if (entryParams.home) iframeQuery.set('home', '1');
-  if (entryParams.ref) iframeQuery.set('ref', entryParams.ref);
-  const qs = iframeQuery.toString();
-  const hashSuffix = entryParams.passToken ? `#t=${encodeURIComponent(entryParams.passToken)}` : '';
-  const iframeSrc = qs
-    ? `/assets/aistudio/gemini-code-1796374329003_5455ff16.html?${qs}${hashSuffix}`
-    : `/assets/aistudio/gemini-code-1796374329003_5455ff16.html${hashSuffix}`;
+  const showingClassicIframe = !showingSubView && classicMode !== 'none';
+  const iframeSrc =
+    classicMode !== 'none'
+      ? buildClassicIframeSrc(classicMode, entryParams)
+      : '/assets/aistudio/gemini-code-1796374329003_5455ff16.html';
+
+  const handleOpenClassicView = (mode: Exclude<ClassicViewMode, 'none'>) => {
+    if (mode === 'pdf') {
+      pendingBookTabRef.current = 'tools';
+      pendingPdfTriggerRef.current = true;
+    } else if (mode === 'book') {
+      pendingBookTabRef.current = 'full';
+      pendingPdfTriggerRef.current = false;
+    } else {
+      pendingBookTabRef.current = null;
+      pendingPdfTriggerRef.current = false;
+    }
+    setOpenedClassicFromSmartApp(true);
+    setClassicMode(mode);
+  };
 
   return (
-    <div className="w-full h-[100dvh] overflow-hidden bg-[#0F1E2E]">
+    <div className="w-full min-h-[100dvh] bg-[#F7F8F5]">
       {showAdmin && (
-        <div className="w-full h-full overflow-y-auto">
+        <div className="w-full h-[100dvh] overflow-y-auto bg-[#0F1E2E]">
           <ViewErrorBoundary
             onReset={() => {
               window.history.pushState(null, '', '/');
@@ -400,7 +434,7 @@ export default function App() {
       )}
 
       {!showAdmin && checkinCode !== null && (
-        <div className="w-full h-full overflow-y-auto">
+        <div className="w-full h-[100dvh] overflow-y-auto bg-[#0F1E2E]">
           <ViewErrorBoundary
             onReset={() => {
               window.history.pushState(null, '', '/');
@@ -413,6 +447,7 @@ export default function App() {
               onBackToApp={() => {
                 window.history.pushState(null, '', '/');
                 setCheckinCode(null);
+                setExternalCatalogRevision((r) => r + 1);
               }}
               onOpenBookApp={(passCode: string, passToken?: string) => {
                 const clean = String(passCode || '').trim();
@@ -421,22 +456,127 @@ export default function App() {
                   ? `/?pass=${encodeURIComponent(clean)}${cleanTok ? `#t=${encodeURIComponent(cleanTok)}` : ''}`
                   : '/';
                 window.history.pushState(null, '', nextUrl);
-                setEntryParams((prev) => ({ ...prev, pass: clean, passToken: cleanTok, start: false, quiz: false, home: false }));
+                setEntryParams((prev) => ({
+                  ...prev,
+                  pass: clean,
+                  passToken: cleanTok,
+                  start: false,
+                  quiz: false,
+                  home: false,
+                  classic: false,
+                  app: false,
+                }));
                 setCheckinCode(null);
+                setOpenedClassicFromSmartApp(true);
+                setClassicMode('book');
               }}
             />
           </ViewErrorBoundary>
         </div>
       )}
 
-      {!showingSubView && (
-        <iframe
-          ref={iframeRef}
-          src={iframeSrc}
-          onLoad={postPwaStateToIframe}
-          className="w-full h-full border-none"
-          title="FitPlan — Qorshaha Nafaqada & Jimicsiga (1, 3 ama 6 Bilood)"
-        />
+      {/* Redesigned Mobile-First Smart Customer App */}
+      {!showingSubView && !showingClassicIframe && (
+        <ViewErrorBoundary onReset={() => setClassicMode('book')}>
+          <CustomerAppShell
+            externalCatalogRevision={externalCatalogRevision}
+            onCatalogStateSaved={(saved) => {
+              const win = iframeRef.current?.contentWindow;
+              if (win) {
+                win.postMessage(
+                  { type: 'FITPLAN_FOOD_CATALOG_SAVED', saved },
+                  window.location.origin,
+                );
+              }
+            }}
+            onTrackersUpdated={() => {
+              const win = iframeRef.current?.contentWindow;
+              if (win) {
+                win.postMessage({ type: 'FITPLAN_TRACKER_SYNCED' }, window.location.origin);
+              }
+            }}
+            onOpenFoodCatalogModal={(opts) => {
+              setFoodCatalogPayload({
+                ...opts,
+                lockPrescribedGrams: true,
+              });
+            }}
+            onOpen3DModal={(payload) => setWorkout3DPayload(payload)}
+            onOpenClassicView={handleOpenClassicView}
+            onOpenQrCheckin={(passCode, passToken) => {
+              const clean = String(passCode || '').trim();
+              const cleanTok = String(passToken || '').trim();
+              const basePath = clean ? `/checkin/${encodeURIComponent(clean)}` : '/checkin';
+              const nextUrl = clean && cleanTok ? `${basePath}#t=${encodeURIComponent(cleanTok)}` : basePath;
+              window.history.pushState(null, '', nextUrl);
+              setCheckinCode(clean);
+              setCheckinToken(cleanTok);
+            }}
+            onOpenAdmin={() => {
+              window.history.pushState(null, '', '#admin');
+              setShowAdmin(true);
+            }}
+          />
+        </ViewErrorBoundary>
+      )}
+
+      {/* Existing Original FitPlan Home, Onboarding Questions, Payment ($5/$10/$15), and Untouched Book/PDF Iframe */}
+      {showingClassicIframe && (
+        <div className="w-full h-[100dvh] flex flex-col bg-[#0F1E2E]">
+          <div className="shrink-0 h-11 px-3 sm:px-4 bg-[#0F2438] border-b border-slate-700/80 flex items-center justify-between gap-3 text-white">
+            {openedClassicFromSmartApp || classicMode === 'book' || classicMode === 'pdf' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClassicMode('none');
+                    setOpenedClassicFromSmartApp(false);
+                    setExternalCatalogRevision((r) => r + 1);
+                  }}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Ku noqo FitPlan App</span>
+                </button>
+                <span className="text-xs text-slate-300 truncate">
+                  {classicMode === 'pdf'
+                    ? 'Buugga & Soo Dejinta PDF (Offline)'
+                    : classicMode === 'onboarding'
+                      ? 'Su’aalaha Onboarding & Xirmooyinka'
+                      : classicMode === 'home'
+                        ? 'Bogga Hore (FitPlan Home)'
+                        : 'Buugga Qorshaha FitPlan'}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-xs font-bold text-slate-200 truncate">
+                  {classicMode === 'onboarding'
+                    ? 'FitPlan — Su’aalaha Qiimeynta'
+                    : 'FitPlan Somalia — Bogga Hore'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClassicMode('none');
+                    setExternalCatalogRevision((r) => r + 1);
+                  }}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <span>App-ka Maalinlaha ah</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+          </div>
+          <iframe
+            ref={iframeRef}
+            src={iframeSrc}
+            onLoad={postPwaStateToIframe}
+            className="flex-1 w-full border-none"
+            title="FitPlan — Qorshaha Nafaqada & Jimicsiga (1, 3 ama 6 Bilood)"
+          />
+        </div>
       )}
 
       {showInstallGuide && (
@@ -534,7 +674,7 @@ export default function App() {
                   }),
                 });
               } catch {
-                // Local UI feedback already shown; offline retry can be added later.
+                // Local UI feedback already shown
               }
             }}
           />
@@ -584,6 +724,7 @@ export default function App() {
             payload={foodCatalogPayload}
             onClose={() => setFoodCatalogPayload(null)}
             onSave={(saved) => {
+              setExternalCatalogRevision((r) => r + 1);
               const win = iframeRef.current?.contentWindow;
               if (win) {
                 win.postMessage(

@@ -3,8 +3,8 @@
 @layer base {
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: #0F1E2E;
-    color: #F8FAFC;
+    background-color: #F7F8F5;
+    color: #0F2438;
   }
 
   .font-mono-tabular {

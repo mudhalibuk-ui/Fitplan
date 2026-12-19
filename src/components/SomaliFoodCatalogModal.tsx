@@ -52,6 +52,7 @@ export interface FoodCatalogInitialPayload {
   initialCategory?: CatalogCategoryKey;
   dinnerPreference?: 'light' | 'any';
   avoidText?: string;
+  lockPrescribedGrams?: boolean;
 }
 
 export interface SavedFoodCatalogState {
@@ -128,6 +129,7 @@ export function SomaliFoodCatalogModal({
   const initialSaved = useMemo(() => loadSavedState(payload), [payload]);
 
   const targetKcal = Math.max(1200, Math.round(Number(payload?.targetCalories) || 2000));
+  const lockPrescribedGrams = payload?.lockPrescribedGrams !== false;
   const targetProtein = Math.max(40, Math.round(Number(payload?.proteinGrams) || 120));
   const targetCarbs = Math.max(50, Math.round(Number(payload?.carbsGrams) || 220));
   const targetFat = Math.max(25, Math.round(Number(payload?.fatGrams) || 65));
@@ -1154,55 +1156,69 @@ export function SomaliFoodCatalogModal({
                   <div className="p-3.5 rounded-xl bg-[#0F1E2E] border border-slate-700 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <label htmlFor="food-grams-inp" className="text-xs font-extrabold text-slate-200">
-                        Miisaanka (garaam / ml)
+                        {lockPrescribedGrams ? 'Qadarka Qorshaha FitPlan (Xiran)' : 'Miisaanka (garaam / ml)'}
                       </label>
                       <span className="text-[11px] text-slate-400">
                         {FOOD_STATE_LABELS_SO[activeFoodCalc.state]} · {DATA_QUALITY_LABELS_SO[activeFoodCalc.dataQualityStatus]}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setDraftGrams((g) => Math.max(0, g - 10))}
-                        aria-label="Dhim 10g"
-                        className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-600 bg-[#152639] flex items-center justify-center text-white"
-                      >
-                        <Minus className="w-4 h-4" />
-                      </button>
-                      <input
-                        id="food-grams-inp"
-                        type="number"
-                        min={0}
-                        max={2000}
-                        value={draftGrams}
-                        onChange={(e) => setDraftGrams(Math.max(0, Number(e.target.value) || 0))}
-                        className="flex-1 min-h-[44px] text-center rounded-xl bg-[#152639] border border-slate-600 text-base font-extrabold tabular-nums text-white outline-none focus:border-[#10B981]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setDraftGrams((g) => g + 10)}
-                        aria-label="Kordhi 10g"
-                        className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-600 bg-[#152639] flex items-center justify-center text-white"
-                      >
-                        <Plus className="w-4 h-4" />
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {[4, 7, 15, 50, 100, 150, 200, 250].map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setDraftGrams(preset)}
-                          className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-bold tabular-nums ${
-                            draftGrams === preset
-                              ? 'bg-[#10B981] border-[#10B981] text-[#0F1E2E]'
-                              : 'bg-[#152639] border-slate-700 text-slate-300'
-                          }`}
-                        >
-                          {preset}g
-                        </button>
-                      ))}
-                    </div>
+                    {lockPrescribedGrams ? (
+                      <div className="rounded-xl bg-[#152639] border border-emerald-500/35 px-4 py-3 flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-lg font-extrabold tabular-nums text-white">{draftGrams} g</div>
+                          <p className="text-[11px] text-slate-300 mt-0.5">
+                            FitPlan ayaa xisaabiya qadarka qorshaha — gacan ahaan lagama beddeli karo.
+                          </p>
+                        </div>
+                        <span className="text-[11px] font-bold text-[#10B981] whitespace-nowrap">FitPlan Locked</span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDraftGrams((g) => Math.max(0, g - 10))}
+                            aria-label="Dhim 10g"
+                            className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-600 bg-[#152639] flex items-center justify-center text-white"
+                          >
+                            <Minus className="w-4 h-4" />
+                          </button>
+                          <input
+                            id="food-grams-inp"
+                            type="number"
+                            min={0}
+                            max={2000}
+                            value={draftGrams}
+                            onChange={(e) => setDraftGrams(Math.max(0, Number(e.target.value) || 0))}
+                            className="flex-1 min-h-[44px] text-center rounded-xl bg-[#152639] border border-slate-600 text-base font-extrabold tabular-nums text-white outline-none focus:border-[#10B981]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setDraftGrams((g) => g + 10)}
+                            aria-label="Kordhi 10g"
+                            className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-600 bg-[#152639] flex items-center justify-center text-white"
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[4, 7, 15, 50, 100, 150, 200, 250].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setDraftGrams(preset)}
+                              className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-bold tabular-nums ${
+                                draftGrams === preset
+                                  ? 'bg-[#10B981] border-[#10B981] text-[#0F1E2E]'
+                                  : 'bg-[#152639] border-slate-700 text-slate-300'
+                              }`}
+                            >
+                              {preset}g
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center tabular-nums">
@@ -1252,8 +1268,15 @@ export function SomaliFoodCatalogModal({
 
                   {/* Ingredients table */}
                   <div className="space-y-2">
-                    <div className="text-xs font-extrabold text-slate-200">
-                      Maaddooyinka Saxanka (Wax ka beddel garaamka)
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-extrabold text-slate-200">
+                        {lockPrescribedGrams
+                          ? 'Maaddooyinka Saxanka (Qadarka FitPlan — Xiran)'
+                          : 'Maaddooyinka Saxanka (Wax ka beddel garaamka)'}
+                      </div>
+                      {lockPrescribedGrams && (
+                        <span className="text-[11px] font-bold text-[#10B981]">FitPlan Controls Grams</span>
+                      )}
                     </div>
                     <div className="divide-y divide-slate-700/70 rounded-xl border border-slate-700 bg-[#0F1E2E] overflow-hidden">
                       {DOMAIN_RECIPES[activeDetail.id]?.ingredients.map((ing) => {
@@ -1273,48 +1296,54 @@ export function SomaliFoodCatalogModal({
                                 {FOOD_STATE_LABELS_SO[f.state]} · {lineCalc?.kcal ?? 0} kcal · P {lineCalc?.proteinG ?? 0}g · C {lineCalc?.carbsG ?? 0}g · F {lineCalc?.fatG ?? 0}g
                               </div>
                             </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDraftIngOverrides((prev) => ({
-                                    ...prev,
-                                    [ing.foodId]: Math.max(0, Math.round((currentG - step) * 10) / 10),
-                                  }))
-                                }
-                                aria-label={`Dhim ${f.somaliName}`}
-                                className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-600 bg-[#152639] flex items-center justify-center text-white"
-                              >
-                                <Minus className="w-3.5 h-3.5" />
-                              </button>
-                              <input
-                                type="number"
-                                min={0}
-                                max={1000}
-                                value={currentG}
-                                onChange={(e) =>
-                                  setDraftIngOverrides((prev) => ({
-                                    ...prev,
-                                    [ing.foodId]: Math.max(0, Number(e.target.value) || 0),
-                                  }))
-                                }
-                                className="w-16 min-h-[38px] text-center rounded-lg bg-[#152639] border border-slate-600 text-xs font-extrabold tabular-nums text-white"
-                              />
-                              <span className="text-[11px] text-slate-400 w-3">g</span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDraftIngOverrides((prev) => ({
-                                    ...prev,
-                                    [ing.foodId]: Math.round((currentG + step) * 10) / 10,
-                                  }))
-                                }
-                                aria-label={`Kordhi ${f.somaliName}`}
-                                className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-600 bg-[#152639] flex items-center justify-center text-white"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
+                            {lockPrescribedGrams ? (
+                              <div className="text-xs font-extrabold tabular-nums text-emerald-300 shrink-0">
+                                {currentG} g
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDraftIngOverrides((prev) => ({
+                                      ...prev,
+                                      [ing.foodId]: Math.max(0, Math.round((currentG - step) * 10) / 10),
+                                    }))
+                                  }
+                                  aria-label={`Dhim ${f.somaliName}`}
+                                  className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-600 bg-[#152639] flex items-center justify-center text-white"
+                                >
+                                  <Minus className="w-3.5 h-3.5" />
+                                </button>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={1000}
+                                  value={currentG}
+                                  onChange={(e) =>
+                                    setDraftIngOverrides((prev) => ({
+                                      ...prev,
+                                      [ing.foodId]: Math.max(0, Number(e.target.value) || 0),
+                                    }))
+                                  }
+                                  className="w-16 min-h-[38px] text-center rounded-lg bg-[#152639] border border-slate-600 text-xs font-extrabold tabular-nums text-white"
+                                />
+                                <span className="text-[11px] text-slate-400 w-3">g</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDraftIngOverrides((prev) => ({
+                                      ...prev,
+                                      [ing.foodId]: Math.round((currentG + step) * 10) / 10,
+                                    }))
+                                  }
+                                  aria-label={`Kordhi ${f.somaliName}`}
+                                  className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-600 bg-[#152639] flex items-center justify-center text-white"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
                           </div>
                         );
                       })}

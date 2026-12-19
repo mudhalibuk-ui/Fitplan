@@ -64,6 +64,28 @@ import {
   type External3DAssetEntry,
   type ExternalAssetRegistryMap,
 } from '../src/components/workout3d/types';
+import {
+  DEFAULT_SOMALIA_TIMEZONE,
+  HERO_BANNER_ASSETS,
+  adaptDailyWorkoutForCustomer,
+  buildDefaultReminderSettings,
+  calculateConsumedMealFromPlanned,
+  computeCustomerProgressSummary,
+  computeWeeklyProgressSummary,
+  evaluateDueReminders,
+  isTimeWithinQuietHours,
+  mergeDayTrackersSafely,
+  replaceMealFoodWithLockedGrams,
+  resolveDashboardHeroContext,
+  resolveSectionHeroImage,
+  validateDailyCheckin,
+  type DailyCheckinRecord,
+} from '../src/lib/fitplanSmartExperience';
+import {
+  buildClassicIframeSrc,
+  resolveInitialClassicMode,
+  type EntryLocationParams,
+} from '../src/lib/customerStore';
 
 // ---------------------------------------------------------------------------
 // 1. UNIT TESTS: ADULT-ONLY (18+) STRICT VALIDATION & CLINICAL SCREENING
@@ -2267,5 +2289,891 @@ describe('Catalog-to-App, Daily Tracker & Offline PDF Synchronization', () => {
     assert.ok(autoPdfHtml.includes(`${Math.round(autoSnapshot.dailyTotals.kcal)} kcal`));
   });
 });
+
+// ---------------------------------------------------------------------------
+// 12. SMART DAILY EXPERIENCE: LOCKED-GRAM SWAP, WORKOUT ADAPTATION, REMINDERS,
+//     RED WARNING SYSTEM, OFFLINE SYNC & HONEST PROGRESS
+// ---------------------------------------------------------------------------
+
+describe('FitPlan Smart Daily Customer Experience (Stages A-E)', () => {
+  it('replaces pasta with rice via nutrition math, locks prescribed grams, enforces allergies/intolerances, and preserves empty slots', () => {
+    // 1. Start with a My Food Choice plan containing 250g cooked pasta at lunch and an intentionally empty dinner
+    const initialSnapshot = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'my_food_choice',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: ['peanuts'],
+        intolerances: ['lactose'],
+        selectedItems: [
+          { key: 'recipe:canjeero_whole_wheat_ukun', kind: 'recipe', id: 'canjeero_whole_wheat_ukun', slot: 'breakfast' },
+          { key: 'food:baasto_spaghetti_cooked', kind: 'food', id: 'baasto_spaghetti_cooked', slot: 'lunch', grams: 250 },
+        ],
+      },
+      { targetCalories: 2000, proteinGrams: 130, carbsGrams: 220, fatGrams: 60 },
+    );
+
+    const pastaEntry = initialSnapshot.pools.lunch[0];
+    assert.equal(pastaEntry.id, 'baasto_spaghetti_cooked');
+    assert.equal(pastaEntry.totalGrams, 250);
+    assert.equal(initialSnapshot.pools.dinner.length, 0);
+
+    // 2. Replace Pasta (250g) with Rice (bariis_basmati_cooked) -> FitPlan computes new grams from nutrition table
+    const swapRes = replaceMealFoodWithLockedGrams({
+      snapshot: initialSnapshot,
+      slot: 'lunch',
+      itemIndex: 0,
+      replacement: { kind: 'food', id: 'bariis_basmati_cooked' },
+      dietSafety: { allergies: ['peanuts'], intolerances: ['lactose'], selectionMode: 'my_food_choice' },
+      dateIso: '2026-12-19',
+    });
+
+    assert.equal(swapRes.ok, true);
+    if (!swapRes.ok) throw new Error('Expected rice replacement to succeed');
+    assert.equal(swapRes.prescribedGramsLocked, true);
+    assert.equal(swapRes.replacedEntry.id, 'bariis_basmati_cooked');
+    // Verify calculated dynamically from EXPANDED_SOMALI_FOODS (not a hardcoded constant)
+    const ricePer100 = EXPANDED_SOMALI_FOODS.bariis_basmati_cooked.kcalPer100g;
+    const expectedGrams = Math.max(5, Math.round(((pastaEntry.kcalApprox / ricePer100) * 100) / 5) * 5);
+    assert.equal(swapRes.replacedEntry.totalGrams, expectedGrams);
+    assert.equal(
+      swapRes.confirmationSo,
+      'Cuntada waa la beddelay. FitPlan wuxuu kuu xisaabiyey qadarka cusub.',
+    );
+    // Strict mode separation & empty slot honesty preserved!
+    assert.equal(swapRes.updatedSnapshot.selectionMode, 'my_food_choice');
+    assert.equal(swapRes.updatedSnapshot.pools.dinner.length, 0);
+    const dinnerSlot = swapRes.updatedSnapshot.daySlots.find((s) => s.slotType === 'dinner');
+    assert.ok(dinnerSlot && dinnerSlot.isEmpty);
+
+    // 3. Replace with higher-calorie food (bariis_iskukaris_est) -> produces a genuinely different gram quantity!
+    const swapIskukaris = replaceMealFoodWithLockedGrams({
+      snapshot: initialSnapshot,
+      slot: 'lunch',
+      itemIndex: 0,
+      replacement: { kind: 'food', id: 'bariis_iskukaris_est' },
+      dietSafety: { allergies: ['peanuts'], intolerances: ['lactose'], selectionMode: 'my_food_choice' },
+      dateIso: '2026-12-19',
+    });
+    assert.equal(swapIskukaris.ok, true);
+    if (swapIskukaris.ok) {
+      assert.notEqual(swapIskukaris.replacedEntry.totalGrams, swapRes.replacedEntry.totalGrams);
+    }
+
+    // 4. Allergy restriction MUST block peanuts with clear reason & safe alternatives (never silently substitute)
+    const blockedAllergy = replaceMealFoodWithLockedGrams({
+      snapshot: initialSnapshot,
+      slot: 'lunch',
+      itemIndex: 0,
+      replacement: { kind: 'food', id: 'laws_peanuts' },
+      dietSafety: { allergies: ['peanuts'], intolerances: ['lactose'], selectionMode: 'my_food_choice' },
+    });
+    assert.equal(blockedAllergy.ok, false);
+    if (!blockedAllergy.ok) {
+      assert.equal(blockedAllergy.reasonCode, 'allergy_blocked');
+      assert.ok(blockedAllergy.alternatives.length >= 1);
+    }
+
+    // 5. Intolerance in Automatic mode is excluded with safe alternatives, while Automatic stays separate from My Food Choice
+    const autoSnap = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'automatic',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: ['fish'],
+        intolerances: ['lactose'],
+        selectedItems: [],
+      },
+      { targetCalories: 2000, proteinGrams: 130, carbsGrams: 220, fatGrams: 60 },
+    );
+    const blockedIntol = replaceMealFoodWithLockedGrams({
+      snapshot: autoSnap,
+      slot: 'breakfast',
+      itemIndex: 0,
+      replacement: { kind: 'food', id: 'caano_whole_fresh' },
+      dietSafety: { allergies: ['fish'], intolerances: ['lactose'], selectionMode: 'automatic' },
+    });
+    assert.equal(blockedIntol.ok, false);
+    if (!blockedIntol.ok) {
+      assert.equal(blockedIntol.reasonCode, 'intolerance_blocked');
+      assert.ok(blockedIntol.alternatives.length >= 1);
+    }
+
+    // 6. Verify SomaliFoodCatalogModal defaults to locking prescribed grams
+    const catalogModalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/SomaliFoodCatalogModal.tsx'),
+      'utf8',
+    );
+    assert.ok(catalogModalSrc.includes('const lockPrescribedGrams = payload?.lockPrescribedGrams !== false'));
+  });
+
+  it('distinguishes locked planned grams from actual consumed grams without mutating the meal plan', () => {
+    const snap = buildSyncedMealPlanFromCatalog(
+      {
+        selectionMode: 'my_food_choice',
+        frequency: 3,
+        dinnerPreference: 'light',
+        allergies: [],
+        intolerances: [],
+        selectedItems: [{ key: 'food:bariis_basmati_cooked', kind: 'food', id: 'bariis_basmati_cooked', slot: 'lunch', grams: 240 }],
+      },
+      { targetCalories: 2000, proteinGrams: 120, carbsGrams: 220, fatGrams: 60 },
+    );
+    const planned = snap.pools.lunch[0];
+    const originalGrams = planned.totalGrams;
+    const originalKcal = planned.kcalApprox;
+
+    // Customer actually ate half (120g) of the 240g FitPlan-prescribed portion
+    const consumed = calculateConsumedMealFromPlanned(planned, 'lunch', 120);
+    assert.equal(consumed.plannedGrams, 240);
+    assert.equal(consumed.consumedGrams, 120);
+    assert.equal(consumed.status, 'partial');
+    assert.ok(Math.abs(consumed.consumedKcal - Math.round(originalKcal / 2)) <= 2);
+
+    // Prescribed meal plan remains completely untouched
+    assert.equal(planned.totalGrams, originalGrams);
+    assert.equal(planned.kcalApprox, originalKcal);
+  });
+
+  it('adapts daily workouts safely based on fatigue, recovery, symptoms, and never increases intensity for missed sessions', () => {
+    const baseExercises = [
+      { id: 'sq', name: 'Squat', sets: 4, reps: '12', restSec: 60, poseKey: 'bodyweight_squat' },
+      { id: 'pu', name: 'Push-up', sets: 4, reps: '10', restSec: 60, poseKey: 'push_up' },
+      { id: 'pl', name: 'Plank', sets: 3, reps: '40s', restSec: 45, poseKey: 'plank_hold' },
+    ];
+
+    // Good recovery + missed previous session -> MUST NOT increase intensity/volume!
+    const missedPrev = adaptDailyWorkoutForCustomer({
+      energyLevel: 4,
+      fatigueLevel: 1,
+      sorenessLevel: 1,
+      recoveryStatus: 'good',
+      sleepHours: 8,
+      missedPreviousSession: true,
+      baseDurationMin: 30,
+      baseExercises,
+    });
+    assert.equal(missedPrev.fitplanControlled, true);
+    assert.equal(missedPrev.customerCanEditExercises, false);
+    assert.equal(missedPrev.adaptationMode, 'standard');
+    assert.equal(missedPrev.volumeMultiplier, 1);
+    assert.equal(missedPrev.exercises[0].sets, 4);
+
+    // Moderate fatigue -> reduces sets and extends rest
+    const modFatigue = adaptDailyWorkoutForCustomer({
+      energyLevel: 3,
+      fatigueLevel: 3,
+      sorenessLevel: 2,
+      recoveryStatus: 'moderate',
+      sleepHours: 6.5,
+      baseDurationMin: 30,
+      baseExercises,
+    });
+    assert.equal(modFatigue.adaptationMode, 'reduced_intensity');
+    assert.ok(modFatigue.exercises[0].sets < baseExercises[0].sets);
+    assert.ok(modFatigue.exercises[0].restSec > baseExercises[0].restSec);
+    assert.ok(modFatigue.adjustedDurationMin < 30);
+
+    // Poor recovery -> switches to safe recovery day with clear Somali explanation
+    const poorRec = adaptDailyWorkoutForCustomer({
+      energyLevel: 2,
+      fatigueLevel: 4,
+      sorenessLevel: 4,
+      recoveryStatus: 'poor',
+      sleepHours: 5,
+      baseDurationMin: 30,
+      baseExercises,
+    });
+    assert.equal(poorRec.adaptationMode, 'recovery_day');
+    assert.equal(
+      poorRec.explanationSo,
+      'Maanta jimicsiga waan kuu fududeynay sababtoo ah waxaad sheegtay daal iyo soo kabasho yari.',
+    );
+    assert.ok(poorRec.adjustedDurationMin <= 15);
+
+    // Missing critical health info -> conservative baseline (never intense)
+    const missingHealth = adaptDailyWorkoutForCustomer({
+      energyLevel: 5,
+      fatigueLevel: 1,
+      sorenessLevel: 1,
+      recoveryStatus: 'good',
+      sleepHours: 8,
+      hasMissingCriticalHealthInfo: true,
+      baseDurationMin: 40,
+      baseExercises,
+    });
+    assert.equal(missingHealth.adaptationMode, 'conservative_baseline');
+    assert.ok(missingHealth.adjustedDurationMin <= 20);
+    assert.ok(missingHealth.exercises.every((e) => e.sets <= 2));
+
+    // Concerning symptoms -> clinical safety stop
+    const safetyStop = adaptDailyWorkoutForCustomer({
+      energyLevel: 3,
+      fatigueLevel: 2,
+      sorenessLevel: 2,
+      recoveryStatus: 'good',
+      sleepHours: 7,
+      concerningSymptoms: true,
+      baseDurationMin: 30,
+      baseExercises,
+    });
+    assert.equal(safetyStop.adaptationMode, 'safety_stop');
+    assert.equal(safetyStop.exercises.length, 0);
+    assert.equal(safetyStop.adjustedDurationMin, 0);
+
+    // Verify SmartWorkoutView does not allow customer exercise deletion/redesign
+    const workoutViewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/customer/SmartWorkoutView.tsx'),
+      'utf8',
+    );
+    assert.ok(!workoutViewSrc.includes('removeExercise') && !workoutViewSrc.includes('replaceExercise'));
+  });
+
+  it('triggers red warning only for missing required daily check-in fields and clears automatically upon completion', () => {
+    // Missing recovery & sleep only
+    const partialRecord: DailyCheckinRecord = {
+      dateIso: '2026-12-19',
+      mealsChecked: true,
+      waterGlasses: 6,
+      waterLogged: true,
+      workoutStatus: 'completed',
+      energyLevel: 4,
+      fatigueLevel: 2,
+      sorenessLevel: 2,
+      recoveryStatus: null,
+      sleepHours: null,
+      sleepQuality: null,
+      weightKg: null, // Optional!
+      updatedAt: '2026-12-19T12:00:00Z',
+    };
+    const warn = validateDailyCheckin(partialRecord);
+    assert.equal(warn.showRedWarning, true);
+    assert.equal(warn.isComplete, false);
+    assert.equal(warn.headlineSo, 'JADWALKAAGA MAANTA MA DHAMMAYSTIRNA');
+    assert.ok(warn.missingRequiredFields.some((f) => f.messageSo === 'Waxaad weli buuxin weyday xogta soo kabashada.'));
+    assert.ok(warn.missingRequiredFields.some((f) => f.fieldKey === 'sleep'));
+    // Optional weight must NEVER be listed as missing required
+    assert.equal(warn.missingRequiredFields.length, 2);
+
+    // Complete recovery & sleep (still leaving optional weightKg null!) -> red warning disappears automatically
+    const completeRecord: DailyCheckinRecord = {
+      ...partialRecord,
+      recoveryStatus: 'good',
+      sleepHours: 7.5,
+      weightKg: null,
+    };
+    const cleared = validateDailyCheckin(completeRecord);
+    assert.equal(cleared.isComplete, true);
+    assert.equal(cleared.showRedWarning, false);
+    assert.equal(cleared.missingRequiredFields.length, 0);
+  });
+
+  it('evaluates meal/water/workout reminders with Africa/Mogadishu defaults, quiet hours, and strict deduplication', () => {
+    const settings = buildDefaultReminderSettings(null, 'evening');
+    assert.equal(settings.timezone, DEFAULT_SOMALIA_TIMEZONE);
+    assert.equal(settings.meals.length, 3);
+    assert.equal(settings.workout.time, '18:00');
+
+    // Quiet hours (22:00 - 06:00) suppress notifications overnight
+    assert.equal(isTimeWithinQuietHours('23:15', settings.quietHours), true);
+    assert.equal(isTimeWithinQuietHours('04:30', settings.quietHours), true);
+    assert.equal(isTimeWithinQuietHours('08:00', settings.quietHours), false);
+
+    const suppressed = evaluateDueReminders(settings, {
+      dateIso: '2026-12-19',
+      currentHhmm: '23:00',
+      waterDoneMl: 500,
+      waterTargetMl: 2500,
+      mealsCompleted: {},
+      workoutCompleted: false,
+      plannedWorkoutMin: 30,
+      sentKeys: {},
+    });
+    assert.equal(suppressed.length, 0);
+
+    // At 07:35 breakfast reminder fires once; second check with sentKeys prevents duplicates across reloads
+    const firstCheck = evaluateDueReminders(settings, {
+      dateIso: '2026-12-19',
+      currentHhmm: '07:35',
+      waterDoneMl: 0,
+      waterTargetMl: 2500,
+      mealsCompleted: { breakfast: false },
+      workoutCompleted: false,
+      plannedWorkoutMin: 30,
+      sentKeys: {},
+    });
+    assert.equal(firstCheck.length, 1);
+    assert.equal(firstCheck[0].category, 'meal');
+
+    const sentKeys = { [firstCheck[0].dedupKey]: '2026-12-19T07:35:00Z' };
+    const secondCheckAfterReload = evaluateDueReminders(settings, {
+      dateIso: '2026-12-19',
+      currentHhmm: '07:40',
+      waterDoneMl: 0,
+      waterTargetMl: 2500,
+      mealsCompleted: { breakfast: false },
+      workoutCompleted: false,
+      plannedWorkoutMin: 30,
+      sentKeys,
+    });
+    assert.equal(secondCheckAfterReload.length, 0);
+  });
+
+  it('merges offline/online trackers without overwriting newer data and aggregates honest customer progress', () => {
+    // Newer remote entry on Day 1 must NOT be overwritten by older offline local entry;
+    // Newer local entry on Day 2 MUST win over older remote entry!
+    const localMap = {
+      '1': { waterGlasses: 4, breakfast: true, updatedAt: '2026-12-19T08:00:00Z', pendingSync: true },
+      '2': { waterGlasses: 9, breakfast: true, lunch: true, workout: true, updatedAt: '2026-12-20T18:00:00Z', pendingSync: true },
+    };
+    const remoteMap = {
+      '1': { waterGlasses: 8, breakfast: true, lunch: true, updatedAt: '2026-12-19T15:00:00Z' },
+      '2': { waterGlasses: 3, breakfast: true, updatedAt: '2026-12-20T09:00:00Z' },
+    };
+
+    const { merged, hasPendingLocalChanges } = mergeDayTrackersSafely(localMap, remoteMap);
+    assert.equal(merged['1'].waterGlasses, 8);
+    assert.equal(merged['1'].lunch, true);
+    assert.equal(merged['2'].waterGlasses, 9);
+    assert.equal(merged['2'].workout, true);
+    assert.equal(hasPendingLocalChanges, true);
+
+    // Honest progress summary: empty trackers produce null percentages (no invented progress!)
+    const emptyProgress = computeCustomerProgressSummary({
+      startingWeightKg: null,
+      targetWeightKg: null,
+      waterTargetGlasses: 10,
+      plannedDailyKcal: 2000,
+      plannedDailyProteinG: 120,
+      allTrackers: {},
+    });
+    assert.equal(emptyProgress.loggedDaysCount, 0);
+    assert.equal(emptyProgress.mealAdherencePct, null);
+    assert.equal(emptyProgress.waterCompletionPct, null);
+    assert.equal(emptyProgress.workoutConsistencyPct, null);
+    assert.equal(emptyProgress.recoverySummary.hasSufficientData, false);
+
+    // Real recorded days produce accurate summary
+    const realProgress = computeCustomerProgressSummary({
+      startingWeightKg: 82,
+      targetWeightKg: 75,
+      waterTargetGlasses: 8,
+      plannedDailyKcal: 2000,
+      plannedDailyProteinG: 130,
+      startDateIso: '2026-12-18',
+      allTrackers: {
+        '1': {
+          breakfast: true,
+          lunch: true,
+          dinner: true,
+          waterGlasses: 8,
+          workout: true,
+          sleepHours: 7.5,
+          dailyCheckin: {
+            dateIso: '2026-12-18',
+            mealsChecked: true,
+            waterGlasses: 8,
+            waterLogged: true,
+            workoutStatus: 'completed',
+            energyLevel: 4,
+            fatigueLevel: 2,
+            sorenessLevel: 2,
+            recoveryStatus: 'good',
+            sleepHours: 7.5,
+            sleepQuality: 'good',
+            weightKg: 81.6,
+            updatedAt: '2026-12-18T20:00:00Z',
+          },
+        },
+        '2': {
+          breakfast: true,
+          lunch: true,
+          dinner: false,
+          waterGlasses: 6,
+          workout: false,
+          sleepHours: 7,
+          dailyCheckin: {
+            dateIso: '2026-12-19',
+            mealsChecked: true,
+            waterGlasses: 6,
+            waterLogged: true,
+            workoutStatus: 'rest_day',
+            energyLevel: 3,
+            fatigueLevel: 3,
+            sorenessLevel: 2,
+            recoveryStatus: 'moderate',
+            sleepHours: 7,
+            sleepQuality: 'fair',
+            weightKg: 81.2,
+            updatedAt: '2026-12-19T20:00:00Z',
+          },
+        },
+      },
+    });
+    assert.equal(realProgress.loggedDaysCount, 2);
+    assert.equal(realProgress.startingWeightKg, 82);
+    assert.equal(realProgress.currentWeightKg, 81.2);
+    assert.equal(realProgress.weightChangeKg, -0.8);
+    assert.equal(realProgress.waterDaysMet, 1);
+    assert.equal(realProgress.workoutsCompleted, 1);
+    assert.equal(realProgress.recoverySummary.hasSufficientData, true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 13. DASHBOARD HERO BANNER & MONDAY-SUNDAY WEEKLY PROGRESS VERIFICATION
+// ---------------------------------------------------------------------------
+
+describe('Dashboard Dynamic Hero Banner & Weekly Progress (Real Data Only)', () => {
+  const sampleMealSnapshot = buildSyncedMealPlanFromCatalog(
+    {
+      selectionMode: 'my_food_choice',
+      frequency: 3,
+      dinnerPreference: 'light',
+      allergies: [],
+      intolerances: [],
+      selectedItems: [
+        { key: 'recipe:canjeero_whole_wheat_ukun', kind: 'recipe', id: 'canjeero_whole_wheat_ukun', slot: 'breakfast' },
+        { key: 'food:bariis_basmati_cooked', kind: 'food', id: 'bariis_basmati_cooked', slot: 'lunch', grams: 220 },
+      ],
+    },
+    { targetCalories: 2000, proteinGrams: 130, carbsGrams: 220, fatGrams: 60 },
+  );
+
+  const sampleAdaptedWorkout = adaptDailyWorkoutForCustomer({
+    energyLevel: 4,
+    fatigueLevel: 2,
+    sorenessLevel: 2,
+    recoveryStatus: 'good',
+    sleepHours: 7.5,
+    sleepQuality: 'good',
+    previousDifficulty: 'just_right',
+    missedPreviousSession: false,
+    concerningSymptoms: false,
+    hasMissingCriticalHealthInfo: false,
+    baseDurationMin: 30,
+    baseExercises: [
+      { id: 'sq', name: 'Squat', sets: 3, reps: '12', restSec: 60, poseKey: 'squat' },
+    ],
+  });
+
+  it('selects context-accurate, day-stable hero photography, respects home/outdoor vs gym, and falls back gracefully when assets are missing', () => {
+    // 1. Verify all 8 hero photographs exist physically in public/assets/hero/
+    for (const asset of Object.values(HERO_BANNER_ASSETS)) {
+      const diskPath = path.resolve(process.cwd(), 'public', asset.url.replace(/^\//, ''));
+      assert.ok(fs.existsSync(diskPath), `Expected hero photo asset to exist on disk: ${diskPath}`);
+    }
+
+    // 2. Food-focused day selects Somali food photo, prioritizes "Fur Qorshaha Maanta", and is deterministic on refresh
+    const foodRun1 = resolveDashboardHeroContext({
+      todayDateIso: '2026-12-19',
+      customerFullName: 'Axmed Nuur',
+      planStartDateIso: '2026-12-06',
+      activePlanTotalDays: 90,
+      mealSnapshot: sampleMealSnapshot,
+      todayTracker: {},
+      workoutLocation: 'home',
+      isRestDayToday: true,
+      adaptedWorkout: sampleAdaptedWorkout,
+      nextActivityKind: 'meal',
+    });
+    const foodRun2 = resolveDashboardHeroContext({
+      todayDateIso: '2026-12-19',
+      customerFullName: 'Axmed Nuur',
+      planStartDateIso: '2026-12-06',
+      activePlanTotalDays: 90,
+      mealSnapshot: sampleMealSnapshot,
+      todayTracker: {},
+      workoutLocation: 'home',
+      isRestDayToday: true,
+      adaptedWorkout: sampleAdaptedWorkout,
+      nextActivityKind: 'meal',
+    });
+
+    assert.equal(foodRun1.focus, 'food');
+    assert.equal(foodRun1.imageId, foodRun2.imageId);
+    assert.equal(foodRun1.imageUrl, foodRun2.imageUrl);
+    assert.ok(foodRun1.imageId.startsWith('somali-'));
+    assert.equal(foodRun1.primaryAction.labelSo, 'Fur Qorshaha Maanta');
+    assert.equal(foodRun1.firstName, 'Axmed');
+    assert.equal(foodRun1.dayNumber, 14);
+    assert.equal(foodRun1.dayCounterLabelSo, 'Maalinta 14 / 90');
+
+    // 3. Home-based customer on workout focus NEVER gets gym photo
+    const homeWorkoutHero = resolveDashboardHeroContext({
+      todayDateIso: '2026-12-19',
+      customerFullName: 'Fartuun Cali',
+      planStartDateIso: '2026-12-10',
+      activePlanTotalDays: 30,
+      mealSnapshot: sampleMealSnapshot,
+      todayTracker: { breakfast: true, lunch: true },
+      workoutLocation: 'guri (home)',
+      isRestDayToday: false,
+      adaptedWorkout: sampleAdaptedWorkout,
+      nextActivityKind: 'workout',
+    });
+    assert.equal(homeWorkoutHero.focus, 'workout');
+    assert.equal(homeWorkoutHero.imageId, 'home-workout');
+    assert.equal(homeWorkoutHero.primaryAction.labelSo, 'Bilow Jimicsiga');
+    // Respects actual 30-day plan instead of assuming 90 days!
+    assert.equal(homeWorkoutHero.dayCounterLabelSo, 'Maalinta 10 / 30');
+
+    // 4. Outdoor-based customer gets outdoor photo, Gym customer gets gym photo
+    const outdoorHero = resolveDashboardHeroContext({
+      todayDateIso: '2026-12-19',
+      mealSnapshot: sampleMealSnapshot,
+      todayTracker: { breakfast: true, lunch: true },
+      workoutLocation: 'outdoor walking',
+      isRestDayToday: false,
+      adaptedWorkout: sampleAdaptedWorkout,
+      nextActivityKind: 'workout',
+    });
+    assert.equal(outdoorHero.imageId, 'outdoor-workout');
+
+    const gymHero = resolveDashboardHeroContext({
+      todayDateIso: '2026-12-19',
+      mealSnapshot: sampleMealSnapshot,
+      todayTracker: { breakfast: true, lunch: true },
+      workoutLocation: 'gym',
+      isRestDayToday: false,
+      adaptedWorkout: sampleAdaptedWorkout,
+      nextActivityKind: 'workout',
+    });
+    assert.equal(gymHero.imageId, 'gym-workout');
+
+    // 5. Unlinked user without active plan duration NEVER shows "/ 90"
+    const unlinkedHero = resolveDashboardHeroContext({
+      todayDateIso: '2026-12-19',
+      activePlanTotalDays: null,
+      mealSnapshot: sampleMealSnapshot,
+      todayTracker: {},
+      adaptedWorkout: sampleAdaptedWorkout,
+    });
+    assert.equal(unlinkedHero.planTotalDays, null);
+    assert.ok(!unlinkedHero.dayCounterLabelSo.includes('/ 90'));
+
+    // 6. Missing asset triggers graceful gradient fallback instead of broken URL
+    const missingAssetHero = resolveDashboardHeroContext({
+      todayDateIso: '2026-12-19',
+      mealSnapshot: sampleMealSnapshot,
+      todayTracker: {},
+      adaptedWorkout: sampleAdaptedWorkout,
+      availableAssetIds: [],
+    });
+    assert.equal(missingAssetHero.imageId, 'gradient-fallback');
+    assert.equal(missingAssetHero.imageUrl, null);
+    assert.ok(missingAssetHero.fallbackGradientClass.includes('bg-gradient-to-br'));
+
+    // 7. High fatigue triggers gentle Somali message & greeting varies across days
+    const tiredHero = resolveDashboardHeroContext({
+      todayDateIso: '2026-12-20',
+      customerFullName: 'Axmed Nuur',
+      mealSnapshot: sampleMealSnapshot,
+      todayTracker: {
+        dailyCheckin: {
+          dateIso: '2026-12-20',
+          mealsChecked: true,
+          waterGlasses: 4,
+          waterLogged: true,
+          workoutStatus: 'pending',
+          energyLevel: 2,
+          fatigueLevel: 5,
+          sorenessLevel: 4,
+          recoveryStatus: 'poor',
+          sleepHours: 5,
+          sleepQuality: 'poor',
+          updatedAt: '2026-12-20T08:00:00Z',
+        },
+      },
+      adaptedWorkout: sampleAdaptedWorkout,
+    });
+    assert.equal(tiredHero.motivationalMessageSo, 'Haddii aad daalan tahay, maanta si deggan u soco.');
+    assert.notEqual(tiredHero.greetingSo, foodRun1.greetingSo);
+
+    // 8. Section banners resolve tailored photos for Maanta, Cuntada, Jimicsiga, Horumarkayga & Profile
+    assert.equal(
+      resolveSectionHeroImage({ section: 'maanta', todayDateIso: '2026-12-19' }).id,
+      'daily-wellness',
+    );
+    assert.ok(
+      resolveSectionHeroImage({ section: 'cuntada', todayDateIso: '2026-12-19', mealSnapshot: sampleMealSnapshot }).id.startsWith('somali-'),
+    );
+    assert.equal(
+      resolveSectionHeroImage({ section: 'jimicsiga', todayDateIso: '2026-12-19', workoutLocation: 'home' }).id,
+      'home-workout',
+    );
+    assert.equal(
+      resolveSectionHeroImage({ section: 'jimicsiga', todayDateIso: '2026-12-19', workoutLocation: 'gym' }).id,
+      'gym-workout',
+    );
+    assert.equal(
+      resolveSectionHeroImage({ section: 'horumarkayga', todayDateIso: '2026-12-19' }).id,
+      'progress-journey',
+    );
+    assert.equal(
+      resolveSectionHeroImage({ section: 'profile', todayDateIso: '2026-12-19' }).id,
+      'profile-wellness',
+    );
+  });
+
+  it('computes accurate Monday-to-Sunday weekly progress using only real saved data, excludes rest days & future days from misses, and supports previous week navigation', () => {
+    // Today is Saturday 2026-12-19 -> Monday is 2026-12-14, Sunday (future) is 2026-12-20
+    const emptyWeek = computeWeeklyProgressSummary({
+      todayDateIso: '2026-12-19',
+      weekOffset: 0,
+      weeklyWorkoutFrequency: 4, // Mon, Tue, Thu, Fri training; Wed, Sat, Sun rest
+      plannedMealsPerDay: 3,
+      waterTargetGlasses: 8,
+      plannedDailyKcal: 2000,
+      allTrackers: {},
+    });
+
+    assert.equal(emptyWeek.weekStartIso, '2026-12-14');
+    assert.equal(emptyWeek.weekEndIso, '2026-12-20');
+    assert.equal(emptyWeek.days.length, 7);
+    assert.equal(emptyWeek.days[0].fullLabelSo, 'Isniin');
+    assert.equal(emptyWeek.days[6].fullLabelSo, 'Axad');
+    assert.equal(emptyWeek.hasAnyWeekData, false);
+    assert.equal(emptyWeek.mealsCard.avgAdherencePct, null);
+    assert.equal(emptyWeek.waterCard.avgDailyMl, null);
+    assert.equal(emptyWeek.weightCard.latestWeightKg, null);
+    assert.equal(emptyWeek.weightCard.changeKg, null);
+    // Unrecorded past Monday MUST be 'no_data' (grey), NOT 'incomplete' (red failure)
+    assert.equal(emptyWeek.days[0].indicators.meals, 'no_data');
+    assert.equal(emptyWeek.days[0].indicators.checkin, 'no_data');
+    // Future Sunday MUST be 'future', NOT failed
+    assert.equal(emptyWeek.days[6].isFuture, true);
+    assert.equal(emptyWeek.days[6].indicators.meals, 'future');
+    assert.equal(emptyWeek.days[6].chartScorePct, null);
+    // Rest day Wednesday (index 2) MUST be 'rest'
+    assert.equal(emptyWeek.days[2].isRestDay, true);
+    assert.equal(emptyWeek.days[2].workoutStatus, 'rest');
+
+    // Now test with real saved records across current week AND previous week
+    const trackers: Record<string, any> = {
+      '1': {
+        dateIso: '2026-12-10', // Previous week Thursday
+        breakfast: true,
+        lunch: true,
+        dinner: true,
+        waterGlasses: 8,
+        workout: true,
+        sleepHours: 7.5,
+      },
+      '5': {
+        dateIso: '2026-12-14', // Mon (planned workout -> completed)
+        breakfast: true,
+        lunch: true,
+        dinner: true,
+        waterGlasses: 8,
+        workout: true,
+        sleepHours: 8,
+        dailyCheckin: {
+          dateIso: '2026-12-14',
+          mealsChecked: true,
+          waterGlasses: 8,
+          waterLogged: true,
+          workoutStatus: 'completed',
+          energyLevel: 4,
+          fatigueLevel: 2,
+          sorenessLevel: 2,
+          recoveryStatus: 'good',
+          sleepHours: 8,
+          sleepQuality: 'good',
+          weightKg: 82.0,
+          updatedAt: '2026-12-14T20:00:00Z',
+        },
+      },
+      '6': {
+        dateIso: '2026-12-15', // Tue (planned workout -> completed, poor recovery)
+        breakfast: true,
+        lunch: true,
+        dinner: false,
+        waterGlasses: 6,
+        workout: true,
+        sleepHours: 5.5,
+        dailyCheckin: {
+          dateIso: '2026-12-15',
+          mealsChecked: true,
+          waterGlasses: 6,
+          waterLogged: true,
+          workoutStatus: 'completed',
+          energyLevel: 2,
+          fatigueLevel: 4,
+          sorenessLevel: 4,
+          recoveryStatus: 'poor',
+          sleepHours: 5.5,
+          sleepQuality: 'poor',
+          weightKg: 81.4,
+          updatedAt: '2026-12-15T20:00:00Z',
+        },
+      },
+      '7': {
+        dateIso: '2026-12-16', // Wed (scheduled REST day!)
+        breakfast: true,
+        lunch: true,
+        dinner: true,
+        waterGlasses: 9,
+        workout: false,
+        sleepHours: 7.5,
+        dailyCheckin: {
+          dateIso: '2026-12-16',
+          mealsChecked: true,
+          waterGlasses: 9,
+          waterLogged: true,
+          workoutStatus: 'rest_day',
+          energyLevel: 4,
+          fatigueLevel: 2,
+          sorenessLevel: 1,
+          recoveryStatus: 'good',
+          sleepHours: 7.5,
+          sleepQuality: 'good',
+          updatedAt: '2026-12-16T20:00:00Z',
+        },
+      },
+      '8': {
+        dateIso: '2026-12-17', // Thu (planned workout -> completed)
+        breakfast: true,
+        lunch: true,
+        dinner: true,
+        waterGlasses: 8,
+        workout: true,
+        sleepHours: 7,
+        dailyCheckin: {
+          dateIso: '2026-12-17',
+          mealsChecked: true,
+          waterGlasses: 8,
+          waterLogged: true,
+          workoutStatus: 'completed',
+          energyLevel: 4,
+          fatigueLevel: 2,
+          sorenessLevel: 2,
+          recoveryStatus: 'good',
+          sleepHours: 7,
+          sleepQuality: 'good',
+          updatedAt: '2026-12-17T20:00:00Z',
+        },
+      },
+    };
+
+    const currentWeek = computeWeeklyProgressSummary({
+      todayDateIso: '2026-12-19',
+      weekOffset: 0,
+      planStartDateIso: '2026-12-10',
+      weeklyWorkoutFrequency: 4, // Mon, Tue, Thu, Fri = 4 planned sessions; Wed & Sat = rest; Sun = future
+      plannedMealsPerDay: 3,
+      waterTargetGlasses: 8,
+      plannedDailyKcal: 2000,
+      allTrackers: trackers,
+    });
+
+    assert.equal(currentWeek.hasAnyWeekData, true);
+    assert.equal(currentWeek.recordedDaysCount, 4);
+    assert.equal(currentWeek.canGoPrevWeek, true);
+    assert.equal(currentWeek.canGoNextWeek, false);
+    // 4 planned workouts (Mon, Tue, Thu, Fri) — Wed & Sat rest days NOT counted as missed!
+    assert.equal(currentWeek.workoutCard.plannedSessions, 4);
+    assert.equal(currentWeek.workoutCard.completedSessions, 3);
+    assert.equal(currentWeek.workoutCard.restDays, 2);
+    assert.equal(currentWeek.workoutCard.consistencyPct, 75);
+    assert.equal(
+      currentWeek.summarySentenceSo,
+      'Toddobaadkan waxaad dhammaystirtay 3 ka mid ah 4 jimicsi oo laguu qorsheeyey.',
+    );
+
+    // Weight card computes actual change from real 2 records (82.0 -> 81.4 = -0.6)
+    assert.equal(currentWeek.weightCard.startingWeightKg, 82.0);
+    assert.equal(currentWeek.weightCard.latestWeightKg, 81.4);
+    assert.equal(currentWeek.weightCard.changeKg, -0.6);
+
+    // Recovery highlights Tuesday's poor recovery honestly
+    assert.equal(currentWeek.recoveryCard.goodDays, 3);
+    assert.equal(currentWeek.recoveryCard.poorDays, 1);
+    assert.equal(currentWeek.recoveryCard.poorRecoveryDays.length, 1);
+    assert.equal(currentWeek.recoveryCard.poorRecoveryDays[0].dateIso, '2026-12-15');
+
+    // Tapping a day (e.g., Wed 2026-12-16) returns exact day data & marks check-in complete on rest day
+    const wed = currentWeek.days[2];
+    assert.equal(wed.dateIso, '2026-12-16');
+    assert.equal(wed.workoutStatus, 'rest');
+    assert.equal(wed.indicators.checkin, 'completed');
+    assert.equal(wed.waterGlasses, 9);
+
+    // Navigating to previous week resolves Mon 2026-12-07 .. Sun 2026-12-13 and picks up 2026-12-10
+    const prevWeek = computeWeeklyProgressSummary({
+      todayDateIso: '2026-12-19',
+      weekOffset: -1,
+      planStartDateIso: '2026-12-10',
+      weeklyWorkoutFrequency: 4,
+      plannedMealsPerDay: 3,
+      waterTargetGlasses: 8,
+      plannedDailyKcal: 2000,
+      allTrackers: trackers,
+    });
+    assert.equal(prevWeek.weekStartIso, '2026-12-07');
+    assert.equal(prevWeek.weekEndIso, '2026-12-13');
+    assert.equal(prevWeek.canGoNextWeek, true);
+    assert.equal(prevWeek.recordedDaysCount, 1);
+    assert.equal(prevWeek.days[3].dateIso, '2026-12-10');
+    assert.equal(prevWeek.days[3].workoutStatus, 'completed');
+  });
+
+  it('preserves original Home landing page, Onboarding questions, and untouched Book routing while keeping Smart Daily App accessible', () => {
+    const empty: EntryLocationParams = {
+      pass: '',
+      passToken: '',
+      start: false,
+      quiz: false,
+      home: false,
+      classic: false,
+      app: false,
+      ref: '',
+    };
+
+    // 1. New visitor without an unlocked book lands directly on the original Home page
+    assert.equal(resolveInitialClassicMode(empty, false), 'home');
+    assert.equal(
+      buildClassicIframeSrc('home', empty),
+      '/assets/aistudio/gemini-code-1796374329003_5455ff16.html?home=1',
+    );
+
+    // 2. Explicit ?home=1 ALWAYS opens Home (never hijacked to ?start=1)
+    assert.equal(resolveInitialClassicMode({ ...empty, home: true }, true), 'home');
+    assert.equal(
+      buildClassicIframeSrc('home', { ...empty, home: true }),
+      '/assets/aistudio/gemini-code-1796374329003_5455ff16.html?home=1',
+    );
+
+    // 3. Explicit ?start=1 and ?quiz=1 open the original Onboarding / Quiz questions
+    assert.equal(resolveInitialClassicMode({ ...empty, start: true }, true), 'onboarding');
+    assert.equal(
+      buildClassicIframeSrc('onboarding', { ...empty, start: true }),
+      '/assets/aistudio/gemini-code-1796374329003_5455ff16.html?start=1',
+    );
+    assert.equal(resolveInitialClassicMode({ ...empty, quiz: true }, false), 'onboarding');
+    assert.equal(
+      buildClassicIframeSrc('onboarding', { ...empty, quiz: true }),
+      '/assets/aistudio/gemini-code-1796374329003_5455ff16.html?quiz=1',
+    );
+
+    // 4. Returning customer with an unlocked book lands in the Smart Daily App; explicit ?app=1 opens Smart Daily App
+    assert.equal(resolveInitialClassicMode(empty, true), 'none');
+    assert.equal(resolveInitialClassicMode({ ...empty, app: true }, false), 'none');
+
+    // 5. Opening the classic Book preserves the untouched Book HTML & pass token without leaking home=1/start=1
+    assert.equal(resolveInitialClassicMode({ ...empty, pass: 'FP-TEST-123' }, true), 'book');
+    assert.equal(
+      buildClassicIframeSrc('book', { pass: 'FP-TEST-123', passToken: 'tok123', quiz: true, ref: 'ali' }),
+      '/assets/aistudio/gemini-code-1796374329003_5455ff16.html?pass=FP-TEST-123&ref=ali#t=tok123',
+    );
+    assert.equal(
+      buildClassicIframeSrc('book', { pass: '', passToken: '', quiz: false, ref: '' }),
+      '/assets/aistudio/gemini-code-1796374329003_5455ff16.html',
+    );
+  });
+});
+
+
+
 
 
