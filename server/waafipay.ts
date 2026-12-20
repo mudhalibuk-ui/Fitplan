@@ -48,6 +48,8 @@ export interface WaafiPayEnvSource {
   WAAFIPAY_API_USER_ID?: string;
   WAAFIPAY_API_KEY?: string;
   WAAFIPAY_TIMEOUT_MS?: string;
+  WAAFIPAY_TEST_ONLY?: string;
+  WAAFIPAY_TEST_PHONE?: string;
 }
 
 export interface WaafiPayPublicConfigSummary {
@@ -169,6 +171,161 @@ export function describeWaafiPayConfig(config: WaafiPayConfigResult): WaafiPayPu
     endpoint: config.endpoint,
     timeoutMs: config.timeoutMs,
   };
+}
+
+export interface WaafiPayTestModeStatus {
+  /** True only when WAAFIPAY_ENV=production and WAAFIPAY_TEST_ONLY is enabled (or unrecognized/fail-closed). */
+  active: boolean;
+  /** False when active=true and WAAFIPAY_TEST_PHONE is missing/invalid or flag is malformed (fail closed). */
+  valid: boolean;
+  /** Canonical normalized Somali EVC phone (252XXXXXXXXX). Never expose to clients, public config, or logs. */
+  allowedPhoneNormalized: string | null;
+  reasonCode: null | 'invalid_test_only_flag' | 'missing_test_phone' | 'invalid_test_phone';
+}
+
+export type WaafiPayTestAccessResult =
+  | { allowed: true }
+  | {
+      allowed: false;
+      httpStatus: 403 | 503;
+      reasonCode: 'restricted_test_mode' | 'test_mode_not_configured';
+      messageSo: string;
+      messageEn: string;
+    };
+
+/**
+ * Resolves temporary single-phone production test mode strictly from server environment variables.
+ * Only restricts when WAAFIPAY_ENV=production. Fails closed if enabled with a missing/invalid phone
+ * or an unrecognized non-empty WAAFIPAY_TEST_ONLY value.
+ */
+export function resolveWaafiPayTestMode(
+  config: Pick<WaafiPayConfigResult, 'env'> | WaafiPayEnvironment | null,
+  envSource: WaafiPayEnvSource = process.env,
+): WaafiPayTestModeStatus {
+  const effectiveEnv =
+    typeof config === 'string'
+      ? config
+      : config && typeof config === 'object'
+        ? config.env
+        : String(envSource.WAAFIPAY_ENV ?? '').trim().toLowerCase() === 'production'
+          ? 'production'
+          : null;
+
+  if (effectiveEnv !== 'production') {
+    return {
+      active: false,
+      valid: true,
+      allowedPhoneNormalized: null,
+      reasonCode: null,
+    };
+  }
+
+  const rawFlag = String(envSource.WAAFIPAY_TEST_ONLY ?? '').trim().toLowerCase();
+  if (!rawFlag || rawFlag === 'false') {
+    return {
+      active: false,
+      valid: true,
+      allowedPhoneNormalized: null,
+      reasonCode: null,
+    };
+  }
+
+  if (rawFlag !== 'true') {
+    return {
+      active: true,
+      valid: false,
+      allowedPhoneNormalized: null,
+      reasonCode: 'invalid_test_only_flag',
+    };
+  }
+
+  const rawPhone = String(envSource.WAAFIPAY_TEST_PHONE ?? '').trim();
+  if (!rawPhone) {
+    return {
+      active: true,
+      valid: false,
+      allowedPhoneNormalized: null,
+      reasonCode: 'missing_test_phone',
+    };
+  }
+
+  const phoneCheck = normalizeSomaliEvcPhone(rawPhone);
+  if (!phoneCheck.valid) {
+    return {
+      active: true,
+      valid: false,
+      allowedPhoneNormalized: null,
+      reasonCode: 'invalid_test_phone',
+    };
+  }
+
+  return {
+    active: true,
+    valid: true,
+    allowedPhoneNormalized: phoneCheck.normalized,
+    reasonCode: null,
+  };
+}
+
+function timingSafeNormalizedEqual(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+/**
+ * Checks whether a customer phone is allowed under active production test mode.
+ * Never reveals WAAFIPAY_TEST_PHONE in any response or error message.
+ */
+export function checkWaafiPayTestPhoneAccess(
+  testMode: WaafiPayTestModeStatus,
+  customerPhone: unknown,
+): WaafiPayTestAccessResult {
+  if (!testMode.active) {
+    return { allowed: true };
+  }
+  if (!testMode.valid || !testMode.allowedPhoneNormalized) {
+    return {
+      allowed: false,
+      httpStatus: 503,
+      reasonCode: 'test_mode_not_configured',
+      messageSo:
+        'Adeegga tooska ah ee EVC Plus wuxuu ku jiraa tijaabo xaddidan, balse weli si buuxda looma diyaarin. Fadlan isticmaal habka Manual Payment.',
+      messageEn: 'WaafiPay production test mode is enabled without a valid allowed test phone; failing closed.',
+    };
+  }
+
+  const normalizedCustomer = normalizeSomaliEvcPhone(customerPhone);
+  if (!normalizedCustomer.valid || !timingSafeNormalizedEqual(normalizedCustomer.normalized, testMode.allowedPhoneNormalized)) {
+    return {
+      allowed: false,
+      httpStatus: 403,
+      reasonCode: 'restricted_test_mode',
+      messageSo:
+        'Adeegga tooska ah ee EVC Plus wuxuu hadda ku jiraa tijaabo xaddidan oo maamulku wado. Fadlan isticmaal habka Manual Payment.',
+      messageEn: 'Direct EVC Plus checkout is currently undergoing restricted testing. Please use Manual Payment.',
+    };
+  }
+
+  return { allowed: true };
+}
+
+/**
+ * Returns secret strings (including raw/normalized/local test phone variants) that must be stripped from logs.
+ */
+export function collectWaafiPayTestPhoneRedactionValues(envSource: WaafiPayEnvSource = process.env): string[] {
+  const raw = String(envSource.WAAFIPAY_TEST_PHONE ?? '').trim();
+  if (!raw) return [];
+  const out = new Set<string>([raw]);
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length >= 7) out.add(digits);
+  const norm = normalizeSomaliEvcPhone(raw);
+  if (norm.valid) {
+    out.add(norm.normalized);
+    out.add(norm.localNumber);
+    out.add(norm.normalized.slice(3));
+  }
+  return Array.from(out);
 }
 
 export interface EvcPhoneValidResult {
@@ -797,6 +954,8 @@ export interface ExecuteWaafiPayPurchaseOptions {
   input: WaafiPayPurchaseInput;
   /** Optional dependency injection strictly for isolated unit testing with mocked fetch. */
   fetchImpl?: typeof globalThis.fetch;
+  /** Optional env source for evaluating WAAFIPAY_TEST_ONLY / WAAFIPAY_TEST_PHONE defense-in-depth. */
+  envSource?: WaafiPayEnvSource;
 }
 
 export type WaafiPayExecutionResult =
@@ -811,7 +970,14 @@ export type WaafiPayExecutionResult =
     }
   | {
       ok: false;
-      outcome: 'INVALID_CONFIG' | 'INVALID_ENDPOINT' | 'INVALID_INPUT' | 'TIMEOUT' | 'NETWORK_ERROR' | 'INVALID_JSON';
+      outcome:
+        | 'INVALID_CONFIG'
+        | 'INVALID_ENDPOINT'
+        | 'INVALID_INPUT'
+        | 'RESTRICTED_TEST_MODE'
+        | 'TIMEOUT'
+        | 'NETWORK_ERROR'
+        | 'INVALID_JSON';
       env: WaafiPayEnvironment | null;
       referenceId: string;
       requestId: string;
@@ -843,7 +1009,13 @@ export async function executeWaafiPayPurchase(
     };
   }
 
-  const secrets = [config.apiKey, config.apiUserId, config.merchantUid];
+  const envSource = options.envSource ?? process.env;
+  const secrets = [
+    config.apiKey,
+    config.apiUserId,
+    config.merchantUid,
+    ...collectWaafiPayTestPhoneRedactionValues(envSource),
+  ];
   if (!isSafeWaafiPayEndpoint(config.endpoint) || config.endpoint !== WAAFIPAY_ENDPOINTS[config.env]) {
     return {
       ok: false,
@@ -869,6 +1041,24 @@ export async function executeWaafiPayPurchase(
       messageEn: built.messageEn,
       safeErrorDetail: built.reasonCode,
     };
+  }
+
+  // Defense-in-depth: never allow a production purchase request to leave the server if restricted test mode denies it
+  if (config.env === 'production') {
+    const testMode = resolveWaafiPayTestMode(config, envSource);
+    const testAccess = checkWaafiPayTestPhoneAccess(testMode, built.normalizedPhone);
+    if (!testAccess.allowed) {
+      return {
+        ok: false,
+        outcome: 'RESTRICTED_TEST_MODE',
+        env: config.env,
+        referenceId: built.referenceId,
+        requestId: built.requestId,
+        messageSo: testAccess.messageSo,
+        messageEn: testAccess.messageEn,
+        safeErrorDetail: testAccess.reasonCode,
+      };
+    }
   }
 
   const fetchFn = options.fetchImpl ?? globalThis.fetch;

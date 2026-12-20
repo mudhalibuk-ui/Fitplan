@@ -346,6 +346,7 @@
       pendingRejectionReason: '',
       showRefLookup: false,
       acceptedTerms: false,
+      acceptedTestOnlyGate: false,
       activeInfoModal: '',
       hormuudConfig: {
         apiEndpoint: '/api/payments/hormuud/evc-pay',
@@ -359,6 +360,7 @@
         supportWhatsappConfigured: false,
         supportHours: 'Sabti – Khamiis · 08:00 AM – 09:00 PM',
         evcApiConfigured: false,
+        waafipayTestOnly: false,
         currency: 'USD'
       },
       passInfo: null,
@@ -7297,7 +7299,9 @@
             </div>
 
             <p class="text-xs sm:text-sm text-offWhite/85 mb-3.5 leading-relaxed">
-              ${state.hormuudConfig.evcApiConfigured
+              ${state.hormuudConfig.evcApiConfigured && state.hormuudConfig.waafipayTestOnly
+                ? `Bixi <strong>$${activePlan.priceUsd} (hal mar oo keliya)</strong> xirmada <strong>${activePlan.label}</strong> adigoo adeegsanaya <strong>Manual Payment</strong> (EVC Plus / eDahab / Premier Wallet) — adeegga tooska ah ee EVC Plus API wuxuu hadda ku jiraa <strong>tijaabo xaddidan</strong>.`
+                : state.hormuudConfig.evcApiConfigured
                 ? `Bixi <strong>$${activePlan.priceUsd} (hal mar oo keliya)</strong> xirmada <strong>${activePlan.label}</strong> adigoo adeegsanaya <strong>Manual Payment</strong> (EVC / eDahab / Premier) ama <strong>Hormuud EVC API</strong>.`
                 : `Bixi <strong>$${activePlan.priceUsd} (hal mar oo keliya)</strong> xirmada <strong>${activePlan.label}</strong> adigoo adeegsanaya <strong>Manual Payment</strong> (EVC Plus / eDahab / Premier Wallet) — lacag-bixinta tooska ah (API) dhowaan ayay furmaysaa.`}
             </p>
@@ -7307,13 +7311,13 @@
                 class="pay-method-btn p-3.5 sm:p-3 rounded-xl border-2 text-left transition ${state.paymentMethod === 'manual' ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
                 <div class="flex items-center justify-between gap-1">
                   <span class="text-xs font-extrabold text-emeraldBrand">Manual Admin Verification</span>
-                  <span class="text-[10px] font-extrabold text-emeraldBrand">${!state.hormuudConfig.evcApiConfigured ? 'Diyaar Hadda' : 'Toos'}</span>
+                  <span class="text-[10px] font-extrabold text-emeraldBrand">${!state.hormuudConfig.evcApiConfigured || state.hormuudConfig.waafipayTestOnly ? 'Diyaar Hadda' : 'Toos'}</span>
                 </div>
                 <div class="text-[11px] text-offWhite/75 mt-0.5">U dir EVC/eDahab/Premier · Maamulku wuu xaqiijiyaa</div>
               </button>
               <button type="button" data-pay-method="evc_plus"
                 class="pay-method-btn p-3.5 sm:p-3 rounded-xl border-2 text-left transition ${
-                  !state.hormuudConfig.evcApiConfigured
+                  !state.hormuudConfig.evcApiConfigured || state.hormuudConfig.waafipayTestOnly
                     ? (state.paymentMethod === 'evc_plus' ? 'bg-amberBrand/10 border-amberBrand/60 text-offWhite/85' : 'bg-navy/70 border-offWhite/10 text-offWhite/60')
                     : (state.paymentMethod === 'evc_plus' ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75')
                 }">
@@ -7321,12 +7325,16 @@
                   <span class="text-xs font-extrabold text-amberBrand">EVC Plus API (Auto Gateway)</span>
                   ${!state.hormuudConfig.evcApiConfigured
                     ? '<span class="text-[10px] font-extrabold text-amberBrand whitespace-nowrap">Coming Soon</span>'
-                    : ''}
+                    : state.hormuudConfig.waafipayTestOnly
+                      ? '<span class="text-[10px] font-extrabold text-amberBrand whitespace-nowrap">Tijaabo Xaddidan</span>'
+                      : ''}
                 </div>
                 <div class="text-[11px] text-offWhite/70 mt-0.5">
                   ${!state.hormuudConfig.evcApiConfigured
                     ? 'Shaqo ayaa ka socota · Ku bixi Manual'
-                    : `Xaqiijin toos ah ($${activePlan.priceUsd})`}
+                    : state.hormuudConfig.waafipayTestOnly
+                      ? 'Keliya tijaabo xaddidan · Ku bixi Manual'
+                      : `Xaqiijin toos ah ($${activePlan.priceUsd})`}
                 </div>
               </button>
             </div>
@@ -7441,29 +7449,53 @@
               </div>
             ` : `
               <div class="bg-navy border border-amberBrand/40 rounded-xl p-4 mb-3.5 text-xs space-y-2.5">
-                <div class="flex items-center justify-between gap-2 pb-2 border-b border-offWhite/10">
-                  <div>
-                    <div class="text-[11px] text-offWhite/65">Hormuud EVC Plus API (${escapeHtmlText(state.hormuudConfig.merchantName || 'FitPlan')})</div>
-                    <div id="evcNumberText" class="text-sm font-extrabold text-emeraldBrand tracking-wide">${escapeAttr(state.hormuudConfig.merchantCode || '0615000101')}</div>
+                ${state.hormuudConfig.waafipayTestOnly ? `
+                  <div class="p-3 rounded-xl bg-amberBrand/15 border border-amberBrand/50 space-y-2">
+                    <div class="text-xs font-extrabold text-amberBrand">
+                      EVC Plus API — Tijaabo Xaddidan (Restricted Testing)
+                    </div>
+                    <p class="text-[11px] text-offWhite/85 leading-relaxed">
+                      Lacag-bixinta tooska ah ee EVC Plus waxay hadda ku jirtaa tijaabo xaddidan oo maamulku wado. Macaamiisha kale fadlan ku bixi <strong class="text-emeraldBrand">Manual Payment</strong> si buuggaagu degdeg kuugu furmo (1–5 daqiiqo).
+                    </p>
+                    <button type="button" id="btnSwitchToManualPay"
+                      class="w-full min-h-[42px] py-2.5 px-4 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-xs transition shadow-lg">
+                      Ku Bixi Manual Payment Hadda ($${activePlan.priceUsd}) →
+                    </button>
+                    <label class="flex items-start gap-2 pt-1 cursor-pointer select-none border-t border-amberBrand/25">
+                      <input type="checkbox" id="testOnlyGateCheckbox" ${state.acceptedTestOnlyGate ? 'checked' : ''}
+                        class="mt-0.5 w-4 h-4 rounded accent-amberBrand shrink-0 cursor-pointer" />
+                      <span class="text-[11px] text-offWhite/80 leading-snug">
+                        Waxaan ahay tijaabiyaha rasmiga ah ee loo fasaxay tijaabadan xaddidan ee EVC Plus.
+                      </span>
+                    </label>
                   </div>
-                  <button type="button" id="btnCopyEvc" class="px-3 py-1.5 rounded-lg bg-emeraldBrand/20 border border-emeraldBrand text-emeraldBrand font-bold text-[11px] hover:bg-emeraldBrand hover:text-navy transition">
-                    Koobiyee
-                  </button>
-                </div>
-                <div id="evcCopyNotice" class="hidden text-[11px] font-bold text-emeraldBrand"></div>
+                ` : ''}
 
-                <div class="space-y-2">
-                  <div class="text-[11px] font-bold text-amberBrand">Geli Lambarkaaga EVC Plus ($${activePlan.priceUsd}.00 • ${activePlan.label})</div>
-                  <input type="text" id="evcPhoneInput" placeholder="Geli lambarkaaga EVC Plus (Tusaale: 252615000000)" value="${escapeAttr(state.customerPhone)}"
-                    class="w-full bg-navyLight border border-offWhite/15 rounded-lg px-3 py-2.5 text-xs text-offWhite font-semibold outline-none focus:border-emeraldBrand" />
-                  <div id="errorBanner" class="hidden p-2.5 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs"></div>
-                  <button type="button" id="btnSendHormuudApi" class="w-full py-3.5 px-4 rounded-xl bg-amberBrand hover:bg-amber-400 text-navy font-extrabold text-sm transition shadow-lg">
-                    Dir Codsiga EVC API ($${activePlan.priceUsd}) →
-                  </button>
-                  <div id="hormuudApiFeedback" class="${state.paymentStatusMsg ? '' : 'hidden'} p-2.5 rounded-lg bg-emeraldBrand/10 border border-emeraldBrand/30 text-[11px] text-offWhite/90 leading-relaxed">
-                    ${escapeHtmlText(state.paymentStatusMsg)}
+                ${(!state.hormuudConfig.waafipayTestOnly || state.acceptedTestOnlyGate) ? `
+                  <div class="flex items-center justify-between gap-2 pb-2 border-b border-offWhite/10">
+                    <div>
+                      <div class="text-[11px] text-offWhite/65">Hormuud EVC Plus API (${escapeHtmlText(state.hormuudConfig.merchantName || 'FitPlan')})</div>
+                      <div id="evcNumberText" class="text-sm font-extrabold text-emeraldBrand tracking-wide">${escapeAttr(state.hormuudConfig.merchantCode || '0615000101')}</div>
+                    </div>
+                    <button type="button" id="btnCopyEvc" class="px-3 py-1.5 rounded-lg bg-emeraldBrand/20 border border-emeraldBrand text-emeraldBrand font-bold text-[11px] hover:bg-emeraldBrand hover:text-navy transition">
+                      Koobiyee
+                    </button>
                   </div>
-                </div>
+                  <div id="evcCopyNotice" class="hidden text-[11px] font-bold text-emeraldBrand"></div>
+
+                  <div class="space-y-2">
+                    <div class="text-[11px] font-bold text-amberBrand">Geli Lambarkaaga EVC Plus ($${activePlan.priceUsd}.00 • ${activePlan.label})</div>
+                    <input type="text" id="evcPhoneInput" placeholder="Geli lambarkaaga EVC Plus (Tusaale: 252615000000)" value="${escapeAttr(state.customerPhone)}"
+                      class="w-full bg-navyLight border border-offWhite/15 rounded-lg px-3 py-2.5 text-xs text-offWhite font-semibold outline-none focus:border-emeraldBrand" />
+                    <div id="errorBanner" class="hidden p-2.5 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs"></div>
+                    <button type="button" id="btnSendHormuudApi" class="w-full py-3.5 px-4 rounded-xl bg-amberBrand hover:bg-amber-400 text-navy font-extrabold text-sm transition shadow-lg">
+                      Dir Codsiga EVC API ($${activePlan.priceUsd}) →
+                    </button>
+                    <div id="hormuudApiFeedback" class="${state.paymentStatusMsg ? '' : 'hidden'} p-2.5 rounded-lg bg-emeraldBrand/10 border border-emeraldBrand/30 text-[11px] text-offWhite/90 leading-relaxed">
+                      ${escapeHtmlText(state.paymentStatusMsg)}
+                    </div>
+                  </div>
+                ` : '<div id="errorBanner" class="hidden p-2.5 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs"></div>'}
               </div>
             `}
 
@@ -8993,6 +9025,14 @@
         });
       }
 
+      const testOnlyGateCheckbox = document.getElementById('testOnlyGateCheckbox');
+      if (testOnlyGateCheckbox) {
+        testOnlyGateCheckbox.addEventListener('change', (e) => {
+          state.acceptedTestOnlyGate = Boolean(e.target && e.target.checked);
+          render();
+        });
+      }
+
       document.querySelectorAll('.btnCopyProvider').forEach((btn) => {
         btn.addEventListener('click', () => {
           const num = btn.getAttribute('data-copy-num') || '0615000101';
@@ -9125,6 +9165,10 @@
 
           state.customerPhone = phoneVal;
 
+          if (state.hormuudConfig.waafipayTestOnly && !state.acceptedTestOnlyGate) {
+            showInlineError('Adeegga tooska ah ee EVC Plus wuxuu ku jiraa tijaabo xaddidan. Fadlan isticmaal Manual Payment.');
+            return;
+          }
           if (!state.acceptedTerms) {
             showInlineError('Fadlan calaamadee sanduuqa oggolaanshaha Shuruudaha Adeegga (xaaladda caafimaadka & inaan lacagta la celin doonin) ka hor inta aadan dirin.');
             return;
@@ -11291,6 +11335,10 @@
           state.hormuudConfig.supportWhatsappConfigured = Boolean(data.supportWhatsappConfigured);
           state.hormuudConfig.supportHours = data.supportHours || 'Sabti – Khamiis · 08:00 AM – 09:00 PM';
           state.hormuudConfig.evcApiConfigured = Boolean(data.evcApiConfigured);
+          state.hormuudConfig.waafipayTestOnly = Boolean(data.waafipayTestOnly);
+          if (!state.hormuudConfig.waafipayTestOnly) {
+            state.acceptedTestOnlyGate = false;
+          }
           if (state.activeInfoModal) {
             renderInfoModal();
           }

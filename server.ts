@@ -18,6 +18,9 @@ import {
 import {
   resolveWaafiPayConfig,
   describeWaafiPayConfig,
+  resolveWaafiPayTestMode,
+  checkWaafiPayTestPhoneAccess,
+  collectWaafiPayTestPhoneRedactionValues,
   normalizeSomaliEvcPhone,
   executeWaafiPayPurchase,
   maskPhoneForAudit,
@@ -1055,6 +1058,7 @@ export async function createFitPlanApp(options?: {
       const supportHours = await getSetting('support_hours', 'Sabti – Khamiis · 08:00 AM – 09:00 PM');
       const evcConfig = getEvcApiConfig();
       const schemaReadiness = await checkWaafiPaySchemaReadiness(db);
+      const testMode = resolveWaafiPayTestMode(evcConfig.waafi, process.env);
       res.json({
         success: true,
         receiverNumber,
@@ -1065,10 +1069,11 @@ export async function createFitPlanApp(options?: {
         supportWhatsappNumber,
         supportWhatsappConfigured,
         supportHours,
-        evcApiConfigured: evcConfig.configured && schemaReadiness.ready,
+        evcApiConfigured: evcConfig.configured && schemaReadiness.ready && (!testMode.active || testMode.valid),
         waafipayEnv: evcConfig.env,
         waafipayConfigured: evcConfig.configured,
         waafipaySchemaReady: schemaReadiness.ready,
+        waafipayTestOnly: testMode.active,
         plans: PLAN_TIERS_SERVER
       });
     } catch (err) {
@@ -1206,10 +1211,29 @@ Return strict JSON matching:
   // Hormuud WaafiPay EVC Plus API Checkout Endpoint (create-first, charge-second, strict verification)
   app.post('/api/payments/hormuud/evc-pay', rateLimitMiddleware('pay-submit', 12, 5 * 60 * 1000), async (req, res) => {
     const waafiConfig = resolveWaafiPayConfig(process.env);
-    const explicitSecrets = waafiConfig.configured
-      ? [waafiConfig.apiKey, waafiConfig.apiUserId, waafiConfig.merchantUid]
-      : [];
+    const testMode = resolveWaafiPayTestMode(waafiConfig, process.env);
+    const explicitSecrets = [
+      ...(waafiConfig.configured ? [waafiConfig.apiKey, waafiConfig.apiUserId, waafiConfig.merchantUid] : []),
+      ...collectWaafiPayTestPhoneRedactionValues(process.env),
+    ];
     try {
+      // 0. Fail closed immediately if production test mode is enabled without a valid allowed test phone
+      if (testMode.active && !testMode.valid) {
+        const failClosed = checkWaafiPayTestPhoneAccess(testMode, '');
+        console.warn(`WaafiPay production test mode fail-closed: reason=${testMode.reasonCode || 'invalid_config'}`);
+        return res.status(failClosed.allowed ? 503 : failClosed.httpStatus).json({
+          success: false,
+          approved: false,
+          pending: false,
+          restrictedTestMode: true,
+          temporarilyUnavailable: true,
+          reasonCode: failClosed.allowed ? 'test_mode_not_configured' : failClosed.reasonCode,
+          message: failClosed.allowed
+            ? 'Adeegga tooska ah ee EVC Plus wuxuu ku jiraa tijaabo xaddidan. Fadlan isticmaal habka Manual Payment.'
+            : failClosed.messageSo,
+        });
+      }
+
       const { phone, planId, customerName, goal, profileSnapshot, refCode } = req.body || {};
 
       // 1. Strict plan validation (server-owned pricing; ignore client-supplied price/amount/currency)
@@ -1237,6 +1261,22 @@ Return strict JSON matching:
         });
       }
       const normalizedPhone = phoneCheck.normalized;
+
+      // 2B. Temporary single-phone production test mode restriction (server env controlled only)
+      if (testMode.active) {
+        const testAccess = checkWaafiPayTestPhoneAccess(testMode, normalizedPhone);
+        if (!testAccess.allowed) {
+          console.warn(`WaafiPay production test mode rejected request: reason=${testAccess.reasonCode}`);
+          return res.status(testAccess.httpStatus).json({
+            success: false,
+            approved: false,
+            pending: false,
+            restrictedTestMode: true,
+            reasonCode: testAccess.reasonCode,
+            message: testAccess.messageSo,
+          });
+        }
+      }
 
       // 3. Adult (18+) eligibility validation via existing clinical rule
       const cleanProfile = sanitizeProfileSnapshot(profileSnapshot);
@@ -1290,6 +1330,42 @@ Return strict JSON matching:
           message:
             'Adeegga tooska ah ee WaafiPay EVC Plus weli si buuxda looma dejin. Fadlan isticmaal habka Manual EVC Transfer.',
         });
+      }
+
+      // 6B. Dedicated strict rate limits on the allowed test phone and client IP to prevent repeated charge prompts
+      if (testMode.active && testMode.valid) {
+        const testPhoneLimit = await consumeRateLimit(
+          `rl:waafi-test-phone:${sha256Hex(normalizedPhone)}`,
+          3,
+          15 * 60 * 1000,
+        );
+        if (!testPhoneLimit.allowed) {
+          res.setHeader('Retry-After', String(testPhoneLimit.retrySec));
+          return res.status(429).json({
+            success: false,
+            approved: false,
+            pending: false,
+            restrictedTestMode: true,
+            reasonCode: 'test_mode_rate_limited',
+            message: `Tijaabada EVC Plus waxaa loo xaddiday codsiyada is-xiga si looga hortago lacag-bixin soo noqnoqota. Fadlan sug ${testPhoneLimit.retrySec} ilbiriqsi.`,
+          });
+        }
+        const testIpLimit = await consumeRateLimit(
+          `rl:waafi-test-ip:${getClientIp(req)}`,
+          5,
+          15 * 60 * 1000,
+        );
+        if (!testIpLimit.allowed) {
+          res.setHeader('Retry-After', String(testIpLimit.retrySec));
+          return res.status(429).json({
+            success: false,
+            approved: false,
+            pending: false,
+            restrictedTestMode: true,
+            reasonCode: 'test_mode_rate_limited',
+            message: `Tijaabada EVC Plus waxaa loo xaddiday codsiyada IP-gan. Fadlan sug ${testIpLimit.retrySec} ilbiriqsi.`,
+          });
+        }
       }
 
       const safeName = sanitizeText(customerName, 100) || 'Macmiilka FitPlan';
@@ -1437,11 +1513,41 @@ Return strict JSON matching:
       });
 
       const updatedAt = new Date().toISOString();
+      const auditPhoneLabel = testMode.active ? '[TEST_PHONE_REDACTED]' : maskPhoneForAudit(normalizedPhone);
 
       // 8A. Timeout / network error / invalid JSON / ambiguous transport outcome -> keep PENDING_VERIFICATION
       if (!execResult.ok) {
+        if (execResult.outcome === 'RESTRICTED_TEST_MODE') {
+          console.warn(
+            `WaafiPay purchase blocked by defense-in-depth test mode: ref=${referenceId} env=${waafiConfig.env}`,
+          );
+          await db.run(
+            `UPDATE payment_orders
+             SET status = 'REJECTED',
+                 rejection_reason = ?,
+                 gateway_state = 'RESTRICTED_TEST_MODE',
+                 updated_at = ?
+             WHERE reference_id = ? AND status <> 'APPROVED'`,
+            [
+              'Adeegga tooska ah ee EVC Plus wuxuu hadda ku jiraa tijaabo xaddidan. Fadlan isticmaal habka Manual Payment.',
+              updatedAt,
+              referenceId,
+            ],
+          );
+          const blockedStatus = !testMode.valid ? 503 : 403;
+          return res.status(blockedStatus).json({
+            success: false,
+            approved: false,
+            pending: false,
+            restrictedTestMode: true,
+            reasonCode: blockedStatus === 503 ? 'test_mode_not_configured' : 'restricted_test_mode',
+            message:
+              'Adeegga tooska ah ee EVC Plus wuxuu hadda ku jiraa tijaabo xaddidan oo maamulku wado. Fadlan isticmaal habka Manual Payment.',
+          });
+        }
+
         console.warn(
-          `WaafiPay purchase uncertain: ref=${referenceId} env=${waafiConfig.env} phone=${maskPhoneForAudit(normalizedPhone)} outcome=${execResult.outcome} detail=${redactWaafiPaySecrets(execResult.safeErrorDetail, explicitSecrets)}`,
+          `WaafiPay purchase uncertain: ref=${referenceId} env=${waafiConfig.env} phone=${auditPhoneLabel} outcome=${execResult.outcome} detail=${redactWaafiPaySecrets(execResult.safeErrorDetail, explicitSecrets)}`,
         );
         await db.run(
           `UPDATE payment_orders
@@ -1471,7 +1577,7 @@ Return strict JSON matching:
 
       const v = execResult.validation;
       console.info(
-        `WaafiPay purchase result: ref=${referenceId} env=${execResult.env} phone=${execResult.maskedPhone} status=${v.status} responseCode=${v.responseCode || '-'} errorCode=${v.errorCode || '-'} approved=${v.isApproved}`,
+        `WaafiPay purchase result: ref=${referenceId} env=${execResult.env} phone=${testMode.active ? '[TEST_PHONE_REDACTED]' : execResult.maskedPhone} status=${v.status} responseCode=${v.responseCode || '-'} errorCode=${v.errorCode || '-'} approved=${v.isApproved}`,
       );
 
       // 8B. Strict approval check (defense-in-depth alongside validateWaafiPayPurchaseResponse)
@@ -3126,6 +3232,7 @@ Rules:
 
       const evcConfig = getEvcApiConfig();
       const schemaReadiness = await checkWaafiPaySchemaReadiness(db);
+      const testMode = resolveWaafiPayTestMode(evcConfig.waafi, process.env);
       res.json({
         success: true,
         stats: {
@@ -3146,7 +3253,8 @@ Rules:
           supportWhatsappNumber: sanitizeWhatsappNumber(await getSetting('support_whatsapp_number', '')),
           supportWhatsappConfigured: isWhatsappSupportConfigured(await getSetting('support_whatsapp_number', '')),
           supportHours: await getSetting('support_hours', 'Sabti – Khamiis · 08:00 AM – 09:00 PM'),
-          evcApiConfigured: evcConfig.configured && schemaReadiness.ready,
+          evcApiConfigured: evcConfig.configured && schemaReadiness.ready && (!testMode.active || testMode.valid),
+          waafipayTestOnly: testMode.active,
           envAdminControlled: isEnvAdminPasscodeSet()
         },
         orders
