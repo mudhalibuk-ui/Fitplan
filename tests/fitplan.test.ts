@@ -94,6 +94,20 @@ import {
   resolveInitialClassicMode,
   type EntryLocationParams,
 } from '../src/lib/customerStore';
+import {
+  createFitPlanDb,
+  WAAFIPAY_PAYMENT_ORDER_COLUMNS,
+  WAAFIPAY_WEBHOOK_EVENTS_TABLE,
+  WAAFIPAY_IDEMPOTENCY_INDEX_NAME,
+  WAAFIPAY_WEBHOOK_REF_INDEX_NAME,
+  WAAFIPAY_WEBHOOK_STATUS_INDEX_NAME,
+  buildWaafiPayMigrationPlan,
+  buildWaafiPayOrderColumnSql,
+  buildWaafiPayWebhookEventsTableSql,
+  runWaafiPayDatabaseMigration,
+  insertPaymentWebhookEventIfAbsent,
+  type DbRunner,
+} from '../db';
 
 // ---------------------------------------------------------------------------
 // 1. UNIT TESTS: ADULT-ONLY (18+) STRICT VALIDATION & CLINICAL SCREENING
@@ -3868,6 +3882,1134 @@ describe('Strict Separation: Automatic Meal Plan vs My Food Choice', () => {
       if (prevSecret !== undefined) process.env.FITPLAN_TOKEN_SECRET = prevSecret;
       else delete process.env.FITPLAN_TOKEN_SECRET;
       if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// WAAFIPAY STEP 2: GUARDED, ADDITIVE DATABASE MIGRATION PREPARATION TESTS
+// ---------------------------------------------------------------------------
+
+describe('WaafiPay Step 2 — Guarded Additive Database Migration', () => {
+  const EXPECTED_COLUMN_NAMES = [
+    'gateway_env',
+    'gateway_state',
+    'gateway_response_code',
+    'gateway_error_code',
+    'issuer_transaction_id',
+    'idempotency_key_hash',
+    'webhook_event_id',
+    'reconciled_at',
+  ];
+
+  async function withTempSqliteDb(
+    fn: (ctx: { db: Awaited<ReturnType<typeof createFitPlanDb>>; tmpDir: string }) => Promise<void>,
+  ) {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fitplan-waafipay-step2-'));
+    const prevDbClient = process.env.DB_CLIENT;
+    const prevDbHost = process.env.DB_HOST;
+    const prevMysqlHost = process.env.MYSQL_HOST;
+    const prevDataDir = process.env.FITPLAN_DATA_DIR;
+    process.env.DB_CLIENT = 'sqlite';
+    process.env.FITPLAN_DATA_DIR = tmpDir;
+    delete process.env.DB_HOST;
+    delete process.env.MYSQL_HOST;
+    try {
+      const db = await createFitPlanDb(tmpDir);
+      await fn({ db, tmpDir });
+    } finally {
+      if (prevDbClient !== undefined) process.env.DB_CLIENT = prevDbClient;
+      else delete process.env.DB_CLIENT;
+      if (prevDbHost !== undefined) process.env.DB_HOST = prevDbHost;
+      else delete process.env.DB_HOST;
+      if (prevMysqlHost !== undefined) process.env.MYSQL_HOST = prevMysqlHost;
+      else delete process.env.MYSQL_HOST;
+      if (prevDataDir !== undefined) process.env.FITPLAN_DATA_DIR = prevDataDir;
+      else delete process.env.FITPLAN_DATA_DIR;
+      if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+
+  function insertSampleHistoricalOrder(
+    overrides: Partial<{
+      id: string;
+      reference_id: string;
+      plan_id: string;
+      amount_usd: number;
+      payment_method: string;
+      status: string;
+      external_tx_id: string | null;
+      customer_note: string;
+    }> = {},
+  ) {
+    const now = '2026-12-01T10:00:00.000Z';
+    return {
+      id: overrides.id ?? 'ord_hist_1',
+      reference_id: overrides.reference_id ?? 'FP-HIST-001',
+      plan_id: overrides.plan_id ?? '3_months',
+      amount_usd: overrides.amount_usd ?? 10,
+      payment_method: overrides.payment_method ?? 'manual',
+      customer_name: 'Amina Hassan',
+      sender_phone: '0615000111',
+      receiver_number: '0615999000',
+      customer_note: overrides.customer_note ?? 'Historical manual transfer',
+      goal: 'fat_loss',
+      external_tx_id: overrides.external_tx_id ?? 'MAN-TX-1001',
+      status: overrides.status ?? 'PENDING_VERIFICATION',
+      rejection_reason: '',
+      verified_by: '',
+      profile_snapshot: JSON.stringify({ name: 'Amina Hassan' }),
+      referral_code: 'REF10',
+      created_at: now,
+      updated_at: now,
+    };
+  }
+
+  it('1. generates additive MySQL migration SQL without destructive statements', () => {
+    const plan = buildWaafiPayMigrationPlan({
+      dialect: 'mysql',
+      existingOrderColumns: ['id', 'reference_id', 'plan_id', 'amount_usd', 'payment_method', 'status'],
+      existingOrderIndexes: ['PRIMARY', 'idx_payment_orders_status', 'idx_payment_orders_created_at'],
+      webhookTableExists: false,
+      existingWebhookIndexes: [],
+    });
+
+    assert.equal(plan.dialect, 'mysql');
+    assert.deepEqual(
+      plan.columnsToAdd.map((c) => c.name),
+      EXPECTED_COLUMN_NAMES,
+    );
+    assert.equal(plan.createWebhookEventsTable, true);
+    assert.equal(plan.skippedColumns.length, 0);
+
+    for (const col of WAAFIPAY_PAYMENT_ORDER_COLUMNS) {
+      const colSql = buildWaafiPayOrderColumnSql('mysql', col);
+      assert.match(colSql, new RegExp(`^ALTER TABLE payment_orders ADD COLUMN ${col.name} VARCHAR\\(\\d+\\) NULL$`));
+      assert.ok(plan.statements.includes(colSql));
+    }
+
+    const tableSql = buildWaafiPayWebhookEventsTableSql('mysql');
+    assert.match(tableSql, /CREATE TABLE IF NOT EXISTS payment_webhook_events/i);
+    assert.match(tableSql, /UNIQUE KEY uq_payment_webhook_events_event_id \(event_id\)/i);
+    assert.match(tableSql, new RegExp(`INDEX ${WAAFIPAY_WEBHOOK_REF_INDEX_NAME} \\(reference_id\\)`, 'i'));
+    assert.match(tableSql, new RegExp(`INDEX ${WAAFIPAY_WEBHOOK_STATUS_INDEX_NAME} \\(processing_status\\)`, 'i'));
+    assert.match(tableSql, /ENGINE=InnoDB/i);
+    assert.match(tableSql, /utf8mb4/i);
+
+    assert.ok(
+      plan.statements.some((s) =>
+        s.includes(`CREATE UNIQUE INDEX ${WAAFIPAY_IDEMPOTENCY_INDEX_NAME} ON payment_orders (idempotency_key_hash)`),
+      ),
+    );
+
+    const joined = plan.statements.join('\n').toUpperCase();
+    assert.doesNotMatch(joined, /\bDROP\b|\bTRUNCATE\b|\bDELETE\b|\bUPDATE\b/);
+  });
+
+  it('2. generates additive SQLite migration SQL with inline UNIQUE event_id and partial unique index', () => {
+    const plan = buildWaafiPayMigrationPlan({
+      dialect: 'sqlite',
+      existingOrderColumns: ['id', 'reference_id', 'plan_id', 'amount_usd', 'payment_method', 'status'],
+      existingOrderIndexes: ['idx_payment_orders_status', 'idx_payment_orders_created_at'],
+      webhookTableExists: false,
+      existingWebhookIndexes: [],
+    });
+
+    assert.equal(plan.dialect, 'sqlite');
+    assert.deepEqual(
+      plan.columnsToAdd.map((c) => c.name),
+      EXPECTED_COLUMN_NAMES,
+    );
+    assert.equal(plan.createWebhookEventsTable, true);
+
+    for (const col of WAAFIPAY_PAYMENT_ORDER_COLUMNS) {
+      const colSql = buildWaafiPayOrderColumnSql('sqlite', col);
+      assert.equal(colSql, `ALTER TABLE payment_orders ADD COLUMN ${col.name} TEXT NULL`);
+      assert.ok(plan.statements.includes(colSql));
+    }
+
+    const tableSql = buildWaafiPayWebhookEventsTableSql('sqlite');
+    assert.match(tableSql, /CREATE TABLE IF NOT EXISTS payment_webhook_events/i);
+    assert.match(tableSql, /event_id TEXT UNIQUE NOT NULL/i);
+
+    assert.ok(
+      plan.statements.includes(
+        `CREATE INDEX IF NOT EXISTS ${WAAFIPAY_WEBHOOK_REF_INDEX_NAME} ON ${WAAFIPAY_WEBHOOK_EVENTS_TABLE}(reference_id)`,
+      ),
+    );
+    assert.ok(
+      plan.statements.includes(
+        `CREATE INDEX IF NOT EXISTS ${WAAFIPAY_WEBHOOK_STATUS_INDEX_NAME} ON ${WAAFIPAY_WEBHOOK_EVENTS_TABLE}(processing_status)`,
+      ),
+    );
+    assert.ok(
+      plan.statements.includes(
+        `CREATE UNIQUE INDEX IF NOT EXISTS ${WAAFIPAY_IDEMPOTENCY_INDEX_NAME} ON payment_orders(idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL AND idempotency_key_hash <> ''`,
+      ),
+    );
+
+    const joined = plan.statements.join('\n').toUpperCase();
+    assert.doesNotMatch(joined, /\bDROP\b|\bTRUNCATE\b|\bDELETE\b|\bUPDATE\b/);
+  });
+
+  it('3. preserves existing payment_orders records unchanged and sets new columns to NULL', async () => {
+    await withTempSqliteDb(async ({ db }) => {
+      const manual = insertSampleHistoricalOrder({
+        id: 'ord_man_1',
+        reference_id: 'FP-MAN-1',
+        plan_id: '1_month',
+        amount_usd: 5,
+        payment_method: 'manual',
+        status: 'APPROVED',
+        external_tx_id: 'MAN-001',
+      });
+      const evc = insertSampleHistoricalOrder({
+        id: 'ord_evc_1',
+        reference_id: 'FP-EVC-1',
+        plan_id: '6_months',
+        amount_usd: 15,
+        payment_method: 'evc_api',
+        status: 'PENDING_VERIFICATION',
+        external_tx_id: 'EVC-001',
+      });
+
+      const insertSql = `INSERT INTO payment_orders (
+        id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+        sender_phone, receiver_number, customer_note, goal, external_tx_id,
+        status, rejection_reason, verified_by, profile_snapshot, referral_code,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+      for (const rec of [manual, evc]) {
+        await db.run(insertSql, [
+          rec.id,
+          rec.reference_id,
+          rec.plan_id,
+          rec.amount_usd,
+          rec.payment_method,
+          rec.customer_name,
+          rec.sender_phone,
+          rec.receiver_number,
+          rec.customer_note,
+          rec.goal,
+          rec.external_tx_id,
+          rec.status,
+          rec.rejection_reason,
+          rec.verified_by,
+          rec.profile_snapshot,
+          rec.referral_code,
+          rec.created_at,
+          rec.updated_at,
+        ]);
+      }
+
+      const result = await runWaafiPayDatabaseMigration(db, {
+        authorized: true,
+        targetLabel: 'test-sqlite-preserve',
+      });
+      assert.equal(result.applied, true);
+      assert.equal(result.createdWebhookEventsTable, true);
+      assert.deepEqual(result.addedColumns, EXPECTED_COLUMN_NAMES);
+
+      const rows = await db.all<Record<string, unknown>>(
+        'SELECT * FROM payment_orders ORDER BY id ASC',
+      );
+      assert.equal(rows.length, 2);
+
+      const evcAfter = rows.find((r) => r.id === 'ord_evc_1')!;
+      const manAfter = rows.find((r) => r.id === 'ord_man_1')!;
+
+      assert.equal(manAfter.reference_id, 'FP-MAN-1');
+      assert.equal(manAfter.plan_id, '1_month');
+      assert.equal(manAfter.amount_usd, 5);
+      assert.equal(manAfter.payment_method, 'manual');
+      assert.equal(manAfter.status, 'APPROVED');
+      assert.equal(manAfter.external_tx_id, 'MAN-001');
+
+      assert.equal(evcAfter.reference_id, 'FP-EVC-1');
+      assert.equal(evcAfter.plan_id, '6_months');
+      assert.equal(evcAfter.amount_usd, 15);
+      assert.equal(evcAfter.payment_method, 'evc_api');
+      assert.equal(evcAfter.status, 'PENDING_VERIFICATION');
+      assert.equal(evcAfter.external_tx_id, 'EVC-001');
+
+      for (const col of EXPECTED_COLUMN_NAMES) {
+        assert.equal(manAfter[col], null, `expected ${col} to be null on existing manual record`);
+        assert.equal(evcAfter[col], null, `expected ${col} to be null on existing evc record`);
+      }
+    });
+  });
+
+  it('4. does not add columns that already exist on payment_orders', async () => {
+    const plan = buildWaafiPayMigrationPlan({
+      dialect: 'mysql',
+      existingOrderColumns: ['id', 'reference_id', 'gateway_env', 'gateway_state', 'reconciled_at'],
+      existingOrderIndexes: [],
+      webhookTableExists: false,
+      existingWebhookIndexes: [],
+    });
+    assert.deepEqual(plan.skippedColumns, ['gateway_env', 'gateway_state', 'reconciled_at']);
+    assert.deepEqual(
+      plan.columnsToAdd.map((c) => c.name),
+      [
+        'gateway_response_code',
+        'gateway_error_code',
+        'issuer_transaction_id',
+        'idempotency_key_hash',
+        'webhook_event_id',
+      ],
+    );
+
+    await withTempSqliteDb(async ({ db }) => {
+      await db.run('ALTER TABLE payment_orders ADD COLUMN gateway_env TEXT NULL');
+      await db.run('ALTER TABLE payment_orders ADD COLUMN issuer_transaction_id TEXT NULL');
+
+      const res = await runWaafiPayDatabaseMigration(db, { authorized: true });
+      assert.equal(res.applied, true);
+      assert.deepEqual(res.skippedColumns, ['gateway_env', 'issuer_transaction_id']);
+      assert.equal(res.addedColumns.includes('gateway_env'), false);
+      assert.equal(res.addedColumns.includes('issuer_transaction_id'), false);
+      assert.equal(res.addedColumns.length, 6);
+    });
+  });
+
+  it('5. is idempotent when called multiple times', async () => {
+    await withTempSqliteDb(async ({ db }) => {
+      const first = await runWaafiPayDatabaseMigration(db, { authorized: true });
+      assert.equal(first.applied, true);
+      assert.equal(first.addedColumns.length, 8);
+      assert.equal(first.createdWebhookEventsTable, true);
+
+      const second = await runWaafiPayDatabaseMigration(db, { authorized: true });
+      assert.equal(second.applied, false);
+      assert.deepEqual(second.addedColumns, []);
+      assert.deepEqual(second.skippedColumns, EXPECTED_COLUMN_NAMES);
+      assert.equal(second.createdWebhookEventsTable, false);
+      assert.deepEqual(second.createdIndexes, []);
+      assert.deepEqual(second.plannedStatements, []);
+    });
+  });
+
+  it('6. enforces unique event_id constraint on payment_webhook_events', async () => {
+    await withTempSqliteDb(async ({ db }) => {
+      await runWaafiPayDatabaseMigration(db, { authorized: true });
+      const now = '2026-12-20T10:00:00.000Z';
+      const sql = `INSERT INTO ${WAAFIPAY_WEBHOOK_EVENTS_TABLE} (
+        id, event_id, gateway_env, reference_id, event_type, payload_hash,
+        processing_status, received_at, processed_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+      await db.run(sql, ['wh_1', 'evt_unique_100', 'sandbox', 'FP-100', 'payment_update', 'hash_a', 'RECEIVED', now, null, now]);
+
+      await assert.rejects(
+        () =>
+          db.run(sql, ['wh_2', 'evt_unique_100', 'sandbox', 'FP-100', 'payment_update', 'hash_a', 'RECEIVED', now, null, now]),
+        /UNIQUE constraint failed/i,
+      );
+    });
+  });
+
+  it('7. handles duplicate webhook event insertion safely via insertPaymentWebhookEventIfAbsent', async () => {
+    await withTempSqliteDb(async ({ db }) => {
+      await runWaafiPayDatabaseMigration(db, { authorized: true });
+      const now = '2026-12-20T11:00:00.000Z';
+
+      const first = await insertPaymentWebhookEventIfAbsent(db, {
+        id: 'wh_row_1',
+        event_id: 'evt_dedup_1',
+        gateway_env: 'sandbox',
+        reference_id: 'FP-DEDUP-1',
+        event_type: 'purchase_notification',
+        payload_hash: 'sha256:abc',
+        received_at: now,
+        created_at: now,
+      });
+      assert.deepEqual(first, { inserted: true });
+
+      const second = await insertPaymentWebhookEventIfAbsent(db, {
+        id: 'wh_row_2',
+        event_id: 'evt_dedup_1',
+        gateway_env: 'sandbox',
+        reference_id: 'FP-DEDUP-1',
+        event_type: 'purchase_notification',
+        payload_hash: 'sha256:abc',
+        received_at: now,
+        created_at: now,
+      });
+      assert.deepEqual(second, { inserted: false });
+
+      const countRow = await db.get<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM ${WAAFIPAY_WEBHOOK_EVENTS_TABLE} WHERE event_id = ?`,
+        ['evt_dedup_1'],
+      );
+      assert.equal(countRow?.cnt, 1);
+    });
+
+    // Also verify MySQL dialect uses INSERT IGNORE with parameterized values
+    const mysqlCalls: Array<{ sql: string; params: unknown[] }> = [];
+    const mockMysqlRunner: DbRunner = {
+      dialect: 'mysql',
+      async get() { return undefined; },
+      async all() { return []; },
+      async run(sql, params = []) {
+        mysqlCalls.push({ sql, params });
+        return { changes: mysqlCalls.length === 1 ? 1 : 0 };
+      },
+    };
+
+    const m1 = await insertPaymentWebhookEventIfAbsent(mockMysqlRunner, {
+      id: 'wh_m1',
+      event_id: 'evt_mysql_1',
+      received_at: '2026-12-20T12:00:00.000Z',
+      created_at: '2026-12-20T12:00:00.000Z',
+    });
+    const m2 = await insertPaymentWebhookEventIfAbsent(mockMysqlRunner, {
+      id: 'wh_m2',
+      event_id: 'evt_mysql_1',
+      received_at: '2026-12-20T12:00:00.000Z',
+      created_at: '2026-12-20T12:00:00.000Z',
+    });
+    assert.deepEqual(m1, { inserted: true });
+    assert.deepEqual(m2, { inserted: false });
+    assert.match(mysqlCalls[0].sql, /^INSERT IGNORE INTO payment_webhook_events/i);
+  });
+
+  it('8. keeps existing manual payment records readable after migration', async () => {
+    await withTempSqliteDb(async ({ db }) => {
+      const manual = insertSampleHistoricalOrder({
+        id: 'ord_read_manual',
+        reference_id: 'FP-READ-MAN',
+        plan_id: '3_months',
+        amount_usd: 10,
+        payment_method: 'manual',
+        status: 'PENDING_VERIFICATION',
+        customer_note: 'Paid via agent',
+      });
+      await db.run(
+        `INSERT INTO payment_orders (
+          id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+          sender_phone, receiver_number, customer_note, goal, external_tx_id,
+          status, rejection_reason, verified_by, profile_snapshot, referral_code,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          manual.id,
+          manual.reference_id,
+          manual.plan_id,
+          manual.amount_usd,
+          manual.payment_method,
+          manual.customer_name,
+          manual.sender_phone,
+          manual.receiver_number,
+          manual.customer_note,
+          manual.goal,
+          manual.external_tx_id,
+          manual.status,
+          manual.rejection_reason,
+          manual.verified_by,
+          manual.profile_snapshot,
+          manual.referral_code,
+          manual.created_at,
+          manual.updated_at,
+        ],
+      );
+
+      await runWaafiPayDatabaseMigration(db, { authorized: true });
+
+      const readable = await db.get<{
+        reference_id: string;
+        payment_method: string;
+        status: string;
+        amount_usd: number;
+        customer_note: string;
+        gateway_env: string | null;
+      }>(
+        'SELECT reference_id, payment_method, status, amount_usd, customer_note, gateway_env FROM payment_orders WHERE reference_id = ?',
+        ['FP-READ-MAN'],
+      );
+      assert.deepEqual(
+        { ...readable },
+        {
+          reference_id: 'FP-READ-MAN',
+          payment_method: 'manual',
+          status: 'PENDING_VERIFICATION',
+          amount_usd: 10,
+          customer_note: 'Paid via agent',
+          gateway_env: null,
+        },
+      );
+    });
+  });
+
+  it('9. enforces authorization guard, dryRun mode, duplicate key skip, and MySQL advisory lock', async () => {
+    await withTempSqliteDb(async ({ db }) => {
+      // Un-authorized run must throw and leave schema untouched
+      await assert.rejects(
+        () => runWaafiPayDatabaseMigration(db, { authorized: false }),
+        /explicit \{ authorized: true \}/i,
+      );
+      const colsAfterRefusal = await db.all<{ name: string }>('PRAGMA table_info(payment_orders)');
+      assert.equal(colsAfterRefusal.some((c) => c.name === 'gateway_env'), false);
+
+      // Dry run must report planned statements without mutating schema
+      const dry = await runWaafiPayDatabaseMigration(db, {
+        authorized: true,
+        dryRun: true,
+        targetLabel: 'dry-run-check',
+      });
+      assert.equal(dry.dryRun, true);
+      assert.equal(dry.applied, false);
+      assert.ok(dry.plannedStatements.length >= 10);
+      const colsAfterDry = await db.all<{ name: string }>('PRAGMA table_info(payment_orders)');
+      assert.equal(colsAfterDry.some((c) => c.name === 'gateway_env'), false);
+      const tblAfterDry = await db.get<{ name: string }>(
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`,
+        [WAAFIPAY_WEBHOOK_EVENTS_TABLE],
+      );
+      assert.equal(tblAfterDry, undefined);
+
+      // Duplicate non-empty idempotency_key_hash skips unique index creation safely
+      await db.run('ALTER TABLE payment_orders ADD COLUMN idempotency_key_hash TEXT NULL');
+      const now = '2026-12-20T12:00:00.000Z';
+      for (const id of ['dup_1', 'dup_2']) {
+        await db.run(
+          `INSERT INTO payment_orders (
+            id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+            sender_phone, receiver_number, customer_note, goal, external_tx_id,
+            status, rejection_reason, verified_by, profile_snapshot, referral_code,
+            created_at, updated_at, idempotency_key_hash
+          ) VALUES (?, ?, '1_month', 5, 'evc_api', 'Test', '0615000000', '', '', 'fat_loss', '', 'PENDING', '', '', '{}', '', ?, ?, 'dup_hash_xyz')`,
+          [id, `FP-${id}`, now, now],
+        );
+      }
+
+      const dupRes = await runWaafiPayDatabaseMigration(db, { authorized: true });
+      assert.equal(dupRes.duplicateIdempotencyHashesDetected, 1);
+      assert.ok(dupRes.skippedIndexes.includes(WAAFIPAY_IDEMPOTENCY_INDEX_NAME));
+      assert.equal(dupRes.createdIndexes.includes(WAAFIPAY_IDEMPOTENCY_INDEX_NAME), false);
+      assert.ok(dupRes.notes.some((n) => n.includes(WAAFIPAY_IDEMPOTENCY_INDEX_NAME)));
+    });
+
+    // Mocked MySQL runner verifies GET_LOCK, INFORMATION_SCHEMA inspection, DDL execution, and RELEASE_LOCK
+    const executedSql: string[] = [];
+    let released = false;
+    const mockMysqlDb = {
+      dialect: 'mysql' as const,
+      async get<T>(sql: string) {
+        executedSql.push(sql);
+        if (sql.includes('GET_LOCK')) return { acquired: 1 } as T;
+        if (sql.includes('RELEASE_LOCK')) {
+          released = true;
+          return { released: 1 } as T;
+        }
+        if (sql.includes('INFORMATION_SCHEMA.TABLES')) return { cnt: 0 } as T;
+        if (sql.includes('dup_groups')) return { dup_groups: 0 } as T;
+        return undefined;
+      },
+      async all<T>(sql: string) {
+        executedSql.push(sql);
+        if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+          return [{ COLUMN_NAME: 'id' }, { COLUMN_NAME: 'reference_id' }, { COLUMN_NAME: 'status' }] as T[];
+        }
+        if (sql.includes('INFORMATION_SCHEMA.STATISTICS')) {
+          return [{ INDEX_NAME: 'PRIMARY' }] as T[];
+        }
+        return [] as T[];
+      },
+      async run(sql: string) {
+        executedSql.push(sql);
+        return { changes: 0 };
+      },
+      async transaction<T>(fn: (tx: DbRunner) => Promise<T>) {
+        return fn(mockMysqlDb);
+      },
+    };
+
+    const mysqlRes = await runWaafiPayDatabaseMigration(mockMysqlDb, {
+      authorized: true,
+      targetLabel: 'mock-mysql',
+    });
+    assert.equal(mysqlRes.applied, true);
+    assert.equal(released, true);
+    assert.ok(executedSql.some((s) => s.includes('GET_LOCK')));
+    assert.ok(executedSql.some((s) => s.includes('RELEASE_LOCK')));
+    assert.ok(executedSql.some((s) => s.includes('INFORMATION_SCHEMA.COLUMNS')));
+    assert.ok(executedSql.some((s) => s.includes('INFORMATION_SCHEMA.TABLES')));
+    assert.ok(executedSql.some((s) => s.includes('INFORMATION_SCHEMA.STATISTICS')));
+  });
+
+  it('10. never executes WaafiPay migrations automatically at startup', async () => {
+    await withTempSqliteDb(async ({ db }) => {
+      const cols = await db.all<{ name: string }>('PRAGMA table_info(payment_orders)');
+      const colNames = cols.map((c) => c.name);
+      for (const expected of EXPECTED_COLUMN_NAMES) {
+        assert.equal(
+          colNames.includes(expected),
+          false,
+          `startup must NOT auto-add WaafiPay column ${expected}`,
+        );
+      }
+
+      const webhookTbl = await db.get<{ name: string }>(
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`,
+        [WAAFIPAY_WEBHOOK_EVENTS_TABLE],
+      );
+      assert.equal(webhookTbl, undefined, 'startup must NOT auto-create payment_webhook_events');
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// WAAFIPAY STEP 3: SECURE BACKEND EVC PLUS PAYMENT INTEGRATION TESTS
+// ---------------------------------------------------------------------------
+
+describe('WaafiPay Step 3 — Secure Backend EVC Plus Payment Integration', () => {
+  const TEST_MERCHANT_UID = 'M_TEST_UID_998877';
+  const TEST_API_USER_ID = 'API_TEST_USER_554433';
+  const TEST_API_KEY = 'API_TEST_SECRET_KEY_XYZZY_123456';
+  const TEST_ADULT_PROFILE = {
+    name: 'Cabdi Cali',
+    dob: '1993-05-15',
+    gender: 'male',
+    weightKg: 78,
+    heightCm: 176,
+    activityLevel: 'moderate',
+    goal: 'fat_loss',
+  };
+
+  interface MockCapture {
+    url: string;
+    init?: RequestInit;
+    body: Record<string, any> | null;
+  }
+
+  async function withWaafiServer(
+    opts: {
+      migrateTempDb: boolean;
+      configuredEnv?: boolean;
+      mockFetch: (url: string, init?: RequestInit) => Promise<Response>;
+    },
+    fn: (ctx: {
+      baseUrl: string;
+      db: Awaited<ReturnType<typeof createFitPlanDb>>;
+      captures: MockCapture[];
+    }) => Promise<void>,
+  ) {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fitplan-waafipay-step3-'));
+    const envKeys = [
+      'DB_CLIENT',
+      'DB_HOST',
+      'MYSQL_HOST',
+      'FITPLAN_DATA_DIR',
+      'FITPLAN_TOKEN_SECRET',
+      'WAAFIPAY_ENV',
+      'WAAFIPAY_MERCHANT_UID',
+      'WAAFIPAY_API_USER_ID',
+      'WAAFIPAY_API_KEY',
+      'WAAFIPAY_TIMEOUT_MS',
+    ] as const;
+    const saved: Record<string, string | undefined> = {};
+    for (const k of envKeys) saved[k] = process.env[k];
+
+    process.env.DB_CLIENT = 'sqlite';
+    process.env.FITPLAN_DATA_DIR = tmpDir;
+    delete process.env.DB_HOST;
+    delete process.env.MYSQL_HOST;
+    process.env.FITPLAN_TOKEN_SECRET = 'step3-test-token-secret-at-least-32-chars!!';
+
+    if (opts.configuredEnv !== false) {
+      process.env.WAAFIPAY_ENV = 'sandbox';
+      process.env.WAAFIPAY_MERCHANT_UID = TEST_MERCHANT_UID;
+      process.env.WAAFIPAY_API_USER_ID = TEST_API_USER_ID;
+      process.env.WAAFIPAY_API_KEY = TEST_API_KEY;
+      process.env.WAAFIPAY_TIMEOUT_MS = '10000';
+    } else {
+      delete process.env.WAAFIPAY_ENV;
+      delete process.env.WAAFIPAY_MERCHANT_UID;
+      delete process.env.WAAFIPAY_API_USER_ID;
+      delete process.env.WAAFIPAY_API_KEY;
+    }
+
+    const captures: MockCapture[] = [];
+    const wrappedFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      let parsed: Record<string, any> | null = null;
+      if (typeof init?.body === 'string') {
+        try {
+          parsed = JSON.parse(init.body);
+        } catch {
+          parsed = null;
+        }
+      }
+      captures.push({ url, init, body: parsed });
+      return opts.mockFetch(url, init);
+    };
+
+    const { createFitPlanApp } = await import('../server');
+    let server: http.Server | null = null;
+    try {
+      const db = await createFitPlanDb(tmpDir);
+      if (opts.migrateTempDb) {
+        await runWaafiPayDatabaseMigration(db, { authorized: true, targetLabel: 'step3-temp-sqlite' });
+      }
+      const created = await createFitPlanApp({
+        dataDir: tmpDir,
+        disableExternalAi: true,
+        tokenSecret: 'step3-test-token-secret-at-least-32-chars!!',
+        trustProxy: false,
+        waafiPayFetchImpl: wrappedFetch,
+      });
+      server = http.createServer(created.app);
+      await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address() as AddressInfo;
+      await fn({ baseUrl: `http://127.0.0.1:${port}`, db: created.db, captures });
+    } finally {
+      if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+      for (const k of envKeys) {
+        if (saved[k] !== undefined) process.env[k] = saved[k];
+        else delete process.env[k];
+      }
+      if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+
+  function jsonResponse(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  function approvedGatewayBody(refId: string, amount = '10.00', currency = 'USD', txId = 'WAAFI-TX-9001') {
+    return {
+      schemaVersion: '1.0',
+      timestamp: '2026-12-20T10:00:00.000Z',
+      responseCode: '2001',
+      errorCode: '0',
+      responseMsg: 'RCS_SUCCESS',
+      params: {
+        state: 'APPROVED',
+        referenceId: refId,
+        transactionId: txId,
+        issuerTransactionId: 'ISS-778899',
+        txAmount: amount,
+        currency,
+        accountNo: '252615123456',
+      },
+    };
+  }
+
+  it('1 & 14. blocks WaafiPay when Step 2 schema is unavailable (0 gateway calls) while keeping manual payment working', async () => {
+    await withWaafiServer(
+      {
+        migrateTempDb: false,
+        mockFetch: async () => jsonResponse({}),
+      },
+      async ({ baseUrl, db, captures }) => {
+        const res = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-idempotency-key': 'idem-schema-check-0001' },
+          body: JSON.stringify({
+            phone: '0615123456',
+            planId: '3m',
+            customerName: 'Test User',
+            profileSnapshot: TEST_ADULT_PROFILE,
+          }),
+        });
+        assert.equal(res.status, 503);
+        const data = await res.json();
+        assert.equal(data.success, false);
+        assert.equal(data.temporarilyUnavailable, true);
+        assert.equal(data.reasonCode, 'schema_not_ready');
+        assert.equal(captures.length, 0);
+
+        const ordersCount = await db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM payment_orders');
+        assert.equal(ordersCount?.cnt, 0);
+
+        // Public config reflects schema not ready safely without leaking secrets
+        const cfg = await (await fetch(`${baseUrl}/api/public/payment-config`)).json();
+        assert.equal(cfg.evcApiConfigured, false);
+        assert.equal(cfg.waafipaySchemaReady, false);
+
+        // Manual payment still works normally even when WaafiPay schema is not ready
+        const manualRes = await fetch(`${baseUrl}/api/payments/manual/submit`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            planId: '1m',
+            senderPhone: '0615123456',
+            customerName: 'Manual Customer',
+            externalTxId: 'MAN-SAFE-001',
+            profileSnapshot: TEST_ADULT_PROFILE,
+          }),
+        });
+        assert.equal(manualRes.status, 200);
+        const manualJson = await manualRes.json();
+        assert.equal(manualJson.success, true);
+        assert.equal(manualJson.pending, true);
+        assert.equal(manualJson.amountUsd, 5);
+        assert.ok(manualJson.orderToken);
+      },
+    );
+  });
+
+  it('2, 3, 5 & 12. enforces create-first idempotency, server pricing, phone normalization, and single pass on duplicate approvals', async () => {
+    await withWaafiServer(
+      {
+        migrateTempDb: true,
+        mockFetch: async (_url, init) => {
+          const reqBody = JSON.parse(String(init?.body || '{}'));
+          const refId = reqBody?.serviceParams?.transactionInfo?.referenceId || '';
+          const amt = reqBody?.serviceParams?.transactionInfo?.amount || '';
+          return jsonResponse(approvedGatewayBody(refId, amt, 'USD', 'WAAFI-TX-OK-1'));
+        },
+      },
+      async ({ baseUrl, db, captures }) => {
+        const idemKey = 'idem-valid-6m-charge-0001';
+        const res1 = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-idempotency-key': idemKey },
+          body: JSON.stringify({
+            phone: '0615 123 456',
+            planId: '6m',
+            // Attempted client tampering — MUST be ignored
+            amount: 0.01,
+            amountUsd: 0.01,
+            price: 1,
+            currency: 'EUR',
+            customerName: 'Amina Cali',
+            goal: 'fat_loss',
+            profileSnapshot: TEST_ADULT_PROFILE,
+          }),
+        });
+        assert.equal(res1.status, 200);
+        const j1 = await res1.json();
+        assert.equal(j1.success, true);
+        assert.equal(j1.approved, true);
+        assert.equal(j1.status, 'APPROVED');
+        assert.equal(j1.amountUsd, 15);
+        assert.ok(j1.orderToken);
+        assert.ok(j1.pass?.passCode);
+        assert.ok(String(j1.pass?.checkinUrl || '').includes('#t='));
+
+        // Verify exact request sent to WaafiPay sandbox
+        assert.equal(captures.length, 1);
+        assert.equal(captures[0].url, 'https://sandbox.waafipay.com/asm');
+        const sentHeaders = captures[0].init?.headers as Record<string, string>;
+        assert.equal(sentHeaders['x-api-key'], undefined);
+        const sentPayload = captures[0].body!;
+        assert.equal(sentPayload.serviceName, 'API_PURCHASE');
+        assert.equal(sentPayload.serviceParams.paymentMethod, 'MWALLET_ACCOUNT');
+        assert.equal(sentPayload.serviceParams.payerInfo.accountNo, '252615123456');
+        assert.equal(sentPayload.serviceParams.transactionInfo.amount, '15.00');
+        assert.equal(sentPayload.serviceParams.transactionInfo.currency, 'USD');
+        assert.equal(
+          sentPayload.serviceParams.transactionInfo.invoiceId,
+          sentPayload.serviceParams.transactionInfo.referenceId,
+        );
+        assert.equal(sentPayload.serviceParams.transactionInfo.referenceId, j1.referenceId);
+
+        // Replay with exact same idempotency key — MUST NOT charge WaafiPay again
+        const res2 = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-idempotency-key': idemKey },
+          body: JSON.stringify({
+            phone: '0615 123 456',
+            planId: '6m',
+            customerName: 'Amina Cali',
+            profileSnapshot: TEST_ADULT_PROFILE,
+          }),
+        });
+        assert.equal(res2.status, 200);
+        const j2 = await res2.json();
+        assert.equal(j2.duplicate, true);
+        assert.equal(j2.approved, true);
+        assert.equal(j2.referenceId, j1.referenceId);
+        assert.equal(j2.pass?.passCode, j1.pass.passCode);
+        assert.equal(captures.length, 1);
+
+        // Re-check status & verify endpoints also yield only the single pass
+        const stRes = await fetch(`${baseUrl}/api/payments/status/${encodeURIComponent(j1.referenceId)}`, {
+          headers: { 'x-order-token': j1.orderToken },
+        });
+        const stJson = await stRes.json();
+        assert.equal(stJson.approved, true);
+        assert.equal(stJson.pass?.passCode, j1.pass.passCode);
+
+        const verRes = await fetch(`${baseUrl}/api/payments/hormuud/verify`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-order-token': j1.orderToken },
+          body: JSON.stringify({ txCode: j1.referenceId, planId: '6m' }),
+        });
+        const verJson = await verRes.json();
+        assert.equal(verJson.approved, true);
+        assert.equal(verJson.pass?.passCode, j1.pass.passCode);
+
+        const orderCount = await db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM payment_orders');
+        const passCount = await db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM plan_passes');
+        assert.equal(orderCount?.cnt, 1);
+        assert.equal(passCount?.cnt, 1);
+      },
+    );
+  });
+
+  it('4. rejects invalid Somali EVC phone numbers and missing idempotency key without calling WaafiPay', async () => {
+    await withWaafiServer(
+      {
+        migrateTempDb: true,
+        mockFetch: async () => jsonResponse({}),
+      },
+      async ({ baseUrl, captures }) => {
+        const badPhone = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-idempotency-key': 'idem-bad-phone-test-0001' },
+          body: JSON.stringify({
+            phone: '0635123456',
+            planId: '1m',
+            profileSnapshot: TEST_ADULT_PROFILE,
+          }),
+        });
+        assert.equal(badPhone.status, 400);
+        assert.equal(captures.length, 0);
+
+        const missingIdem = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: '0615123456',
+            planId: '1m',
+            profileSnapshot: TEST_ADULT_PROFILE,
+          }),
+        });
+        assert.equal(missingIdem.status, 400);
+        const missingJson = await missingIdem.json();
+        assert.equal(missingJson.reasonCode, 'invalid_idempotency_key');
+        assert.equal(captures.length, 0);
+      },
+    );
+  });
+
+  it('6, 7, 8 & 9. rejects responseCode 2001 without APPROVED, wrong amount, wrong currency, and missing transactionId', async () => {
+    const cases: Array<{
+      name: string;
+      phone: string;
+      idem: string;
+      body: (refId: string) => unknown;
+      expectedState: string;
+    }> = [
+      {
+        name: '2001 without state',
+        phone: '0615100001',
+        idem: 'idem-case-2001-nostate-01',
+        body: (refId) => ({
+          responseCode: '2001',
+          errorCode: '0',
+          responseMsg: 'SUCCESS',
+          params: { referenceId: refId, txAmount: '5.00', currency: 'USD', transactionId: 'TX-1' },
+        }),
+        expectedState: 'PENDING',
+      },
+      {
+        name: 'APPROVED with wrong amount',
+        phone: '0615100002',
+        idem: 'idem-case-wrong-amount-02',
+        body: (refId) => approvedGatewayBody(refId, '1.00', 'USD', 'TX-2'),
+        expectedState: 'AMOUNT_MISMATCH',
+      },
+      {
+        name: 'APPROVED with wrong currency',
+        phone: '0615100003',
+        idem: 'idem-case-wrong-curr-0003',
+        body: (refId) => approvedGatewayBody(refId, '5.00', 'SOS', 'TX-3'),
+        expectedState: 'AMOUNT_MISMATCH',
+      },
+      {
+        name: 'APPROVED without transactionId',
+        phone: '0615100004',
+        idem: 'idem-case-missing-txid-04',
+        body: (refId) => approvedGatewayBody(refId, '5.00', 'USD', ''),
+        expectedState: 'MALFORMED',
+      },
+    ];
+
+    for (const c of cases) {
+      await withWaafiServer(
+        {
+          migrateTempDb: true,
+          mockFetch: async (_url, init) => {
+            const reqBody = JSON.parse(String(init?.body || '{}'));
+            const refId = reqBody?.serviceParams?.transactionInfo?.referenceId || '';
+            return jsonResponse(c.body(refId));
+          },
+        },
+        async ({ baseUrl, db }) => {
+          const res = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-idempotency-key': c.idem },
+            body: JSON.stringify({
+              phone: c.phone,
+              planId: '1m',
+              profileSnapshot: TEST_ADULT_PROFILE,
+            }),
+          });
+          assert.equal(res.status, 202, `${c.name}: expected HTTP 202 pending`);
+          const data = await res.json();
+          assert.equal(data.approved, false, `${c.name}: must NOT approve`);
+          assert.equal(data.pending, true, `${c.name}: must stay pending`);
+          assert.equal(data.status, 'PENDING_VERIFICATION');
+          assert.equal(data.gatewayState, c.expectedState);
+          assert.equal(data.pass, null);
+
+          const passCnt = await db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM plan_passes');
+          assert.equal(passCnt?.cnt, 0, `${c.name}: must NOT create plan_passes`);
+        },
+      );
+    }
+  });
+
+  it('10 & 11. keeps order PENDING_VERIFICATION on timeout and network error with zero automatic retries', async () => {
+    for (const mode of ['timeout', 'network'] as const) {
+      await withWaafiServer(
+        {
+          migrateTempDb: true,
+          mockFetch: async () => {
+            if (mode === 'timeout') {
+              const err = new Error(`Request timed out with apiKey=${TEST_API_KEY}`);
+              err.name = 'TimeoutError';
+              throw err;
+            }
+            throw new Error(`ECONNRESET contacting gateway merchantUid=${TEST_MERCHANT_UID}`);
+          },
+        },
+        async ({ baseUrl, db, captures }) => {
+          const res = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-idempotency-key': `idem-${mode}-check-00001` },
+            body: JSON.stringify({
+              phone: '0615222333',
+              planId: '3m',
+              profileSnapshot: TEST_ADULT_PROFILE,
+            }),
+          });
+          assert.equal(res.status, 202);
+          const data = await res.json();
+          assert.equal(data.approved, false);
+          assert.equal(data.pending, true);
+          assert.equal(data.status, 'PENDING_VERIFICATION');
+          assert.equal(data.gatewayState, mode === 'timeout' ? 'TIMEOUT' : 'NETWORK_ERROR');
+          assert.match(String(data.message), /ha bixin mar kale/i);
+          assert.equal(captures.length, 1, `${mode}: must NOT automatically retry`);
+
+          const row = await db.get<{ status: string; gateway_state: string }>(
+            'SELECT status, gateway_state FROM payment_orders WHERE reference_id = ?',
+            [data.referenceId],
+          );
+          assert.equal(row?.status, 'PENDING_VERIFICATION');
+          assert.equal(row?.gateway_state, mode === 'timeout' ? 'TIMEOUT' : 'NETWORK_ERROR');
+
+          const passCnt = await db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM plan_passes');
+          assert.equal(passCnt?.cnt, 0);
+        },
+      );
+    }
+  });
+
+  it('13 & 15. preserves legacy payment compatibility, handles DECLINED/CANCELLED, and never leaks secrets in public config or logs', async () => {
+    const capturedLogs: string[] = [];
+    const origInfo = console.info;
+    const origWarn = console.warn;
+    const origError = console.error;
+    console.info = (...args: unknown[]) => capturedLogs.push(args.map(String).join(' '));
+    console.warn = (...args: unknown[]) => capturedLogs.push(args.map(String).join(' '));
+    console.error = (...args: unknown[]) => capturedLogs.push(args.map(String).join(' '));
+
+    try {
+      await withWaafiServer(
+        {
+          migrateTempDb: true,
+          mockFetch: async (_url, init) => {
+            const reqBody = JSON.parse(String(init?.body || '{}'));
+            const refId = reqBody?.serviceParams?.transactionInfo?.referenceId || '';
+            return jsonResponse({
+              responseCode: '5206',
+              errorCode: '5206',
+              responseMsg: `RCS_USER_REJECTED apiKey=${TEST_API_KEY}`,
+              params: { state: 'DECLINED', referenceId: refId },
+            });
+          },
+        },
+        async ({ baseUrl, db }) => {
+          // 15. Public payment config exposes only non-secret status
+          const pubCfgRes = await fetch(`${baseUrl}/api/public/payment-config`);
+          const pubCfgText = await pubCfgRes.text();
+          assert.equal(pubCfgText.includes(TEST_API_KEY), false);
+          assert.equal(pubCfgText.includes(TEST_API_USER_ID), false);
+          assert.equal(pubCfgText.includes(TEST_MERCHANT_UID), false);
+          assert.equal(pubCfgText.includes('sandbox.waafipay.com'), false);
+          const pubCfg = JSON.parse(pubCfgText);
+          assert.equal(pubCfg.waafipayEnv, 'sandbox');
+          assert.equal(pubCfg.waafipayConfigured, true);
+          assert.equal(pubCfg.waafipaySchemaReady, true);
+          assert.equal(pubCfg.evcApiConfigured, true);
+
+          // DECLINED maps cleanly to REJECTED
+          const decRes = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-idempotency-key': 'idem-declined-test-00001' },
+            body: JSON.stringify({
+              phone: '0615444555',
+              planId: '1m',
+              profileSnapshot: TEST_ADULT_PROFILE,
+            }),
+          });
+          assert.equal(decRes.status, 200);
+          const decJson = await decRes.json();
+          assert.equal(decJson.approved, false);
+          assert.equal(decJson.rejected, true);
+          assert.equal(decJson.status, 'REJECTED');
+          assert.equal(decJson.gatewayState, 'DECLINED');
+          assert.equal(JSON.stringify(decJson).includes(TEST_API_KEY), false);
+
+          // 13. Insert a legacy manual APPROVED order (WaafiPay columns NULL) and verify status + verify endpoints work
+          const now = '2026-12-01T00:00:00.000Z';
+          await db.run(
+            `INSERT INTO payment_orders (
+              id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+              sender_phone, receiver_number, customer_note, goal, external_tx_id,
+              status, rejection_reason, verified_by, profile_snapshot, referral_code,
+              created_at, updated_at
+            ) VALUES ('leg_1', 'MAN-LEGACY-1', '3m', 10, 'manual', 'Legacy User', '0615888999', '0615000101', 'Legacy transfer', 'fat_loss', 'LEG-TX-1', 'APPROVED', '', 'Admin', ?, '', ?, ?)`,
+            [JSON.stringify(TEST_ADULT_PROFILE), now, now],
+          );
+
+          const recoverRes = await fetch(`${baseUrl}/api/payments/recover`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ referenceId: 'MAN-LEGACY-1', senderPhone: '0615888999' }),
+          });
+          assert.equal(recoverRes.status, 200);
+          const recJson = await recoverRes.json();
+          assert.ok(recJson.orderToken);
+
+          const legacySt = await fetch(`${baseUrl}/api/payments/status/MAN-LEGACY-1`, {
+            headers: { 'x-order-token': recJson.orderToken },
+          });
+          const legacyStJson = await legacySt.json();
+          assert.equal(legacyStJson.approved, true);
+          assert.equal(legacyStJson.paymentMethod, 'manual');
+          assert.ok(legacyStJson.pass?.passCode);
+
+          const allLogs = capturedLogs.join('\n');
+          assert.equal(allLogs.includes(TEST_API_KEY), false, 'logs must not contain API key');
+          assert.equal(allLogs.includes(TEST_API_USER_ID), false, 'logs must not contain API user ID');
+          assert.equal(allLogs.includes(TEST_MERCHANT_UID), false, 'logs must not contain merchant UID');
+          assert.equal(allLogs.includes('252615444555'), false, 'logs must not contain full phone number');
+        },
+      );
+    } finally {
+      console.info = origInfo;
+      console.warn = origWarn;
+      console.error = origError;
     }
   });
 });

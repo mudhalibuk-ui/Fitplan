@@ -1277,3 +1277,457 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// WAAFIPAY STEP 2: GUARDED, OPT-IN, ADDITIVE DATABASE MIGRATION PREPARATION
+// ---------------------------------------------------------------------------
+// IMPORTANT: These helpers are NEVER called automatically during app startup
+// (`initMysqlSchema`, `initSqliteDatabase`, or `createFitPlanDb`). They only
+// execute when invoked explicitly with `{ authorized: true }` after backup
+// and target environment confirmation.
+
+export type WaafiPayOrderColumnName =
+  | 'gateway_env'
+  | 'gateway_state'
+  | 'gateway_response_code'
+  | 'gateway_error_code'
+  | 'issuer_transaction_id'
+  | 'idempotency_key_hash'
+  | 'webhook_event_id'
+  | 'reconciled_at';
+
+export interface WaafiPayOrderColumnSpec {
+  readonly name: WaafiPayOrderColumnName;
+  readonly mysqlType: string;
+  readonly sqliteType: string;
+}
+
+export const WAAFIPAY_PAYMENT_ORDER_COLUMNS: readonly WaafiPayOrderColumnSpec[] = Object.freeze([
+  { name: 'gateway_env', mysqlType: 'VARCHAR(32) NULL', sqliteType: 'TEXT NULL' },
+  { name: 'gateway_state', mysqlType: 'VARCHAR(40) NULL', sqliteType: 'TEXT NULL' },
+  { name: 'gateway_response_code', mysqlType: 'VARCHAR(24) NULL', sqliteType: 'TEXT NULL' },
+  { name: 'gateway_error_code', mysqlType: 'VARCHAR(32) NULL', sqliteType: 'TEXT NULL' },
+  { name: 'issuer_transaction_id', mysqlType: 'VARCHAR(120) NULL', sqliteType: 'TEXT NULL' },
+  { name: 'idempotency_key_hash', mysqlType: 'VARCHAR(128) NULL', sqliteType: 'TEXT NULL' },
+  { name: 'webhook_event_id', mysqlType: 'VARCHAR(120) NULL', sqliteType: 'TEXT NULL' },
+  { name: 'reconciled_at', mysqlType: 'VARCHAR(64) NULL', sqliteType: 'TEXT NULL' },
+]);
+
+export const WAAFIPAY_WEBHOOK_EVENTS_TABLE = 'payment_webhook_events';
+export const WAAFIPAY_IDEMPOTENCY_INDEX_NAME = 'uq_payment_orders_idempotency_hash';
+export const WAAFIPAY_WEBHOOK_REF_INDEX_NAME = 'idx_payment_webhook_events_ref';
+export const WAAFIPAY_WEBHOOK_STATUS_INDEX_NAME = 'idx_payment_webhook_events_status';
+
+export interface PaymentWebhookEventInsertInput {
+  id: string;
+  event_id: string;
+  gateway_env?: string | null;
+  reference_id?: string | null;
+  event_type?: string | null;
+  payload_hash?: string | null;
+  processing_status?: string;
+  received_at: string;
+  processed_at?: string | null;
+  created_at: string;
+}
+
+export interface WaafiPayMigrationOptions {
+  /** Must be strictly `true` to execute DDL statements after backup confirmation. */
+  authorized: boolean;
+  /** When `true`, inspects schema and returns planned SQL statements without mutating the DB. */
+  dryRun?: boolean;
+  /** Optional human-readable environment label echoed in the migration report. */
+  targetLabel?: string;
+}
+
+export interface WaafiPayMigrationResult {
+  dialect: 'mysql' | 'sqlite';
+  targetLabel: string;
+  authorized: boolean;
+  dryRun: boolean;
+  applied: boolean;
+  addedColumns: string[];
+  skippedColumns: string[];
+  createdWebhookEventsTable: boolean;
+  createdIndexes: string[];
+  skippedIndexes: string[];
+  duplicateIdempotencyHashesDetected: number;
+  duplicateWebhookEventIdsDetected: number;
+  plannedStatements: string[];
+  notes: string[];
+}
+
+export function buildWaafiPayOrderColumnSql(
+  dialect: 'mysql' | 'sqlite',
+  column: WaafiPayOrderColumnSpec,
+): string {
+  const colType = dialect === 'mysql' ? column.mysqlType : column.sqliteType;
+  return `ALTER TABLE payment_orders ADD COLUMN ${column.name} ${colType}`;
+}
+
+export function buildWaafiPayWebhookEventsTableSql(dialect: 'mysql' | 'sqlite'): string {
+  if (dialect === 'mysql') {
+    return `CREATE TABLE IF NOT EXISTS ${WAAFIPAY_WEBHOOK_EVENTS_TABLE} (
+      id VARCHAR(100) PRIMARY KEY,
+      event_id VARCHAR(120) NOT NULL,
+      gateway_env VARCHAR(32) NULL,
+      reference_id VARCHAR(100) NULL,
+      event_type VARCHAR(80) NULL,
+      payload_hash VARCHAR(128) NULL,
+      processing_status VARCHAR(40) NOT NULL DEFAULT 'RECEIVED',
+      received_at VARCHAR(64) NOT NULL,
+      processed_at VARCHAR(64) NULL,
+      created_at VARCHAR(64) NOT NULL,
+      UNIQUE KEY uq_payment_webhook_events_event_id (event_id),
+      INDEX ${WAAFIPAY_WEBHOOK_REF_INDEX_NAME} (reference_id),
+      INDEX ${WAAFIPAY_WEBHOOK_STATUS_INDEX_NAME} (processing_status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`;
+  }
+  return `CREATE TABLE IF NOT EXISTS ${WAAFIPAY_WEBHOOK_EVENTS_TABLE} (
+      id TEXT PRIMARY KEY,
+      event_id TEXT UNIQUE NOT NULL,
+      gateway_env TEXT NULL,
+      reference_id TEXT NULL,
+      event_type TEXT NULL,
+      payload_hash TEXT NULL,
+      processing_status TEXT NOT NULL DEFAULT 'RECEIVED',
+      received_at TEXT NOT NULL,
+      processed_at TEXT NULL,
+      created_at TEXT NOT NULL
+    )`;
+}
+
+export function buildWaafiPayWebhookIndexSqlList(dialect: 'mysql' | 'sqlite'): string[] {
+  if (dialect === 'mysql') {
+    return [
+      `CREATE INDEX ${WAAFIPAY_WEBHOOK_REF_INDEX_NAME} ON ${WAAFIPAY_WEBHOOK_EVENTS_TABLE} (reference_id)`,
+      `CREATE INDEX ${WAAFIPAY_WEBHOOK_STATUS_INDEX_NAME} ON ${WAAFIPAY_WEBHOOK_EVENTS_TABLE} (processing_status)`,
+    ];
+  }
+  return [
+    `CREATE INDEX IF NOT EXISTS ${WAAFIPAY_WEBHOOK_REF_INDEX_NAME} ON ${WAAFIPAY_WEBHOOK_EVENTS_TABLE}(reference_id)`,
+    `CREATE INDEX IF NOT EXISTS ${WAAFIPAY_WEBHOOK_STATUS_INDEX_NAME} ON ${WAAFIPAY_WEBHOOK_EVENTS_TABLE}(processing_status)`,
+  ];
+}
+
+export function buildWaafiPayIdempotencyUniqueIndexSql(dialect: 'mysql' | 'sqlite'): string {
+  if (dialect === 'mysql') {
+    return `CREATE UNIQUE INDEX ${WAAFIPAY_IDEMPOTENCY_INDEX_NAME} ON payment_orders (idempotency_key_hash)`;
+  }
+  return `CREATE UNIQUE INDEX IF NOT EXISTS ${WAAFIPAY_IDEMPOTENCY_INDEX_NAME} ON payment_orders(idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL AND idempotency_key_hash <> ''`;
+}
+
+export interface WaafiPayMigrationPlan {
+  dialect: 'mysql' | 'sqlite';
+  columnsToAdd: WaafiPayOrderColumnSpec[];
+  skippedColumns: string[];
+  createWebhookEventsTable: boolean;
+  indexesToCreate: Array<{ name: string; sql: string }>;
+  skippedIndexes: string[];
+  statements: string[];
+  notes: string[];
+}
+
+/**
+ * Pure SQL migration planner for both MySQL and SQLite.
+ * Produces only additive, non-destructive statements based on inspected schema state.
+ */
+export function buildWaafiPayMigrationPlan(params: {
+  dialect: 'mysql' | 'sqlite';
+  existingOrderColumns: Iterable<string>;
+  existingOrderIndexes: Iterable<string>;
+  webhookTableExists: boolean;
+  existingWebhookIndexes: Iterable<string>;
+  duplicateIdempotencyHashesCount?: number;
+  duplicateWebhookEventIdsCount?: number;
+}): WaafiPayMigrationPlan {
+  const { dialect } = params;
+  const orderCols = new Set(Array.from(params.existingOrderColumns, (c) => c.toLowerCase()));
+  const orderIdx = new Set(Array.from(params.existingOrderIndexes, (i) => i.toLowerCase()));
+  const webhookIdx = new Set(Array.from(params.existingWebhookIndexes, (i) => i.toLowerCase()));
+  const dupIdem = Math.max(0, Number(params.duplicateIdempotencyHashesCount) || 0);
+  const dupEvents = Math.max(0, Number(params.duplicateWebhookEventIdsCount) || 0);
+
+  const columnsToAdd: WaafiPayOrderColumnSpec[] = [];
+  const skippedColumns: string[] = [];
+  const statements: string[] = [];
+  const indexesToCreate: Array<{ name: string; sql: string }> = [];
+  const skippedIndexes: string[] = [];
+  const notes: string[] = [];
+
+  for (const col of WAAFIPAY_PAYMENT_ORDER_COLUMNS) {
+    if (orderCols.has(col.name.toLowerCase())) {
+      skippedColumns.push(col.name);
+    } else {
+      columnsToAdd.push(col);
+      statements.push(buildWaafiPayOrderColumnSql(dialect, col));
+    }
+  }
+
+  const createWebhookEventsTable = !params.webhookTableExists;
+  if (createWebhookEventsTable) {
+    statements.push(buildWaafiPayWebhookEventsTableSql(dialect));
+    if (dialect === 'sqlite') {
+      const [refSql, statusSql] = buildWaafiPayWebhookIndexSqlList('sqlite');
+      indexesToCreate.push(
+        { name: WAAFIPAY_WEBHOOK_REF_INDEX_NAME, sql: refSql },
+        { name: WAAFIPAY_WEBHOOK_STATUS_INDEX_NAME, sql: statusSql },
+      );
+      statements.push(refSql, statusSql);
+    } else {
+      // MySQL creates these indexes inline inside CREATE TABLE
+      skippedIndexes.push(WAAFIPAY_WEBHOOK_REF_INDEX_NAME, WAAFIPAY_WEBHOOK_STATUS_INDEX_NAME);
+    }
+  } else {
+    const [refSql, statusSql] = buildWaafiPayWebhookIndexSqlList(dialect);
+    if (!webhookIdx.has(WAAFIPAY_WEBHOOK_REF_INDEX_NAME)) {
+      indexesToCreate.push({ name: WAAFIPAY_WEBHOOK_REF_INDEX_NAME, sql: refSql });
+      statements.push(refSql);
+    } else {
+      skippedIndexes.push(WAAFIPAY_WEBHOOK_REF_INDEX_NAME);
+    }
+    if (!webhookIdx.has(WAAFIPAY_WEBHOOK_STATUS_INDEX_NAME)) {
+      indexesToCreate.push({ name: WAAFIPAY_WEBHOOK_STATUS_INDEX_NAME, sql: statusSql });
+      statements.push(statusSql);
+    } else {
+      skippedIndexes.push(WAAFIPAY_WEBHOOK_STATUS_INDEX_NAME);
+    }
+    if (dupEvents > 0) {
+      notes.push(`Detected ${dupEvents} duplicate event_id group(s) in ${WAAFIPAY_WEBHOOK_EVENTS_TABLE}; manual review required.`);
+    }
+  }
+
+  if (orderIdx.has(WAAFIPAY_IDEMPOTENCY_INDEX_NAME)) {
+    skippedIndexes.push(WAAFIPAY_IDEMPOTENCY_INDEX_NAME);
+  } else if (dupIdem > 0) {
+    skippedIndexes.push(WAAFIPAY_IDEMPOTENCY_INDEX_NAME);
+    notes.push(
+      `Skipped unique index ${WAAFIPAY_IDEMPOTENCY_INDEX_NAME}: detected ${dupIdem} duplicate non-empty idempotency_key_hash group(s) in payment_orders.`,
+    );
+  } else {
+    const idxSql = buildWaafiPayIdempotencyUniqueIndexSql(dialect);
+    indexesToCreate.push({ name: WAAFIPAY_IDEMPOTENCY_INDEX_NAME, sql: idxSql });
+    statements.push(idxSql);
+  }
+
+  return {
+    dialect,
+    columnsToAdd,
+    skippedColumns,
+    createWebhookEventsTable,
+    indexesToCreate,
+    skippedIndexes,
+    statements,
+    notes,
+  };
+}
+
+async function inspectExistingColumns(runner: DbRunner, tableName: string): Promise<string[]> {
+  if (runner.dialect === 'mysql') {
+    const rows = await runner.all<{ COLUMN_NAME: string }>(
+      `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+      [tableName],
+    );
+    return rows.map((r) => String(r.COLUMN_NAME || '')).filter(Boolean);
+  }
+  const rows = await runner.all<{ name: string }>(`PRAGMA table_info(${tableName})`);
+  return rows.map((r) => String(r.name || '')).filter(Boolean);
+}
+
+async function inspectExistingTableExists(runner: DbRunner, tableName: string): Promise<boolean> {
+  if (runner.dialect === 'mysql') {
+    const row = await runner.get<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt
+       FROM INFORMATION_SCHEMA.TABLES
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+      [tableName],
+    );
+    return Number(row?.cnt || 0) > 0;
+  }
+  const row = await runner.get<{ name: string }>(
+    `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`,
+    [tableName],
+  );
+  return Boolean(row?.name);
+}
+
+async function inspectExistingIndexes(runner: DbRunner, tableName: string): Promise<string[]> {
+  if (runner.dialect === 'mysql') {
+    const rows = await runner.all<{ INDEX_NAME: string }>(
+      `SELECT DISTINCT INDEX_NAME
+       FROM INFORMATION_SCHEMA.STATISTICS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+      [tableName],
+    );
+    return rows.map((r) => String(r.INDEX_NAME || '')).filter(Boolean);
+  }
+  const rows = await runner.all<{ name: string }>(`PRAGMA index_list(${tableName})`);
+  return rows.map((r) => String(r.name || '')).filter(Boolean);
+}
+
+async function countDuplicateNonEmptyValues(
+  runner: DbRunner,
+  tableName: string,
+  columnName: string,
+): Promise<number> {
+  const row = await runner.get<{ dup_groups: number }>(
+    `SELECT COUNT(*) AS dup_groups FROM (
+       SELECT ${columnName}
+       FROM ${tableName}
+       WHERE ${columnName} IS NOT NULL AND ${columnName} <> ''
+       GROUP BY ${columnName}
+       HAVING COUNT(*) > 1
+     ) AS dup_check`,
+  );
+  return Number(row?.dup_groups || 0);
+}
+
+/**
+ * Guarded, idempotent, additive migration runner for WaafiPay Step 2.
+ *
+ * SAFETY:
+ * - Refuses to execute unless `options.authorized === true`.
+ * - Supports `dryRun: true` to inspect schema and return planned SQL without mutating anything.
+ * - Never runs automatically during application startup.
+ * - Uses advisory locking (`GET_LOCK`) on MySQL and `BEGIN IMMEDIATE` transaction on SQLite.
+ * - Checks existing columns/tables/indexes and duplicate keys before adding constraints.
+ */
+export async function runWaafiPayDatabaseMigration(
+  db: Pick<FitPlanDb, 'dialect' | 'get' | 'all' | 'run' | 'transaction'>,
+  options: WaafiPayMigrationOptions,
+): Promise<WaafiPayMigrationResult> {
+  if (!options || options.authorized !== true) {
+    throw new Error(
+      'WaafiPay database migration refused: explicit { authorized: true } confirmation is required after backup and target environment verification.',
+    );
+  }
+
+  const dryRun = Boolean(options.dryRun);
+  const targetLabel = String(options.targetLabel || db.dialect).trim() || db.dialect;
+
+  const executeWithRunner = async (runner: DbRunner): Promise<WaafiPayMigrationResult> => {
+    const existingOrderColumns = await inspectExistingColumns(runner, 'payment_orders');
+    if (existingOrderColumns.length === 0) {
+      throw new Error('Cannot prepare WaafiPay migration: table "payment_orders" was not found.');
+    }
+
+    const existingOrderIndexes = await inspectExistingIndexes(runner, 'payment_orders');
+    const webhookTableExists = await inspectExistingTableExists(runner, WAAFIPAY_WEBHOOK_EVENTS_TABLE);
+    const existingWebhookIndexes = webhookTableExists
+      ? await inspectExistingIndexes(runner, WAAFIPAY_WEBHOOK_EVENTS_TABLE)
+      : [];
+
+    const hasIdemCol = existingOrderColumns.some((c) => c.toLowerCase() === 'idempotency_key_hash');
+    const duplicateIdempotencyHashesDetected = hasIdemCol
+      ? await countDuplicateNonEmptyValues(runner, 'payment_orders', 'idempotency_key_hash')
+      : 0;
+
+    const duplicateWebhookEventIdsDetected = webhookTableExists
+      ? await countDuplicateNonEmptyValues(runner, WAAFIPAY_WEBHOOK_EVENTS_TABLE, 'event_id')
+      : 0;
+
+    const plan = buildWaafiPayMigrationPlan({
+      dialect: runner.dialect,
+      existingOrderColumns,
+      existingOrderIndexes,
+      webhookTableExists,
+      existingWebhookIndexes,
+      duplicateIdempotencyHashesCount: duplicateIdempotencyHashesDetected,
+      duplicateWebhookEventIdsCount: duplicateWebhookEventIdsDetected,
+    });
+
+    if (dryRun) {
+      return {
+        dialect: runner.dialect,
+        targetLabel,
+        authorized: true,
+        dryRun: true,
+        applied: false,
+        addedColumns: [],
+        skippedColumns: plan.skippedColumns,
+        createdWebhookEventsTable: false,
+        createdIndexes: [],
+        skippedIndexes: plan.skippedIndexes,
+        duplicateIdempotencyHashesDetected,
+        duplicateWebhookEventIdsDetected,
+        plannedStatements: plan.statements,
+        notes: [...plan.notes, 'Dry run only: no database schema changes were executed.'],
+      };
+    }
+
+    for (const stmt of plan.statements) {
+      await runner.run(stmt);
+    }
+
+    return {
+      dialect: runner.dialect,
+      targetLabel,
+      authorized: true,
+      dryRun: false,
+      applied: plan.statements.length > 0,
+      addedColumns: plan.columnsToAdd.map((c) => c.name),
+      skippedColumns: plan.skippedColumns,
+      createdWebhookEventsTable: plan.createWebhookEventsTable,
+      createdIndexes: plan.indexesToCreate.map((i) => i.name),
+      skippedIndexes: plan.skippedIndexes,
+      duplicateIdempotencyHashesDetected,
+      duplicateWebhookEventIdsDetected,
+      plannedStatements: plan.statements,
+      notes: plan.notes,
+    };
+  };
+
+  if (db.dialect === 'sqlite') {
+    return await db.transaction(async (tx) => executeWithRunner(tx));
+  }
+
+  // MySQL DDL auto-commits; serialize concurrent migration runs with a named advisory lock.
+  const lockName = 'fitplan_waafipay_step2_migration';
+  const lockRow = await db.get<{ acquired: number | null }>('SELECT GET_LOCK(?, 10) AS acquired', [lockName]);
+  if (Number(lockRow?.acquired) !== 1) {
+    throw new Error('Could not acquire MySQL migration advisory lock; another migration may be running.');
+  }
+  try {
+    return await executeWithRunner(db);
+  } finally {
+    await db.get('SELECT RELEASE_LOCK(?) AS released', [lockName]).catch(() => {});
+  }
+}
+
+/**
+ * Inserts a webhook event row safely while guaranteeing idempotent deduplication on `event_id`.
+ * Repeated deliveries with the same `event_id` are ignored without error or duplicate rows.
+ */
+export async function insertPaymentWebhookEventIfAbsent(
+  runner: DbRunner,
+  event: PaymentWebhookEventInsertInput,
+): Promise<{ inserted: boolean }> {
+  const sql =
+    runner.dialect === 'mysql'
+      ? `INSERT IGNORE INTO ${WAAFIPAY_WEBHOOK_EVENTS_TABLE} (
+           id, event_id, gateway_env, reference_id, event_type, payload_hash,
+           processing_status, received_at, processed_at, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      : `INSERT OR IGNORE INTO ${WAAFIPAY_WEBHOOK_EVENTS_TABLE} (
+           id, event_id, gateway_env, reference_id, event_type, payload_hash,
+           processing_status, received_at, processed_at, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+  const result = await runner.run(sql, [
+    event.id,
+    event.event_id,
+    event.gateway_env ?? null,
+    event.reference_id ?? null,
+    event.event_type ?? null,
+    event.payload_hash ?? null,
+    event.processing_status ?? 'RECEIVED',
+    event.received_at,
+    event.processed_at ?? null,
+    event.created_at,
+  ]);
+
+  return { inserted: Number(result.changes) > 0 };
+}
+

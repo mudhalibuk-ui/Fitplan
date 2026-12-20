@@ -9,7 +9,20 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
 import QRCode from 'qrcode';
-import { createFitPlanDb } from './db';
+import {
+  createFitPlanDb,
+  WAAFIPAY_PAYMENT_ORDER_COLUMNS,
+  WAAFIPAY_WEBHOOK_EVENTS_TABLE,
+  type DbRunner,
+} from './db';
+import {
+  resolveWaafiPayConfig,
+  describeWaafiPayConfig,
+  normalizeSomaliEvcPhone,
+  executeWaafiPayPurchase,
+  maskPhoneForAudit,
+  redactWaafiPaySecrets,
+} from './server/waafipay';
 import {
   calculateAdultMetrics,
   computeRecipeBreakdown,
@@ -54,6 +67,14 @@ interface PaymentOrderRow {
   rejection_reason: string;
   verified_by: string;
   referral_code?: string;
+  gateway_env?: string | null;
+  gateway_state?: string | null;
+  gateway_response_code?: string | null;
+  gateway_error_code?: string | null;
+  issuer_transaction_id?: string | null;
+  idempotency_key_hash?: string | null;
+  webhook_event_id?: string | null;
+  reconciled_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -195,6 +216,8 @@ export async function createFitPlanApp(options?: {
   disableExternalAi?: boolean;
   tokenSecret?: string;
   trustProxy?: boolean | number | string;
+  /** Optional dependency injection strictly for isolated unit/integration tests using mocked fetch. */
+  waafiPayFetchImpl?: typeof globalThis.fetch;
 }) {
   if (options?.dataDir) {
     process.env.FITPLAN_DATA_DIR = options.dataDir;
@@ -375,7 +398,7 @@ export async function createFitPlanApp(options?: {
     updated_at: string;
   }
 
-  async function generateUniquePassCode(): Promise<string> {
+  async function generateUniquePassCode(runner: DbRunner = db): Promise<string> {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     for (let attempt = 0; attempt < 10; attempt++) {
       const bytes = crypto.randomBytes(12);
@@ -383,7 +406,7 @@ export async function createFitPlanApp(options?: {
       for (let i = 0; i < 12; i++) {
         code += alphabet[bytes[i] % alphabet.length];
       }
-      const existing = await db.get('SELECT pass_code FROM plan_passes WHERE pass_code = ?', [code]);
+      const existing = await runner.get('SELECT pass_code FROM plan_passes WHERE pass_code = ?', [code]);
       if (!existing) return code;
     }
     return `FP-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
@@ -653,12 +676,22 @@ export async function createFitPlanApp(options?: {
 
   async function ensurePlanPassForOrder(
     order: PaymentOrderRow & { profile_snapshot?: string },
-    incomingProfile?: Record<string, unknown> | null
+    incomingProfile?: Record<string, unknown> | null,
+    runner: DbRunner = db,
+    options?: { skipAccessToken?: boolean },
   ): Promise<PlanPassRow | null> {
-    if (!order || order.status !== 'APPROVED') return null;
-    const existing = await db.get<PlanPassRow>(
+    if (!order || !order.reference_id) return null;
+
+    // Re-read authoritative order status from database before creating or returning a pass
+    const currentOrder = await runner.get<PaymentOrderRow & { profile_snapshot?: string }>(
+      'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+      [order.reference_id],
+    );
+    if (!currentOrder || currentOrder.status !== 'APPROVED') return null;
+
+    const existing = await runner.get<PlanPassRow>(
       'SELECT * FROM plan_passes WHERE order_reference_id = ?',
-      [order.reference_id]
+      [currentOrder.reference_id],
     );
 
     const now = new Date().toISOString();
@@ -666,7 +699,7 @@ export async function createFitPlanApp(options?: {
     if (existing) {
       if (incomingProfile && Object.keys(incomingProfile).length > 0) {
         const serialized = JSON.stringify(incomingProfile);
-        await db.run('UPDATE plan_passes SET profile_json = ?, updated_at = ? WHERE pass_code = ?', [
+        await runner.run('UPDATE plan_passes SET profile_json = ?, updated_at = ? WHERE pass_code = ?', [
           serialized,
           now,
           existing.pass_code,
@@ -677,43 +710,60 @@ export async function createFitPlanApp(options?: {
       return existing;
     }
 
-    const tier = PLAN_TIERS_SERVER[order.plan_id] || PLAN_TIERS_SERVER['3m'];
-    const passCode = await generateUniquePassCode();
-    const startDate = order.updated_at && Number.isFinite(Date.parse(order.updated_at)) ? new Date(order.updated_at) : new Date();
+    const tier = PLAN_TIERS_SERVER[currentOrder.plan_id] || PLAN_TIERS_SERVER['3m'];
+    const passCode = await generateUniquePassCode(runner);
+    const startDate =
+      currentOrder.updated_at && Number.isFinite(Date.parse(currentOrder.updated_at))
+        ? new Date(currentOrder.updated_at)
+        : new Date();
     const expiresDate = new Date(startDate.getTime() + tier.totalDays * 86400000);
     const maxRecalibrations = Math.max(2, tier.months * 2);
 
     let profileJson = '{}';
     if (incomingProfile && Object.keys(incomingProfile).length > 0) {
       profileJson = JSON.stringify(incomingProfile);
-    } else if (order.profile_snapshot && order.profile_snapshot.length > 2) {
-      profileJson = order.profile_snapshot;
+    } else if (currentOrder.profile_snapshot && currentOrder.profile_snapshot.length > 2) {
+      profileJson = currentOrder.profile_snapshot;
     }
 
-    await db.run(
-      `INSERT INTO plan_passes (
-        pass_code, order_reference_id, plan_id, total_days, customer_name, goal,
-        profile_json, started_at, expires_at, recalibrations_used, max_recalibrations,
-        last_recalibrated_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, '', ?, ?)`,
-      [
-        passCode,
-        order.reference_id,
-        order.plan_id,
-        tier.totalDays,
-        order.customer_name,
-        order.goal || '',
-        profileJson,
-        startDate.toISOString(),
-        expiresDate.toISOString(),
-        maxRecalibrations,
-        now,
-        now,
-      ]
-    );
+    try {
+      await runner.run(
+        `INSERT INTO plan_passes (
+          pass_code, order_reference_id, plan_id, total_days, customer_name, goal,
+          profile_json, started_at, expires_at, recalibrations_used, max_recalibrations,
+          last_recalibrated_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, '', ?, ?)`,
+        [
+          passCode,
+          currentOrder.reference_id,
+          currentOrder.plan_id,
+          tier.totalDays,
+          currentOrder.customer_name,
+          currentOrder.goal || '',
+          profileJson,
+          startDate.toISOString(),
+          expiresDate.toISOString(),
+          maxRecalibrations,
+          now,
+          now,
+        ],
+      );
+    } catch (insertErr: unknown) {
+      // Handle concurrent duplicate pass creation safely via UNIQUE(order_reference_id)
+      const raceExisting = await runner.get<PlanPassRow>(
+        'SELECT * FROM plan_passes WHERE order_reference_id = ?',
+        [currentOrder.reference_id],
+      );
+      if (raceExisting) {
+        return raceExisting;
+      }
+      throw insertErr;
+    }
 
-    await ensurePassAccessToken(passCode);
-    return (await db.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [passCode])) || null;
+    if (!options?.skipAccessToken && runner === db) {
+      await ensurePassAccessToken(passCode);
+    }
+    return (await runner.get<PlanPassRow>('SELECT * FROM plan_passes WHERE pass_code = ?', [passCode])) || null;
   }
 
   async function buildPassPayload(req: Request, pass: PlanPassRow, includeAccessToken = true) {
@@ -761,13 +811,86 @@ export async function createFitPlanApp(options?: {
     await db.upsertSetting(key, value, new Date().toISOString());
   }
 
+  /**
+   * Read-only readiness check verifying that the Step 2 additive WaafiPay schema migration
+   * has been explicitly applied before any direct WaafiPay EVC Plus request is allowed.
+   * Never executes DDL or auto-migrates.
+   */
+  async function checkWaafiPaySchemaReadiness(
+    runner: DbRunner = db,
+  ): Promise<{ ready: boolean; missingColumns: string[]; missingWebhookTable: boolean }> {
+    const requiredCols = WAAFIPAY_PAYMENT_ORDER_COLUMNS.map((c) => c.name);
+    try {
+      let existingCols: string[] = [];
+      let webhookTableExists = false;
+
+      if (runner.dialect === 'mysql') {
+        const colRows = await runner.all<{ COLUMN_NAME: string }>(
+          `SELECT COLUMN_NAME
+           FROM INFORMATION_SCHEMA.COLUMNS
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_orders'`,
+        );
+        existingCols = colRows.map((r) => String(r.COLUMN_NAME || '').toLowerCase());
+        const tblRow = await runner.get<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt
+           FROM INFORMATION_SCHEMA.TABLES
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+          [WAAFIPAY_WEBHOOK_EVENTS_TABLE],
+        );
+        webhookTableExists = Number(tblRow?.cnt || 0) > 0;
+      } else {
+        const colRows = await runner.all<{ name: string }>('PRAGMA table_info(payment_orders)');
+        existingCols = colRows.map((r) => String(r.name || '').toLowerCase());
+        const tblRow = await runner.get<{ name: string }>(
+          `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`,
+          [WAAFIPAY_WEBHOOK_EVENTS_TABLE],
+        );
+        webhookTableExists = Boolean(tblRow?.name);
+      }
+
+      const colSet = new Set(existingCols);
+      const missingColumns = requiredCols.filter((c) => !colSet.has(c.toLowerCase()));
+      const missingWebhookTable = !webhookTableExists;
+      return {
+        ready: missingColumns.length === 0 && !missingWebhookTable,
+        missingColumns,
+        missingWebhookTable,
+      };
+    } catch {
+      return {
+        ready: false,
+        missingColumns: [...requiredCols],
+        missingWebhookTable: true,
+      };
+    }
+  }
+
   function getEvcApiConfig() {
-    const apiUrl = (process.env.EVC_API_URL || '').trim();
-    const merchantUid = (process.env.EVC_MERCHANT_UID || '').trim();
-    const apiUserId = (process.env.EVC_API_USER_ID || '').trim();
-    const evcApiKey = (process.env.EVC_API_KEY || '').trim();
-    const configured = Boolean(apiUrl && merchantUid && apiUserId && evcApiKey && isSafeExternalApiUrl(apiUrl));
-    return { configured, apiUrl, merchantUid, apiUserId, evcApiKey };
+    const waafi = resolveWaafiPayConfig(process.env);
+    const summary = describeWaafiPayConfig(waafi);
+    return {
+      configured: summary.configured,
+      env: summary.env,
+      timeoutMs: summary.timeoutMs,
+      waafi,
+    };
+  }
+
+  function validateIdempotencyKeyInput(raw: unknown): { valid: true; key: string; hash: string } | { valid: false } {
+    const trimmed = String(raw ?? '').trim();
+    if (!/^[A-Za-z0-9._:-]{16,120}$/.test(trimmed)) {
+      return { valid: false };
+    }
+    return {
+      valid: true,
+      key: trimmed,
+      hash: sha256Hex(`waafipay:${trimmed}`),
+    };
+  }
+
+  function isUniqueConstraintError(err: unknown): boolean {
+    const msg = String(err instanceof Error ? err.message : err || '').toLowerCase();
+    return msg.includes('unique constraint') || msg.includes('duplicate entry') || msg.includes('er_dup_entry');
   }
 
   function isEnvAdminPasscodeSet(): boolean {
@@ -931,6 +1054,7 @@ export async function createFitPlanApp(options?: {
       const supportWhatsappConfigured = isWhatsappSupportConfigured(supportWhatsappNumber);
       const supportHours = await getSetting('support_hours', 'Sabti – Khamiis · 08:00 AM – 09:00 PM');
       const evcConfig = getEvcApiConfig();
+      const schemaReadiness = await checkWaafiPaySchemaReadiness(db);
       res.json({
         success: true,
         receiverNumber,
@@ -941,7 +1065,10 @@ export async function createFitPlanApp(options?: {
         supportWhatsappNumber,
         supportWhatsappConfigured,
         supportHours,
-        evcApiConfigured: evcConfig.configured,
+        evcApiConfigured: evcConfig.configured && schemaReadiness.ready,
+        waafipayEnv: evcConfig.env,
+        waafipayConfigured: evcConfig.configured,
+        waafipaySchemaReady: schemaReadiness.ready,
         plans: PLAN_TIERS_SERVER
       });
     } catch (err) {
@@ -1076,28 +1203,42 @@ Return strict JSON matching:
     }
   });
 
-  // Hormuud EVC Plus API Checkout Endpoint
+  // Hormuud WaafiPay EVC Plus API Checkout Endpoint (create-first, charge-second, strict verification)
   app.post('/api/payments/hormuud/evc-pay', rateLimitMiddleware('pay-submit', 12, 5 * 60 * 1000), async (req, res) => {
+    const waafiConfig = resolveWaafiPayConfig(process.env);
+    const explicitSecrets = waafiConfig.configured
+      ? [waafiConfig.apiKey, waafiConfig.apiUserId, waafiConfig.merchantUid]
+      : [];
     try {
       const { phone, planId, customerName, goal, profileSnapshot, refCode } = req.body || {};
-      const cleanPhone = sanitizePhone(phone);
-      const planKey = String(planId || '3m');
-      const canonicalTier = PLAN_TIERS_SERVER[planKey];
 
+      // 1. Strict plan validation (server-owned pricing; ignore client-supplied price/amount/currency)
+      const rawPlanId = typeof planId === 'string' ? planId.trim() : '';
+      const canonicalTier =
+        rawPlanId && Object.prototype.hasOwnProperty.call(PLAN_TIERS_SERVER, rawPlanId)
+          ? PLAN_TIERS_SERVER[rawPlanId]
+          : undefined;
       if (!canonicalTier) {
         return res.status(400).json({
           success: false,
           message: 'Xirmada la doortay ma saxna.'
         });
       }
+      const planKey = canonicalTier.id;
+      const numericAmount = canonicalTier.priceUsd;
 
-      if (!cleanPhone || cleanPhone.length < 7 || cleanPhone.length > 15) {
+      // 2. Strict Somali Hormuud EVC Plus phone normalization via server/waafipay.ts
+      const phoneCheck = normalizeSomaliEvcPhone(phone);
+      if (!phoneCheck.valid) {
         return res.status(400).json({
           success: false,
-          message: 'Fadlan geli lambar telefoon oo sax ah (tusaale: 252615XXXXXX).'
+          reasonCode: phoneCheck.reasonCode,
+          message: phoneCheck.messageSo,
         });
       }
+      const normalizedPhone = phoneCheck.normalized;
 
+      // 3. Adult (18+) eligibility validation via existing clinical rule
       const cleanProfile = sanitizeProfileSnapshot(profileSnapshot);
       const dobCheck = validateProfileAdultEligibility(cleanProfile);
       if (!dobCheck.valid) {
@@ -1108,200 +1249,439 @@ Return strict JSON matching:
         });
       }
 
-      const idempotencyKey = sanitizeText(req.headers['x-idempotency-key'] || req.body?.idempotencyKey || '', 120);
+      // 4. Require a valid client idempotency key to prevent duplicate charges
+      const rawIdemKey = req.headers['x-idempotency-key'] ?? req.body?.idempotencyKey;
+      const idemCheck = validateIdempotencyKeyInput(rawIdemKey);
+      if (!idemCheck.valid) {
+        return res.status(400).json({
+          success: false,
+          reasonCode: 'invalid_idempotency_key',
+          message: 'Codsigan ma wato furaha xaqiijinta (idempotency key). Fadlan bogga cusboonaysii oo mar kale isku day.',
+        });
+      }
+      const idempotencyKey = idemCheck.key;
+      const idempotencyKeyHash = idemCheck.hash;
       const candidateOrderToken = extractOrderTokenFromRequest(req);
 
-      // Prevent rapid duplicate submissions for the exact same phone & plan within 2 minutes
-      const recentCutoff = new Date(Date.now() - 120 * 1000).toISOString();
-      const existingPending = await db.get<PaymentOrderRow>(
-        `SELECT * FROM payment_orders
-         WHERE sender_phone = ? AND plan_id = ? AND status = 'PENDING_VERIFICATION' AND created_at >= ?
-         ORDER BY created_at DESC LIMIT 1`,
-        [cleanPhone, planKey, recentCutoff]
-      );
-      if (existingPending) {
-        const recoveredToken = await recoverOrderTokenForAuthorizedRetry(
-          existingPending.reference_id,
-          idempotencyKey,
-          candidateOrderToken,
-        );
-        return res.json({
-          success: true,
-          duplicate: true,
+      // 5. Refuse cleanly if Step 2 WaafiPay DB migration has NOT been applied (never auto-migrate or execute DDL)
+      const schemaReadiness = await checkWaafiPaySchemaReadiness(db);
+      if (!schemaReadiness.ready) {
+        console.warn('WaafiPay checkout temporarily unavailable: database schema is not ready.');
+        return res.status(503).json({
+          success: false,
           approved: false,
-          pending: true,
-          mode: existingPending.payment_method === 'evc_api' ? (getEvcApiConfig().configured ? 'live' : 'sandbox') : 'manual',
-          verificationMode: getEvcApiConfig().configured ? 'automatic_gateway' : 'manual_admin_verification',
-          referenceId: existingPending.reference_id,
-          ...(recoveredToken ? { orderToken: recoveredToken } : { requiresOrderRecovery: true }),
-          transactionId: existingPending.reference_id,
-          receiverNumber: existingPending.receiver_number,
-          amountUsd: existingPending.amount_usd,
-          status: existingPending.status,
-          message: `Codsi hore oo sugaya xaqiijin ayaa ku jira (${existingPending.reference_id}). Fadlan sug xaqiijinta.`,
+          pending: false,
+          temporarilyUnavailable: true,
+          reasonCode: 'schema_not_ready',
+          message:
+            'Adeegga tooska ah ee EVC Plus si ku-meel-gaar ah looma isticmaali karo hadda. Fadlan isticmaal habka Manual EVC Transfer.',
+        });
+      }
+
+      // 6. Refuse cleanly if WaafiPay server credentials/environment are not strictly configured
+      if (!waafiConfig.configured) {
+        console.warn(`WaafiPay checkout temporarily unavailable: ${waafiConfig.reasonCode}`);
+        return res.status(503).json({
+          success: false,
+          approved: false,
+          pending: false,
+          temporarilyUnavailable: true,
+          reasonCode: 'gateway_not_configured',
+          message:
+            'Adeegga tooska ah ee WaafiPay EVC Plus weli si buuxda looma dejin. Fadlan isticmaal habka Manual EVC Transfer.',
         });
       }
 
       const safeName = sanitizeText(customerName, 100) || 'Macmiilka FitPlan';
       const safeGoal = sanitizeText(goal, 40);
       const safeRefCode = sanitizeReferralCode(refCode);
-      const profileJsonStr = cleanProfile ? JSON.stringify({ ...cleanProfile, dob: dobCheck.dob, birthYear: dobCheck.birthYear }) : '{}';
-      const numericAmount = canonicalTier.priceUsd;
+      const profileJsonStr = cleanProfile
+        ? JSON.stringify({ ...cleanProfile, dob: dobCheck.dob, birthYear: dobCheck.birthYear })
+        : '{}';
       const receiverNumber = await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'));
-      const referenceId = `EVC-${canonicalTier.months}M-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
-      const orderId = crypto.randomUUID();
+      const newReferenceId = `EVC-${canonicalTier.months}M-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+      const newOrderId = crypto.randomUUID();
       const now = new Date().toISOString();
 
-      const evcConfig = getEvcApiConfig();
-
-      if (evcConfig.configured) {
-        let evcResponse: globalThis.Response;
-        try {
-          evcResponse = await fetch(evcConfig.apiUrl, {
-            method: 'POST',
-            signal: AbortSignal.timeout(12000),
-            headers: {
-              'Content-Type': 'application/json',
-              'x-api-key': evcConfig.evcApiKey
-            },
-            body: JSON.stringify({
-              schemaVersion: '1.0',
-              requestId: referenceId,
-              timestamp: now,
-              channelName: 'WEB',
-              serviceName: 'API_PURCHASE',
-              serviceParams: {
-                merchantUid: evcConfig.merchantUid,
-                apiUserId: evcConfig.apiUserId,
-                apiKey: evcConfig.evcApiKey,
-                paymentMethod: 'MWALLET_ACCOUNT',
-                payerInfo: { accountNo: cleanPhone },
-                transactionInfo: {
-                  referenceId,
-                  invoiceId: referenceId,
-                  amount: numericAmount,
-                  currency: 'USD',
-                  description: `FitPlan ${canonicalTier.label}`
-                }
-              }
-            })
-          });
-        } catch (fetchErr: any) {
-          return res.status(504).json({
-            success: false,
-            message: 'Xiriirka EVC Gateway waqtigii wuu ka dhammaaday. Fadlan mar kale isku day ama dooro Manual EVC Transfer.',
-          });
+      // 7. Create-first: reserve payment_orders record inside a transaction BEFORE calling WaafiPay
+      const reserveResult = await db.transaction(async (tx) => {
+        const existingByIdem = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+          'SELECT * FROM payment_orders WHERE idempotency_key_hash = ? LIMIT 1',
+          [idempotencyKeyHash],
+        );
+        if (existingByIdem) {
+          return { kind: 'existing' as const, order: existingByIdem };
         }
 
-        const evcData: any = await evcResponse.json().catch(() => ({}));
-        const approved = evcResponse.ok && (evcData?.responseCode === '2001' || evcData?.params?.state === 'APPROVED');
-        const txId = sanitizeText(evcData?.params?.transactionId || evcData?.transactionId || referenceId, 80);
-        const orderStatus: PaymentOrderRow['status'] = approved ? 'APPROVED' : 'PENDING_VERIFICATION';
-
-        await db.run(
-          `INSERT INTO payment_orders (
-            id, reference_id, plan_id, amount_usd, payment_method, customer_name,
-            sender_phone, receiver_number, customer_note, goal, external_tx_id,
-            status, rejection_reason, verified_by, profile_snapshot, referral_code, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`,
-          [
-            orderId,
-            referenceId,
-            planKey,
-            numericAmount,
-            safeName,
-            cleanPhone,
-            receiverNumber,
-            'Hormuud EVC API Checkout',
-            safeGoal,
-            txId,
-            orderStatus,
-            approved ? 'EVC API' : '',
-            profileJsonStr,
-            safeRefCode,
-            now,
-            now,
-          ]
+        // Prevent rapid duplicate submissions for the exact same normalized phone & plan within 2 minutes
+        const recentCutoff = new Date(Date.now() - 120 * 1000).toISOString();
+        const existingPending = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+          `SELECT * FROM payment_orders
+           WHERE sender_phone = ? AND plan_id = ? AND status = 'PENDING_VERIFICATION' AND created_at >= ?
+           ORDER BY created_at DESC LIMIT 1`,
+          [normalizedPhone, planKey, recentCutoff],
         );
+        if (existingPending) {
+          return { kind: 'existing' as const, order: existingPending };
+        }
 
-        const orderToken = await issueOrderAccessToken(referenceId, idempotencyKey);
-        let passPayload = null;
-        if (approved) {
-          const insertedOrder = await db.get<PaymentOrderRow & { profile_snapshot?: string }>(
-            'SELECT * FROM payment_orders WHERE reference_id = ?',
-            [referenceId]
+        try {
+          await tx.run(
+            `INSERT INTO payment_orders (
+              id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+              sender_phone, receiver_number, customer_note, goal, external_tx_id,
+              status, rejection_reason, verified_by, profile_snapshot, referral_code,
+              gateway_env, gateway_state, gateway_response_code, gateway_error_code,
+              issuer_transaction_id, idempotency_key_hash, webhook_event_id, reconciled_at,
+              created_at, updated_at
+            ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, '', 'PENDING_VERIFICATION', '', '', ?, ?, ?, 'INITIATED', '', '', '', ?, NULL, NULL, ?, ?)`,
+            [
+              newOrderId,
+              newReferenceId,
+              planKey,
+              numericAmount,
+              safeName,
+              normalizedPhone,
+              receiverNumber,
+              'WaafiPay EVC Plus Checkout',
+              safeGoal,
+              profileJsonStr,
+              safeRefCode,
+              waafiConfig.env,
+              idempotencyKeyHash,
+              now,
+              now,
+            ],
           );
-          if (insertedOrder) {
-            const passRow = await ensurePlanPassForOrder(insertedOrder, cleanProfile);
-            if (passRow) {
-              passPayload = await buildPassPayload(req, passRow, true);
+        } catch (insertErr: unknown) {
+          if (isUniqueConstraintError(insertErr)) {
+            const raceExisting = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+              'SELECT * FROM payment_orders WHERE idempotency_key_hash = ? LIMIT 1',
+              [idempotencyKeyHash],
+            );
+            if (raceExisting) {
+              return { kind: 'existing' as const, order: raceExisting };
             }
           }
+          throw insertErr;
         }
 
+        const inserted = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+          'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+          [newReferenceId],
+        );
+        return { kind: 'created' as const, order: inserted! };
+      });
+
+      // Handle idempotent / duplicate replay without sending a second charge to WaafiPay
+      if (reserveResult.kind === 'existing') {
+        const existing = reserveResult.order;
+        const recoveredToken = await recoverOrderTokenForAuthorizedRetry(
+          existing.reference_id,
+          idempotencyKey,
+          candidateOrderToken,
+        );
+        let passPayload = null;
+        if (existing.status === 'APPROVED' && recoveredToken) {
+          const passRow = await ensurePlanPassForOrder(existing, cleanProfile);
+          if (passRow) {
+            passPayload = await buildPassPayload(req, passRow, true);
+          }
+        }
+        const isApproved = existing.status === 'APPROVED';
+        const isRejected = existing.status === 'REJECTED';
         return res.json({
-          success: approved,
-          approved,
-          pending: !approved,
-          mode: 'live',
-          verificationMode: 'automatic_gateway',
-          referenceId,
-          orderToken,
-          transactionId: txId,
-          status: orderStatus,
-          receiverNumber,
-          amountUsd: numericAmount,
+          success: isApproved || !isRejected,
+          duplicate: true,
+          approved: isApproved,
+          pending: existing.status === 'PENDING_VERIFICATION',
+          rejected: isRejected,
+          mode: existing.gateway_env || waafiConfig.env,
+          verificationMode: existing.payment_method === 'evc_api' ? 'automatic_gateway' : 'manual_admin_verification',
+          referenceId: existing.reference_id,
+          ...(recoveredToken ? { orderToken: recoveredToken } : { requiresOrderRecovery: true }),
+          transactionId: existing.external_tx_id || existing.reference_id,
+          receiverNumber: existing.receiver_number,
+          amountUsd: existing.amount_usd,
+          status: existing.status,
+          gatewayState: existing.gateway_state || existing.status,
           pass: passPayload,
-          message: approved
-            ? `Bixinta $${numericAmount} ee EVC Plus API waa la xaqiijiyey!`
-            : (evcData?.responseMsg || 'Codsiga EVC API waa la diray. Ku xaqiiji taleefankaaga PIN-ka EVC Plus.')
+          message: isApproved
+            ? `Dalabkan (${existing.reference_id}) hore ayaa loo xaqiijiyey. Ha bixin mar kale.`
+            : isRejected
+              ? existing.rejection_reason || `Dalabkan (${existing.reference_id}) waa la diiday ama la joojiyey.`
+              : `Dalabkan (${existing.reference_id}) weli waa la hubinayaa. Fadlan ha bixin mar kale hadda ilaa xaqiijintu dhammaato.`,
         });
       }
 
-      // When live EVC API credentials are not configured, register a tracked order awaiting manual admin verification
-      await db.run(
-        `INSERT INTO payment_orders (
-          id, reference_id, plan_id, amount_usd, payment_method, customer_name,
-          sender_phone, receiver_number, customer_note, goal, external_tx_id,
-          status, rejection_reason, verified_by, profile_snapshot, referral_code, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, ?, 'PENDING_VERIFICATION', '', '', ?, ?, ?, ?)`,
-        [
-          orderId,
+      const createdOrder = reserveResult.order;
+      const referenceId = createdOrder.reference_id;
+
+      // Issue orderToken BEFORE external network request so customer can always check status on timeout/crash
+      const orderToken = await issueOrderAccessToken(referenceId, idempotencyKey);
+
+      // 8. Charge-second: call isolated WaafiPay client outside DB transaction (no auto-retry)
+      const requestId = crypto.randomUUID();
+      const execResult = await executeWaafiPayPurchase({
+        config: waafiConfig,
+        input: {
+          phone: normalizedPhone,
+          amountUsd: numericAmount,
           referenceId,
-          planKey,
-          numericAmount,
-          safeName,
-          cleanPhone,
+          invoiceId: referenceId,
+          description: `FitPlan ${canonicalTier.label}`,
+          requestId,
+          timestamp: now,
+        },
+        fetchImpl: options?.waafiPayFetchImpl,
+      });
+
+      const updatedAt = new Date().toISOString();
+
+      // 8A. Timeout / network error / invalid JSON / ambiguous transport outcome -> keep PENDING_VERIFICATION
+      if (!execResult.ok) {
+        console.warn(
+          `WaafiPay purchase uncertain: ref=${referenceId} env=${waafiConfig.env} phone=${maskPhoneForAudit(normalizedPhone)} outcome=${execResult.outcome} detail=${redactWaafiPaySecrets(execResult.safeErrorDetail, explicitSecrets)}`,
+        );
+        await db.run(
+          `UPDATE payment_orders
+           SET gateway_state = ?, updated_at = ?
+           WHERE reference_id = ? AND status <> 'APPROVED'`,
+          [execResult.outcome, updatedAt, referenceId],
+        );
+        return res.status(202).json({
+          success: false,
+          approved: false,
+          pending: true,
+          rejected: false,
+          mode: waafiConfig.env,
+          verificationMode: 'automatic_gateway',
+          referenceId,
+          orderToken,
+          transactionId: '',
+          status: 'PENDING_VERIFICATION',
+          gatewayState: execResult.outcome,
           receiverNumber,
-          'EVC Request (Awaiting Admin Verification)',
-          safeGoal,
-          referenceId,
-          profileJsonStr,
-          safeRefCode,
-          now,
-          now,
-        ]
+          amountUsd: numericAmount,
+          pass: null,
+          message:
+            'Lacag-bixintaada weli waa la hubinayaa (jawaabta adeegga way dib dhacday). Fadlan ha bixin mar kale hadda ilaa xaaladda dalabka la xaqiijiyo.',
+        });
+      }
+
+      const v = execResult.validation;
+      console.info(
+        `WaafiPay purchase result: ref=${referenceId} env=${execResult.env} phone=${execResult.maskedPhone} status=${v.status} responseCode=${v.responseCode || '-'} errorCode=${v.errorCode || '-'} approved=${v.isApproved}`,
       );
 
-      const orderToken = await issueOrderAccessToken(referenceId, idempotencyKey);
-      return res.json({
-        success: true,
+      // 8B. Strict approval check (defense-in-depth alongside validateWaafiPayPurchaseResponse)
+      const strictVerified =
+        v.isApproved === true &&
+        v.status === 'APPROVED' &&
+        v.responseCode === '2001' &&
+        (!v.errorCode || v.errorCode === '0' || v.errorCode === '00') &&
+        v.state === 'APPROVED' &&
+        Boolean(v.transactionId) &&
+        (!v.currency || v.currency === 'USD') &&
+        v.txAmount !== null &&
+        Math.round(v.txAmount * 100) === Math.round(numericAmount * 100) &&
+        (!v.referenceId || v.referenceId === referenceId);
+
+      if (strictVerified) {
+        const activationResult = await db.transaction(async (tx) => {
+          const current = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+            'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+            [referenceId],
+          );
+          if (!current) return { order: null, passRow: null };
+
+          // Verify stored order amount matches verified transaction amount to the cent
+          if (Math.round(Number(current.amount_usd) * 100) !== Math.round(Number(v.txAmount) * 100)) {
+            return { order: current, passRow: null, amountMismatch: true as const };
+          }
+
+          if (current.status !== 'APPROVED') {
+            await tx.run(
+              `UPDATE payment_orders
+               SET status = 'APPROVED',
+                   external_tx_id = ?,
+                   issuer_transaction_id = ?,
+                   gateway_state = 'APPROVED',
+                   gateway_response_code = ?,
+                   gateway_error_code = ?,
+                   verified_by = ?,
+                   rejection_reason = '',
+                   updated_at = ?
+               WHERE reference_id = ? AND status <> 'APPROVED'`,
+              [
+                v.transactionId,
+                v.issuerTransactionId || '',
+                v.responseCode,
+                v.errorCode || '',
+                `WaafiPay ${execResult.env}`,
+                updatedAt,
+                referenceId,
+              ],
+            );
+          }
+
+          const refreshed = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+            'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+            [referenceId],
+          );
+          const passRow = refreshed
+            ? await ensurePlanPassForOrder(refreshed, cleanProfile, tx, { skipAccessToken: true })
+            : null;
+          return { order: refreshed || current, passRow, amountMismatch: false as const };
+        });
+
+        if (activationResult.amountMismatch || !activationResult.order || activationResult.order.status !== 'APPROVED') {
+          await db.run(
+            `UPDATE payment_orders
+             SET gateway_state = 'AMOUNT_MISMATCH', gateway_response_code = ?, gateway_error_code = ?, updated_at = ?
+             WHERE reference_id = ? AND status <> 'APPROVED'`,
+            [v.responseCode, v.errorCode || '', updatedAt, referenceId],
+          );
+          return res.status(202).json({
+            success: false,
+            approved: false,
+            pending: true,
+            rejected: false,
+            mode: execResult.env,
+            verificationMode: 'automatic_gateway',
+            referenceId,
+            orderToken,
+            transactionId: '',
+            status: 'PENDING_VERIFICATION',
+            gatewayState: 'AMOUNT_MISMATCH',
+            receiverNumber,
+            amountUsd: numericAmount,
+            pass: null,
+            message:
+              'Qaddarka lacagta la xaqiijiyey ma waafaqsana dalabka. Fadlan ha bixin mar kale hadda ilaa maamulka uu hubiyo.',
+          });
+        }
+
+        let passPayload = null;
+        if (activationResult.passRow) {
+          await ensurePassAccessToken(activationResult.passRow.pass_code);
+          passPayload = await buildPassPayload(req, activationResult.passRow, true);
+        }
+
+        return res.json({
+          success: true,
+          approved: true,
+          pending: false,
+          rejected: false,
+          mode: execResult.env,
+          verificationMode: 'automatic_gateway',
+          referenceId,
+          orderToken,
+          transactionId: activationResult.order.external_tx_id || v.transactionId,
+          issuerTransactionId: activationResult.order.issuer_transaction_id || v.issuerTransactionId || '',
+          status: 'APPROVED',
+          gatewayState: 'APPROVED',
+          receiverNumber,
+          amountUsd: numericAmount,
+          pass: passPayload,
+          message: `Bixinta $${numericAmount} ee EVC Plus waa la xaqiijiyey!`,
+        });
+      }
+
+      // 8C. Explicit declined or cancelled states -> REJECTED (never downgrade an already APPROVED order)
+      if (v.status === 'DECLINED' || v.status === 'CANCELLED') {
+        await db.run(
+          `UPDATE payment_orders
+           SET status = 'REJECTED',
+               rejection_reason = ?,
+               external_tx_id = ?,
+               issuer_transaction_id = ?,
+               gateway_state = ?,
+               gateway_response_code = ?,
+               gateway_error_code = ?,
+               verified_by = ?,
+               updated_at = ?
+           WHERE reference_id = ? AND status <> 'APPROVED'`,
+          [
+            v.safeReasonSo,
+            v.transactionId || '',
+            v.issuerTransactionId || '',
+            v.status,
+            v.responseCode || '',
+            v.errorCode || '',
+            `WaafiPay ${execResult.env}`,
+            updatedAt,
+            referenceId,
+          ],
+        );
+        return res.json({
+          success: false,
+          approved: false,
+          pending: false,
+          rejected: true,
+          mode: execResult.env,
+          verificationMode: 'automatic_gateway',
+          referenceId,
+          orderToken,
+          transactionId: v.transactionId || '',
+          status: 'REJECTED',
+          gatewayState: v.status,
+          receiverNumber,
+          amountUsd: numericAmount,
+          pass: null,
+          message: v.safeReasonSo,
+        });
+      }
+
+      // 8D. All other non-approved outcomes (PENDING, 2001 without APPROVED, AMOUNT_MISMATCH, REFERENCE_MISMATCH, MALFORMED, FAILED)
+      // stay PENDING_VERIFICATION until verified reconciliation (never downgrade an already APPROVED order).
+      const safeExternalTx =
+        v.status === 'AMOUNT_MISMATCH' || v.status === 'REFERENCE_MISMATCH' ? '' : v.transactionId || '';
+      await db.run(
+        `UPDATE payment_orders
+         SET external_tx_id = ?,
+             issuer_transaction_id = ?,
+             gateway_state = ?,
+             gateway_response_code = ?,
+             gateway_error_code = ?,
+             updated_at = ?
+         WHERE reference_id = ? AND status <> 'APPROVED'`,
+        [
+          safeExternalTx,
+          v.issuerTransactionId || '',
+          v.status,
+          v.responseCode || '',
+          v.errorCode || '',
+          updatedAt,
+          referenceId,
+        ],
+      );
+      return res.status(202).json({
+        success: false,
         approved: false,
         pending: true,
-        mode: 'sandbox',
-        verificationMode: 'manual_admin_verification',
+        rejected: false,
+        mode: execResult.env,
+        verificationMode: 'automatic_gateway',
         referenceId,
         orderToken,
-        transactionId: referenceId,
+        transactionId: safeExternalTx,
+        status: 'PENDING_VERIFICATION',
+        gatewayState: v.status,
         receiverNumber,
         amountUsd: numericAmount,
-        status: 'PENDING_VERIFICATION',
-        message: `Codsiga EVC ($${numericAmount}) waa la diiwaangeliyey (${referenceId}) wuxuuna sugayaa xaqiijinta gacanta ee maamulka (Manual Verification). Ku dir $${numericAmount} lambarka ${receiverNumber}.`
+        pass: null,
+        message:
+          'Lacag-bixintaada weli waa la hubinayaa. Fadlan ha bixin mar kale hadda ilaa xaaladda dalabka la xaqiijiyo.',
       });
-    } catch (err: any) {
-      res.status(500).json({
+    } catch (err: unknown) {
+      console.error(
+        'WaafiPay EVC Plus checkout error:',
+        redactWaafiPaySecrets(String(err instanceof Error ? err.message : err), explicitSecrets),
+      );
+      return res.status(500).json({
         success: false,
-        message: err?.message || 'Cilad farsamo ayaa ka dhacday adeegga EVC API.'
+        message: 'Cilad farsamo ayaa ka dhacday adeegga EVC Plus. Fadlan ha bixin mar kale ilaa xaaladda dalabka la hubiyo.',
       });
     }
   });
@@ -1562,6 +1942,7 @@ Return strict JSON matching:
         senderPhone: maskPhone(row.sender_phone),
         receiverNumber: row.receiver_number,
         status: row.status,
+        ...(row.gateway_state ? { gatewayState: row.gateway_state } : {}),
         approved: row.status === 'APPROVED',
         pending: row.status === 'PENDING_VERIFICATION',
         rejected: row.status === 'REJECTED',
@@ -2744,6 +3125,7 @@ Rules:
       const totalVisitors = Number(visitorCountRow?.cnt) || 0;
 
       const evcConfig = getEvcApiConfig();
+      const schemaReadiness = await checkWaafiPaySchemaReadiness(db);
       res.json({
         success: true,
         stats: {
@@ -2764,7 +3146,7 @@ Rules:
           supportWhatsappNumber: sanitizeWhatsappNumber(await getSetting('support_whatsapp_number', '')),
           supportWhatsappConfigured: isWhatsappSupportConfigured(await getSetting('support_whatsapp_number', '')),
           supportHours: await getSetting('support_hours', 'Sabti – Khamiis · 08:00 AM – 09:00 PM'),
-          evcApiConfigured: evcConfig.configured,
+          evcApiConfigured: evcConfig.configured && schemaReadiness.ready,
           envAdminControlled: isEnvAdminPasscodeSet()
         },
         orders
