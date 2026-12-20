@@ -11,9 +11,12 @@ import { GoogleGenAI, Type } from '@google/genai';
 import QRCode from 'qrcode';
 import {
   createFitPlanDb,
+  inspectWaafiPayDatabaseSchema,
+  runWaafiPayDatabaseMigration,
   WAAFIPAY_PAYMENT_ORDER_COLUMNS,
   WAAFIPAY_WEBHOOK_EVENTS_TABLE,
   type DbRunner,
+  type FitPlanDb,
 } from './db';
 import {
   resolveWaafiPayConfig,
@@ -221,6 +224,8 @@ export async function createFitPlanApp(options?: {
   trustProxy?: boolean | number | string;
   /** Optional dependency injection strictly for isolated unit/integration tests using mocked fetch. */
   waafiPayFetchImpl?: typeof globalThis.fetch;
+  /** Optional dependency injection strictly for isolated unit/integration tests simulating MySQL/SQLite. */
+  dbOverride?: FitPlanDb;
 }) {
   if (options?.dataDir) {
     process.env.FITPLAN_DATA_DIR = options.dataDir;
@@ -231,7 +236,7 @@ export async function createFitPlanApp(options?: {
       ? options.trustProxy
       : parseTrustProxySetting(process.env.FITPLAN_TRUST_PROXY);
   app.set('trust proxy', trustProxy);
-  const db = await createFitPlanDb(__dirname);
+  const db = options?.dbOverride ?? (await createFitPlanDb(__dirname));
 
   // Baseline Security Headers (allow AI Studio preview iframe on UI routes; lock down /api routes)
   app.use((req, res, next) => {
@@ -2162,6 +2167,327 @@ Return strict JSON matching:
           success: false,
           message:
             'Cilad farsamo ayaa ka dhacday tijaabada EVC Plus. Ha ku celin mar kale ilaa xaaladda dalabka la hubiyo.',
+        });
+      }
+    },
+  );
+
+  // ---------------------------------------------------------------------------
+  // ADMIN-ONLY AUTOMATED WAAFIPAY MYSQL DATABASE MIGRATION ROUTES
+  // ---------------------------------------------------------------------------
+  const WAAFIPAY_MIGRATION_CONFIRM_PHRASE = 'APPLY WAAFIPAY MYSQL MIGRATION';
+  const MIGRATION_DRY_RUN_TTL_MS = 10 * 60 * 1000;
+  const adminMigrationDryRuns = new Map<string, { planHash: string; adminTokenHash: string; expiresAt: number }>();
+
+  function getVerifiedAdminTokenHash(req: Request): string {
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    return token ? sha256Hex(token) : '';
+  }
+
+  function describeSafeMigrationTarget(): { databaseType: 'MySQL' | 'SQLite'; databaseTarget: string; productionWarning: string } {
+    if (db.dialect === 'mysql') {
+      const dbName = (process.env.DB_NAME || '').trim();
+      const dbHost = (process.env.DB_HOST || '').trim();
+      const target = dbName
+        ? `GoDaddy Hosted MySQL · ${dbName}${dbHost ? ` (${dbHost})` : ''}`
+        : `GoDaddy Hosted MySQL${dbHost ? ` (${dbHost})` : ''}`;
+      return {
+        databaseType: 'MySQL',
+        databaseTarget: target,
+        productionWarning:
+          'GoDaddy Preview iyo Live waxay wadaagaan isla kaydkan MySQL. Ula dhaqan sidii xogta rasmiga ah ee macaamiisha.',
+      };
+    }
+    return {
+      databaseType: 'SQLite',
+      databaseTarget: 'Local SQLite (AI Studio Preview / Non-Production — Migration Locked)',
+      productionWarning:
+        'Server-kan wuxuu ku xiran yahay SQLite ee kuma xirna GoDaddy Hosted MySQL. Apply Migration lama oggola SQLite.',
+    };
+  }
+
+  function buildMigrationSecretsList(): string[] {
+    const waafiCfg = resolveWaafiPayConfig(process.env);
+    return [
+      process.env.DB_PASSWORD || '',
+      process.env.DB_USER || '',
+      ...(waafiCfg.configured ? [waafiCfg.apiKey, waafiCfg.apiUserId, waafiCfg.merchantUid] : []),
+      ...collectWaafiPayTestPhoneRedactionValues(process.env),
+    ].filter((s) => typeof s === 'string' && s.trim().length > 0);
+  }
+
+  function formatMigrationStatusPayload(
+    inspection: Awaited<ReturnType<typeof inspectWaafiPayDatabaseSchema>>,
+    extra?: Record<string, unknown>,
+  ) {
+    const targetInfo = describeSafeMigrationTarget();
+    return {
+      success: true,
+      dialect: inspection.dialect,
+      databaseType: targetInfo.databaseType,
+      databaseTarget: targetInfo.databaseTarget,
+      productionWarning: targetInfo.productionWarning,
+      mysqlEligible: inspection.mysqlEligible,
+      existingRequiredColumns: inspection.existingRequiredColumns,
+      missingRequiredColumns: inspection.missingRequiredColumns,
+      webhookTableExists: inspection.webhookTableExists,
+      existingOrderIndexes: inspection.existingOrderIndexes,
+      existingWebhookIndexes: inspection.existingWebhookIndexes,
+      duplicateIdempotencyHashesDetected: inspection.duplicateIdempotencyHashesDetected,
+      duplicateEmptyIdempotencyRowsDetected: inspection.duplicateEmptyIdempotencyRowsDetected,
+      duplicateWebhookEventIdsDetected: inspection.duplicateWebhookEventIdsDetected,
+      partiallyMigrated: inspection.partiallyMigrated,
+      schemaReady: inspection.schemaReady,
+      readinessStatus: inspection.readinessStatus,
+      plannedStatementsCount: inspection.plan.statements.length,
+      notes: inspection.notes,
+      confirmationPhraseRequired: WAAFIPAY_MIGRATION_CONFIRM_PHRASE,
+      inspectedAt: new Date().toISOString(),
+      ...extra,
+    };
+  }
+
+  function pruneExpiredMigrationDryRuns(nowMs: number) {
+    for (const [k, entry] of adminMigrationDryRuns.entries()) {
+      if (entry.expiresAt <= nowMs) {
+        adminMigrationDryRuns.delete(k);
+      }
+    }
+  }
+
+  // Read-only live schema status inspection (INFORMATION_SCHEMA on MySQL)
+  app.get(
+    '/api/admin/waafipay/migration/status',
+    requireAdmin,
+    rateLimitMiddleware('admin-migration-read', 30, 5 * 60 * 1000),
+    async (_req, res) => {
+      try {
+        const inspection = await inspectWaafiPayDatabaseSchema(db);
+        return res.json(formatMigrationStatusPayload(inspection));
+      } catch (err: unknown) {
+        const safeErr = redactWaafiPaySecrets(
+          String(err instanceof Error ? err.message : err),
+          buildMigrationSecretsList(),
+        );
+        console.error('Admin WaafiPay migration status error:', safeErr);
+        return res.status(500).json({
+          success: false,
+          message: 'Baaritaanka xaaladda kaydka MySQL wuu fashilmay.',
+        });
+      }
+    },
+  );
+
+  // Step A: Admin-only DRY RUN (live INFORMATION_SCHEMA inspection + planned SQL; NEVER executes DDL or mutates data)
+  app.post(
+    '/api/admin/waafipay/migration/dry-run',
+    requireAdmin,
+    rateLimitMiddleware('admin-migration-dryrun', 20, 5 * 60 * 1000),
+    async (req, res) => {
+      try {
+        const targetInfo = describeSafeMigrationTarget();
+        const inspection = await inspectWaafiPayDatabaseSchema(db);
+        const dryRunResult = await runWaafiPayDatabaseMigration(db, {
+          authorized: true,
+          dryRun: true,
+          targetLabel: targetInfo.databaseTarget,
+        });
+
+        const nowMs = Date.now();
+        pruneExpiredMigrationDryRuns(nowMs);
+        let dryRunExpiresAt: string | null = null;
+        if (inspection.mysqlEligible) {
+          const adminTokenHash = getVerifiedAdminTokenHash(req);
+          const expiresAt = nowMs + MIGRATION_DRY_RUN_TTL_MS;
+          if (adminTokenHash) {
+            adminMigrationDryRuns.set(`${adminTokenHash}:${inspection.planHash}`, {
+              planHash: inspection.planHash,
+              adminTokenHash,
+              expiresAt,
+            });
+            dryRunExpiresAt = new Date(expiresAt).toISOString();
+          }
+        }
+
+        const canApply =
+          inspection.mysqlEligible &&
+          inspection.readinessStatus !== 'BLOCKED_DUPLICATES' &&
+          dryRunResult.plannedStatements.length > 0;
+
+        return res.json(
+          formatMigrationStatusPayload(inspection, {
+            dryRun: true,
+            applied: false,
+            plannedStatements: dryRunResult.plannedStatements,
+            planHash: inspection.planHash,
+            canApply,
+            dryRunExpiresAt,
+            notes: dryRunResult.notes,
+          }),
+        );
+      } catch (err: unknown) {
+        const safeErr = redactWaafiPaySecrets(
+          String(err instanceof Error ? err.message : err),
+          buildMigrationSecretsList(),
+        );
+        console.error('Admin WaafiPay migration dry-run error:', safeErr);
+        return res.status(500).json({
+          success: false,
+          message: 'Tijaabada Dry Run ee kaydka MySQL way fashilantay.',
+        });
+      }
+    },
+  );
+
+  // Step B: Admin-only APPLY MIGRATION (strictly MySQL only, requires prior matching Dry Run + explicit confirmation)
+  app.post(
+    '/api/admin/waafipay/migration/apply',
+    requireAdmin,
+    rateLimitMiddleware('admin-migration-apply', 6, 15 * 60 * 1000),
+    async (req, res) => {
+      const secrets = buildMigrationSecretsList();
+      try {
+        // 1. Hard guard: NEVER apply against SQLite / AI Studio Preview; MySQL ONLY
+        if (db.dialect !== 'mysql') {
+          return res.status(409).json({
+            success: false,
+            applied: false,
+            dialect: db.dialect,
+            reasonCode: 'mysql_required',
+            message:
+              'Automated WaafiPay migration waxaa loo oggol yahay oo keliya GoDaddy Hosted MySQL (db.dialect === "mysql"). SQLite / AI Studio Preview lama oggola.',
+          });
+        }
+
+        const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+        const planHash = typeof body.planHash === 'string' ? body.planHash.trim() : '';
+        const confirmBackup = body.confirmBackup === true;
+        const confirmationPhrase = typeof body.confirmationPhrase === 'string' ? body.confirmationPhrase.trim() : '';
+
+        // 2. Require explicit backup confirmation checkbox + exact typed confirmation phrase
+        if (!confirmBackup || confirmationPhrase !== WAAFIPAY_MIGRATION_CONFIRM_PHRASE) {
+          return res.status(400).json({
+            success: false,
+            applied: false,
+            reasonCode: 'confirmation_required',
+            message: `Fadlan xaqiiji backup-ka oo qor jumladda saxda ah: "${WAAFIPAY_MIGRATION_CONFIRM_PHRASE}".`,
+          });
+        }
+
+        // 3. Require a fresh server-recorded Dry Run for THIS authenticated admin matching planHash
+        const adminTokenHash = getVerifiedAdminTokenHash(req);
+        const nowMs = Date.now();
+        pruneExpiredMigrationDryRuns(nowMs);
+        const dryRunKey = `${adminTokenHash}:${planHash}`;
+        const recordedDryRun = planHash && adminTokenHash ? adminMigrationDryRuns.get(dryRunKey) : undefined;
+        if (!recordedDryRun || recordedDryRun.expiresAt <= nowMs) {
+          return res.status(400).json({
+            success: false,
+            applied: false,
+            reasonCode: 'dry_run_required',
+            message:
+              'Waa inaad marka hore samaysaa DRY RUN cusub oo aad dib u eegtaa qorshaha SQL ka hor inta aadan fulin APPLY MIGRATION.',
+          });
+        }
+
+        // 4. Re-inspect live MySQL INFORMATION_SCHEMA right before executing DDL
+        const preInspection = await inspectWaafiPayDatabaseSchema(db);
+        if (preInspection.planHash !== planHash) {
+          adminMigrationDryRuns.delete(dryRunKey);
+          return res.status(409).json({
+            success: false,
+            applied: false,
+            reasonCode: 'dry_run_stale',
+            message:
+              'Qaab-dhismeedka kaydka MySQL wuu isbeddelay tan iyo markii Dry Run la sameeyay. Fadlan mar kale samee DRY RUN.',
+          });
+        }
+
+        // 5. Refuse cleanly if blocking duplicate keys exist (never drop or modify customer data)
+        if (preInspection.readinessStatus === 'BLOCKED_DUPLICATES') {
+          return res.status(409).json({
+            success: false,
+            applied: false,
+            reasonCode: 'duplicates_detected',
+            duplicateIdempotencyHashesDetected: preInspection.duplicateIdempotencyHashesDetected,
+            duplicateEmptyIdempotencyRowsDetected: preInspection.duplicateEmptyIdempotencyRowsDetected,
+            duplicateWebhookEventIdsDetected: preInspection.duplicateWebhookEventIdsDetected,
+            message:
+              'Waxaa la helay xog isku mid ah (duplicate idempotency_key_hash ama event_id). Migration-ka waa la joojiyay si aan xogta macaamiisha wax looga beddelin.',
+          });
+        }
+
+        const targetInfo = describeSafeMigrationTarget();
+        if (preInspection.plan.statements.length === 0) {
+          adminMigrationDryRuns.delete(dryRunKey);
+          return res.json(
+            formatMigrationStatusPayload(preInspection, {
+              dryRun: false,
+              applied: false,
+              alreadyMigrated: true,
+              addedColumns: [],
+              skippedColumns: preInspection.existingRequiredColumns,
+              createdWebhookEventsTable: false,
+              createdIndexes: [],
+              skippedIndexes: preInspection.plan.skippedIndexes,
+              executedStatements: [],
+              message: 'Kaydka MySQL horay ayuu u dhammaystirnaa; wax isbeddel ah looma baahnayn.',
+            }),
+          );
+        }
+
+        // 6. Execute guarded, session-locked, partial-migration-safe DDL via existing runWaafiPayDatabaseMigration()
+        let migrationResult: Awaited<ReturnType<typeof runWaafiPayDatabaseMigration>>;
+        try {
+          migrationResult = await runWaafiPayDatabaseMigration(db, {
+            authorized: true,
+            dryRun: false,
+            targetLabel: targetInfo.databaseTarget,
+          });
+        } finally {
+          adminMigrationDryRuns.delete(dryRunKey);
+        }
+
+        // 7. Re-inspect live MySQL schema immediately after applying migration
+        const postInspection = await inspectWaafiPayDatabaseSchema(db);
+        console.info(
+          redactWaafiPaySecrets(
+            `Admin WaafiPay MySQL migration completed: target=${targetInfo.databaseTarget} applied=${migrationResult.applied} addedColumns=${migrationResult.addedColumns.join(',') || 'none'} webhookTableCreated=${migrationResult.createdWebhookEventsTable} createdIndexes=${migrationResult.createdIndexes.join(',') || 'none'} schemaReady=${postInspection.schemaReady}`,
+            secrets,
+          ),
+        );
+
+        return res.json(
+          formatMigrationStatusPayload(postInspection, {
+            dryRun: false,
+            applied: migrationResult.applied,
+            alreadyMigrated: !migrationResult.applied && postInspection.schemaReady,
+            addedColumns: migrationResult.addedColumns,
+            skippedColumns: migrationResult.skippedColumns,
+            createdWebhookEventsTable: migrationResult.createdWebhookEventsTable,
+            createdIndexes: migrationResult.createdIndexes,
+            skippedIndexes: migrationResult.skippedIndexes,
+            executedStatements: migrationResult.plannedStatements,
+            notes: [...migrationResult.notes, ...postInspection.notes].filter(
+              (v, idx, arr) => arr.indexOf(v) === idx,
+            ),
+            message: postInspection.schemaReady
+              ? 'WaafiPay MySQL migration si guul leh ayaa loo fuliyey, dhammaan tiirarka iyo shaxda waa diyaar.'
+              : 'Qayb ka mid ah migration-ka waa la fuliyey; fadlan dib u samee Dry Run si aad u hubiso wixii haray.',
+          }),
+        );
+      } catch (err: unknown) {
+        const safeErr = redactWaafiPaySecrets(
+          String(err instanceof Error ? err.message : err),
+          secrets,
+        );
+        console.error('Admin WaafiPay MySQL migration apply error:', safeErr);
+        return res.status(500).json({
+          success: false,
+          applied: false,
+          reasonCode: 'migration_execution_failed',
+          message: `Fulinta MySQL migration way istaagtay: ${safeErr.slice(0, 220)}`,
         });
       }
     },

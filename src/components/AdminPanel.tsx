@@ -133,6 +133,48 @@ interface AdminWaafiTestResult {
   message: string;
 }
 
+interface WaafiMigrationStatusPayload {
+  dialect: 'mysql' | 'sqlite';
+  databaseType: 'MySQL' | 'SQLite';
+  databaseTarget: string;
+  productionWarning: string;
+  mysqlEligible: boolean;
+  existingRequiredColumns: string[];
+  missingRequiredColumns: string[];
+  webhookTableExists: boolean;
+  existingOrderIndexes: string[];
+  existingWebhookIndexes: string[];
+  duplicateIdempotencyHashesDetected: number;
+  duplicateEmptyIdempotencyRowsDetected?: number;
+  duplicateWebhookEventIdsDetected: number;
+  partiallyMigrated: boolean;
+  schemaReady: boolean;
+  readinessStatus:
+    | 'ALREADY_MIGRATED'
+    | 'READY_TO_MIGRATE'
+    | 'PARTIAL_MIGRATION_READY'
+    | 'BLOCKED_DUPLICATES'
+    | 'UNSUPPORTED_DIALECT';
+  plannedStatementsCount: number;
+  plannedStatements?: string[];
+  planHash?: string;
+  canApply?: boolean;
+  dryRun?: boolean;
+  applied?: boolean;
+  alreadyMigrated?: boolean;
+  addedColumns?: string[];
+  skippedColumns?: string[];
+  createdWebhookEventsTable?: boolean;
+  createdIndexes?: string[];
+  skippedIndexes?: string[];
+  executedStatements?: string[];
+  dryRunExpiresAt?: string | null;
+  notes: string[];
+  confirmationPhraseRequired: string;
+  inspectedAt: string;
+  message?: string;
+}
+
 interface AuthStatus {
   configured: boolean;
   envControlled: boolean;
@@ -273,6 +315,16 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   const [waafiTestBusy, setWaafiTestBusy] = useState<boolean>(false);
   const [waafiTestError, setWaafiTestError] = useState<string>('');
   const [waafiTestResult, setWaafiTestResult] = useState<AdminWaafiTestResult | null>(null);
+
+  const [migrationStatus, setMigrationStatus] = useState<WaafiMigrationStatusPayload | null>(null);
+  const [migrationDryRun, setMigrationDryRun] = useState<WaafiMigrationStatusPayload | null>(null);
+  const [migrationApplyResult, setMigrationApplyResult] = useState<WaafiMigrationStatusPayload | null>(null);
+  const [migrationLoading, setMigrationLoading] = useState<boolean>(false);
+  const [migrationDryRunBusy, setMigrationDryRunBusy] = useState<boolean>(false);
+  const [migrationApplyBusy, setMigrationApplyBusy] = useState<boolean>(false);
+  const [migrationError, setMigrationError] = useState<string>('');
+  const [migrationConfirmBackup, setMigrationConfirmBackup] = useState<boolean>(false);
+  const [migrationConfirmPhrase, setMigrationConfirmPhrase] = useState<string>('');
 
   const [visitorFilter, setVisitorFilter] = useState<VisitorFilter>('ALL');
   const [visitorSearch, setVisitorSearch] = useState<string>('');
@@ -515,6 +567,32 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
     }
   }
 
+  const fetchMigrationStatus = useCallback(async (authToken: string) => {
+    if (!authToken) return;
+    setMigrationLoading(true);
+    setMigrationError('');
+    try {
+      const res = await fetch('/api/admin/waafipay/migration/status', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.status === 401) {
+        setToken('');
+        setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setMigrationError(data.message || 'Baaritaanka xaaladda MySQL wuu fashilmay.');
+        return;
+      }
+      setMigrationStatus(data as WaafiMigrationStatusPayload);
+    } catch {
+      setMigrationError('Xiriirka server-ka ee baaritaanka MySQL wuu go’ay.');
+    } finally {
+      setMigrationLoading(false);
+    }
+  }, [setToken]);
+
   useEffect(() => {
     if (token && section === 'analytics') {
       fetchAnalytics(token);
@@ -522,8 +600,10 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
       fetchReferrals(token);
     } else if (token && section === 'support') {
       fetchServiceRequests(token);
+    } else if (token && section === 'settings') {
+      fetchMigrationStatus(token);
     }
-  }, [token, section, fetchAnalytics, fetchReferrals, fetchServiceRequests]);
+  }, [token, section, fetchAnalytics, fetchReferrals, fetchServiceRequests, fetchMigrationStatus]);
 
   // Auto-refresh orders or analytics every 15 seconds while viewing dashboard
   useEffect(() => {
@@ -676,6 +756,87 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
       setWaafiTestError('Xiriirka server-ka ayaa go’ay. Ha ku celin mar kale ilaa aad hubiso liiska dalabaadka.');
     } finally {
       setWaafiTestBusy(false);
+    }
+  }
+
+  async function handleRunMigrationDryRun() {
+    if (!token || migrationDryRunBusy) return;
+    setMigrationDryRunBusy(true);
+    setMigrationError('');
+    setMigrationApplyResult(null);
+    setMigrationConfirmBackup(false);
+    setMigrationConfirmPhrase('');
+    try {
+      const res = await fetch('/api/admin/waafipay/migration/dry-run', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({}),
+      });
+      if (res.status === 401) {
+        setToken('');
+        setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setMigrationError(data.message || 'Dry Run wuu fashilmay.');
+        return;
+      }
+      const payload = data as WaafiMigrationStatusPayload;
+      setMigrationStatus(payload);
+      setMigrationDryRun(payload);
+    } catch {
+      setMigrationError('Xiriirka server-ka ee Dry Run wuu go’ay.');
+    } finally {
+      setMigrationDryRunBusy(false);
+    }
+  }
+
+  async function handleApplyMigration(e: React.FormEvent) {
+    e.preventDefault();
+    if (!token || migrationApplyBusy || !migrationDryRun?.planHash) return;
+    setMigrationApplyBusy(true);
+    setMigrationError('');
+    try {
+      const res = await fetch('/api/admin/waafipay/migration/apply', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          planHash: migrationDryRun.planHash,
+          confirmBackup: migrationConfirmBackup,
+          confirmationPhrase: migrationConfirmPhrase.trim(),
+        }),
+      });
+      if (res.status === 401) {
+        setToken('');
+        setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setMigrationError(data.message || 'Fulinta MySQL migration way fashilantay.');
+        if (data.reasonCode === 'dry_run_stale' || data.reasonCode === 'dry_run_required') {
+          setMigrationDryRun(null);
+        }
+        return;
+      }
+      const payload = data as WaafiMigrationStatusPayload;
+      setMigrationApplyResult(payload);
+      setMigrationStatus(payload);
+      setMigrationDryRun(null);
+      setMigrationConfirmBackup(false);
+      setMigrationConfirmPhrase('');
+      fetchOverview(token);
+    } catch {
+      setMigrationError('Xiriirka server-ka wuu go’ay intii migration-ku socday. Fadlan samee Dry Run si aad u hubiso xaaladda MySQL.');
+    } finally {
+      setMigrationApplyBusy(false);
     }
   }
 
@@ -1610,6 +1771,286 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                       </p>
                     </form>
                   )}
+
+                  {/* Admin-only WaafiPay MySQL Database Migration Panel */}
+                  <div className="mt-4 pt-4 border-t border-slate-700/70 space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <h3 className="text-sm font-bold text-[#F8FAFC]">WaafiPay MySQL Database Migration</h3>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Baaritaanka tooska ah ee INFORMATION_SCHEMA iyo hirgelinta nabdoon ee GoDaddy Hosted MySQL.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => fetchMigrationStatus(token)}
+                        disabled={migrationLoading}
+                        className="px-2.5 py-1 rounded-lg border border-slate-600 hover:border-slate-400 text-[11px] font-semibold text-slate-200 disabled:opacity-50 transition"
+                      >
+                        {migrationLoading ? 'Waa la hubinayaa...' : 'Cusboonaysii Xaaladda'}
+                      </button>
+                    </div>
+
+                    {migrationError && (
+                      <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-400/40 text-red-200 text-[11px] leading-relaxed">
+                        {migrationError}
+                      </div>
+                    )}
+
+                    {migrationStatus && (
+                      <div className="p-3.5 rounded-xl bg-[#0F1E2E] border border-slate-700/80 space-y-2.5 text-[11px]">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="flex items-center justify-between gap-2 bg-slate-900/60 px-2.5 py-1.5 rounded-lg">
+                            <span className="text-slate-400">Database Type</span>
+                            <span
+                              className={`font-mono font-bold ${
+                                migrationStatus.mysqlEligible ? 'text-[#10B981]' : 'text-[#F59E0B]'
+                              }`}
+                            >
+                              {migrationStatus.databaseType} ({migrationStatus.dialect})
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 bg-slate-900/60 px-2.5 py-1.5 rounded-lg">
+                            <span className="text-slate-400">Readiness Status</span>
+                            <span
+                              className={`font-mono font-bold ${
+                                migrationStatus.readinessStatus === 'ALREADY_MIGRATED'
+                                  ? 'text-[#10B981]'
+                                  : migrationStatus.readinessStatus === 'BLOCKED_DUPLICATES' ||
+                                      migrationStatus.readinessStatus === 'UNSUPPORTED_DIALECT'
+                                    ? 'text-red-400'
+                                    : 'text-[#F59E0B]'
+                              }`}
+                            >
+                              {migrationStatus.readinessStatus}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-slate-300">
+                          <span className="text-slate-400">Target</span>
+                          <span className="font-mono text-right break-all">{migrationStatus.databaseTarget}</span>
+                        </div>
+
+                        <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/25 text-amber-200 leading-relaxed">
+                          {migrationStatus.productionWarning}
+                        </div>
+
+                        <div className="space-y-1.5 pt-1 border-t border-slate-800">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-400">payment_webhook_events Table</span>
+                            <span
+                              className={`font-mono font-bold ${
+                                migrationStatus.webhookTableExists ? 'text-[#10B981]' : 'text-[#F59E0B]'
+                              }`}
+                            >
+                              {migrationStatus.webhookTableExists ? 'EXISTS' : 'MISSING'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-400">Duplicate Idempotency Hash Groups</span>
+                            <span
+                              className={`font-mono font-bold ${
+                                migrationStatus.duplicateIdempotencyHashesDetected > 0 ||
+                                (migrationStatus.duplicateEmptyIdempotencyRowsDetected || 0) > 0
+                                  ? 'text-red-400'
+                                  : 'text-[#10B981]'
+                              }`}
+                            >
+                              {migrationStatus.duplicateIdempotencyHashesDetected}
+                              {(migrationStatus.duplicateEmptyIdempotencyRowsDetected || 0) > 0
+                                ? ` (+${migrationStatus.duplicateEmptyIdempotencyRowsDetected} empty)`
+                                : ''}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-400">Duplicate Webhook Event ID Groups</span>
+                            <span
+                              className={`font-mono font-bold ${
+                                migrationStatus.duplicateWebhookEventIdsDetected > 0 ? 'text-red-400' : 'text-[#10B981]'
+                              }`}
+                            >
+                              {migrationStatus.duplicateWebhookEventIdsDetected}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5 pt-1 border-t border-slate-800">
+                          <div>
+                            <div className="text-slate-400 mb-1">
+                              Existing Required Columns ({migrationStatus.existingRequiredColumns.length}/8)
+                            </div>
+                            {migrationStatus.existingRequiredColumns.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {migrationStatus.existingRequiredColumns.map((col) => (
+                                  <span
+                                    key={col}
+                                    className="font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-[#10B981] border border-emerald-500/30"
+                                  >
+                                    {col}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="text-slate-500 font-mono">None</div>
+                            )}
+                          </div>
+
+                          <div>
+                            <div className="text-slate-400 mb-1">
+                              Missing Required Columns ({migrationStatus.missingRequiredColumns.length}/8)
+                            </div>
+                            {migrationStatus.missingRequiredColumns.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {migrationStatus.missingRequiredColumns.map((col) => (
+                                  <span
+                                    key={col}
+                                    className="font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-[#F59E0B] border border-amber-500/30"
+                                  >
+                                    {col}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="text-[#10B981] font-mono">None (all 8 present)</div>
+                            )}
+                          </div>
+
+                          <div>
+                            <div className="text-slate-400 mb-1">Existing Indexes</div>
+                            <div className="font-mono text-slate-300 break-words">
+                              <span className="text-slate-400">payment_orders: </span>
+                              {migrationStatus.existingOrderIndexes.length > 0
+                                ? migrationStatus.existingOrderIndexes.join(', ')
+                                : 'none'}
+                            </div>
+                            <div className="font-mono text-slate-300 break-words mt-0.5">
+                              <span className="text-slate-400">payment_webhook_events: </span>
+                              {migrationStatus.existingWebhookIndexes.length > 0
+                                ? migrationStatus.existingWebhookIndexes.join(', ')
+                                : 'none'}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Operation A: DRY RUN */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleRunMigrationDryRun}
+                        disabled={migrationDryRunBusy || migrationApplyBusy}
+                        className="py-2 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-[#F8FAFC] disabled:opacity-50 transition"
+                      >
+                        {migrationDryRunBusy ? 'Dry Run waa socdaa...' : 'A. Run Dry Run (Inspect Live Schema)'}
+                      </button>
+                    </div>
+
+                    {/* Dry Run Planned SQL Preview */}
+                    {migrationDryRun && (
+                      <div className="p-3.5 rounded-xl bg-[#0F1E2E] border border-sky-500/40 space-y-2.5 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-sky-300">
+                            Dry Run Migration Plan ({migrationDryRun.plannedStatements?.length || 0} SQL statements)
+                          </span>
+                          {migrationDryRun.partiallyMigrated && (
+                            <span className="font-mono text-[#F59E0B] font-semibold">Partial Migration Detected</span>
+                          )}
+                        </div>
+
+                        {migrationDryRun.plannedStatements && migrationDryRun.plannedStatements.length > 0 ? (
+                          <pre className="p-2.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[10px] font-mono text-slate-200 overflow-x-auto whitespace-pre-wrap leading-relaxed max-h-60 overflow-y-auto">
+                            {migrationDryRun.plannedStatements.map((s, idx) => `-- ${idx + 1}\n${s};`).join('\n\n')}
+                          </pre>
+                        ) : (
+                          <div className="text-[#10B981] font-semibold">
+                            Wax SQL cusub oo la fulinayo ma jiro — qaab-dhismeedka WaafiPay waa dhammaystiran yahay.
+                          </div>
+                        )}
+
+                        {migrationDryRun.notes && migrationDryRun.notes.length > 0 && (
+                          <ul className="list-disc pl-4 space-y-0.5 text-slate-300">
+                            {migrationDryRun.notes.map((n, idx) => (
+                              <li key={idx}>{n}</li>
+                            ))}
+                          </ul>
+                        )}
+
+                        {/* Operation B: APPLY MIGRATION (strictly unlocked only after MySQL Dry Run with statements & no blocking duplicates) */}
+                        {migrationDryRun.canApply && migrationDryRun.mysqlEligible && migrationDryRun.planHash && (
+                          <form
+                            onSubmit={handleApplyMigration}
+                            className="pt-3 border-t border-slate-700/80 space-y-2.5"
+                          >
+                            <div className="text-xs font-extrabold text-[#10B981]">
+                              B. Apply Migration to GoDaddy MySQL
+                            </div>
+                            <label className="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={migrationConfirmBackup}
+                                onChange={(e) => setMigrationConfirmBackup(e.target.checked)}
+                                className="mt-0.5 accent-[#10B981]"
+                              />
+                              <span>
+                                Waxaan xaqiijiyey inaan eegay qorshaha Dry Run ee kor ku qoran, in GoDaddy Preview/Live ay wadaagaan isla MySQL database-kan, iyo inaan diyaar u ahay fulinta isbeddellada additive-ka ah.
+                              </span>
+                            </label>
+
+                            <div>
+                              <label
+                                htmlFor="migrationConfirmPhraseInput"
+                                className="block text-[11px] font-semibold text-slate-300 mb-1"
+                              >
+                                Qor jumladda xaqiijinta:{' '}
+                                <span className="font-mono text-[#F59E0B]">
+                                  {migrationDryRun.confirmationPhraseRequired}
+                                </span>
+                              </label>
+                              <input
+                                id="migrationConfirmPhraseInput"
+                                type="text"
+                                value={migrationConfirmPhrase}
+                                onChange={(e) => setMigrationConfirmPhrase(e.target.value)}
+                                placeholder={migrationDryRun.confirmationPhraseRequired}
+                                className="w-full font-mono bg-slate-950 border border-slate-700 focus:border-[#10B981] rounded-lg px-3 py-2 text-xs text-[#F8FAFC] outline-none"
+                              />
+                            </div>
+
+                            <button
+                              type="submit"
+                              disabled={
+                                migrationApplyBusy ||
+                                !migrationConfirmBackup ||
+                                migrationConfirmPhrase.trim() !== migrationDryRun.confirmationPhraseRequired
+                              }
+                              className="w-full py-2.5 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] disabled:opacity-45 text-[#0F1E2E] font-extrabold text-xs transition"
+                            >
+                              {migrationApplyBusy
+                                ? 'Waxaa socda fulinta MySQL Migration...'
+                                : 'B. Apply Migration (GoDaddy MySQL Only)'}
+                            </button>
+                          </form>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Post-Apply Confirmation Result */}
+                    {migrationApplyResult && (
+                      <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/35 text-[11px] space-y-1.5">
+                        <div className="font-bold text-[#10B981]">
+                          {migrationApplyResult.message || 'MySQL Migration waa la dhammaystiray.'}
+                        </div>
+                        <div className="text-slate-300 font-mono">
+                          Columns added: {migrationApplyResult.addedColumns?.length || 0} · Webhook table created:{' '}
+                          {migrationApplyResult.createdWebhookEventsTable ? 'YES' : 'NO'} · Indexes created:{' '}
+                          {migrationApplyResult.createdIndexes?.length || 0} · Schema Ready:{' '}
+                          {migrationApplyResult.schemaReady ? 'YES' : 'NO'}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {!settings.envAdminControlled && (

@@ -5786,3 +5786,608 @@ describe('WaafiPay Production Admin-Authenticated Test Mode', () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// ADMIN-ONLY AUTOMATED WAAFIPAY MYSQL MIGRATION TESTS
+// ---------------------------------------------------------------------------
+
+describe('Admin-Only Automated WaafiPay MySQL Migration', () => {
+  const ADMIN_PASSCODE = 'admin-migration-pass-2026!';
+  const CONFIRM_PHRASE = 'APPLY WAAFIPAY MYSQL MIGRATION';
+  const ORIGINAL_18_COLUMNS = [
+    'id',
+    'reference_id',
+    'plan_id',
+    'amount_usd',
+    'payment_method',
+    'customer_name',
+    'sender_phone',
+    'receiver_number',
+    'customer_note',
+    'goal',
+    'external_tx_id',
+    'status',
+    'rejection_reason',
+    'verified_by',
+    'profile_snapshot',
+    'created_at',
+    'updated_at',
+    'referral_code',
+  ];
+
+  interface StatefulMockMysqlOptions {
+    initialOrderColumns?: string[];
+    initialOrderIndexes?: string[];
+    initialWebhookTableExists?: boolean;
+    initialWebhookIndexes?: string[];
+    duplicateIdemGroups?: number;
+    emptyIdemRows?: number;
+    duplicateWebhookEventGroups?: number;
+    failDdlMessage?: string;
+  }
+
+  function createStatefulMockMysqlDb(opts: StatefulMockMysqlOptions = {}) {
+    const orderColumns = new Set<string>(opts.initialOrderColumns ?? ORIGINAL_18_COLUMNS);
+    const orderIndexes = new Set<string>(
+      opts.initialOrderIndexes ?? ['PRIMARY', 'reference_id', 'idx_payment_orders_status', 'idx_payment_orders_created_at'],
+    );
+    let webhookTableExists = Boolean(opts.initialWebhookTableExists);
+    const webhookIndexes = new Set<string>(opts.initialWebhookIndexes ?? []);
+
+    const adminSessions = new Map<string, { token_hash: string; expires_at: number; created_at: string }>();
+    const rateLimits = new Map<string, { bucket_key: string; count: number; reset_at: number; locked_until: number }>();
+    const settings = new Map<string, string>([
+      ['evc_number', '0615000101'],
+      ['edahab_number', '0650000101'],
+      ['premier_wallet_number', '0630000101'],
+      ['manual_merchant_name', 'FitPlan Somalia'],
+    ]);
+
+    const executedDdl: string[] = [];
+    const sessionOps: Array<{ sessionId: number; sql: string }> = [];
+    let nextSessionId = 1;
+    let dedicatedConnectionUsed = false;
+    let lockHeldSessionId: number | null = null;
+    let lockReleasedOnSameSession = false;
+
+    let duplicateIdemGroups = opts.duplicateIdemGroups ?? 0;
+    let emptyIdemRows = opts.emptyIdemRows ?? 0;
+    let duplicateWebhookEventGroups = opts.duplicateWebhookEventGroups ?? 0;
+
+    function makeRunner(sessionId: number): DbRunner {
+      return {
+        dialect: 'mysql',
+        async get<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T | undefined> {
+          sessionOps.push({ sessionId, sql });
+          if (sql.includes('SELECT GET_LOCK')) {
+            if (lockHeldSessionId !== null) return { acquired: 0 } as T;
+            lockHeldSessionId = sessionId;
+            return { acquired: 1 } as T;
+          }
+          if (sql.includes('SELECT RELEASE_LOCK')) {
+            if (lockHeldSessionId === sessionId) {
+              lockReleasedOnSameSession = true;
+              lockHeldSessionId = null;
+              return { released: 1 } as T;
+            }
+            return { released: 0 } as T;
+          }
+          if (sql.includes('INFORMATION_SCHEMA.TABLES')) {
+            const tbl = String(params[0] || '');
+            if (tbl === WAAFIPAY_WEBHOOK_EVENTS_TABLE) {
+              return { cnt: webhookTableExists ? 1 : 0 } as T;
+            }
+            return { cnt: tbl === 'payment_orders' ? 1 : 0 } as T;
+          }
+          if (sql.includes('AS dup_groups')) {
+            if (sql.includes('payment_orders')) return { dup_groups: duplicateIdemGroups } as T;
+            if (sql.includes(WAAFIPAY_WEBHOOK_EVENTS_TABLE)) return { dup_groups: duplicateWebhookEventGroups } as T;
+            return { dup_groups: 0 } as T;
+          }
+          if (sql.includes('AS empty_cnt')) {
+            return { empty_cnt: emptyIdemRows } as T;
+          }
+          if (sql.includes('FROM admin_sessions WHERE token_hash = ?')) {
+            const rec = adminSessions.get(String(params[0] || ''));
+            return rec as unknown as T | undefined;
+          }
+          if (sql.includes('FROM rate_limits WHERE bucket_key = ?')) {
+            return rateLimits.get(String(params[0] || '')) as unknown as T | undefined;
+          }
+          if (sql.includes('FROM app_settings WHERE')) {
+            const val = settings.get(String(params[0] || ''));
+            return val !== undefined ? ({ value: val } as unknown as T) : undefined;
+          }
+          return undefined;
+        },
+        async all<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+          sessionOps.push({ sessionId, sql });
+          if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+            const tbl = String(params[0] || (sql.includes("'payment_orders'") ? 'payment_orders' : ''));
+            if (tbl === 'payment_orders') {
+              return Array.from(orderColumns).map((c) => ({ COLUMN_NAME: c })) as unknown as T[];
+            }
+            return [];
+          }
+          if (sql.includes('INFORMATION_SCHEMA.STATISTICS')) {
+            const tbl = String(params[0] || '');
+            if (tbl === 'payment_orders') {
+              return Array.from(orderIndexes).map((i) => ({ INDEX_NAME: i })) as unknown as T[];
+            }
+            if (tbl === WAAFIPAY_WEBHOOK_EVENTS_TABLE) {
+              return Array.from(webhookIndexes).map((i) => ({ INDEX_NAME: i })) as unknown as T[];
+            }
+            return [];
+          }
+          return [];
+        },
+        async run(sql: string, params: unknown[] = []): Promise<{ changes: number }> {
+          sessionOps.push({ sessionId, sql });
+          if (sql.includes('INTO admin_sessions')) {
+            const [token_hash, expires_at, created_at] = params as [string, number, string];
+            adminSessions.set(token_hash, { token_hash, expires_at, created_at });
+            return { changes: 1 };
+          }
+          if (sql.includes('DELETE FROM admin_sessions')) {
+            return { changes: 0 };
+          }
+          if (sql.includes('INTO rate_limits')) {
+            if (params.length === 2) {
+              const [bucket_key, reset_at] = params as [string, number];
+              rateLimits.set(bucket_key, { bucket_key, count: 1, reset_at, locked_until: 0 });
+            } else {
+              const [bucket_key, count, reset_at, locked_until] = params as [string, number, number, number];
+              rateLimits.set(bucket_key, { bucket_key, count, reset_at, locked_until: locked_until ?? 0 });
+            }
+            return { changes: 1 };
+          }
+          if (sql.includes('UPDATE rate_limits')) {
+            const [nextCount, bucket_key] = params as [number, string];
+            const existing = rateLimits.get(String(bucket_key || ''));
+            if (existing) {
+              existing.count = Number(nextCount) || existing.count + 1;
+            }
+            return { changes: 1 };
+          }
+
+          // DDL execution simulation
+          if (/^\s*(ALTER TABLE|CREATE TABLE|CREATE UNIQUE INDEX|CREATE INDEX)/i.test(sql)) {
+            if (opts.failDdlMessage) {
+              throw new Error(opts.failDdlMessage);
+            }
+            executedDdl.push(sql);
+            const alterMatch = sql.match(/^ALTER TABLE payment_orders ADD COLUMN (\w+)\s/i);
+            if (alterMatch) {
+              orderColumns.add(alterMatch[1]);
+              return { changes: 0 };
+            }
+            if (/^CREATE TABLE IF NOT EXISTS payment_webhook_events/i.test(sql)) {
+              webhookTableExists = true;
+              webhookIndexes.add('PRIMARY');
+              webhookIndexes.add('uq_payment_webhook_events_event_id');
+              webhookIndexes.add(WAAFIPAY_WEBHOOK_REF_INDEX_NAME);
+              webhookIndexes.add(WAAFIPAY_WEBHOOK_STATUS_INDEX_NAME);
+              return { changes: 0 };
+            }
+            const uniqueIdxMatch = sql.match(/^CREATE UNIQUE INDEX (\w+) ON payment_orders/i);
+            if (uniqueIdxMatch) {
+              orderIndexes.add(uniqueIdxMatch[1]);
+              return { changes: 0 };
+            }
+            const whIdxMatch = sql.match(/^CREATE INDEX (\w+) ON payment_webhook_events/i);
+            if (whIdxMatch) {
+              webhookIndexes.add(whIdxMatch[1]);
+              return { changes: 0 };
+            }
+          }
+          return { changes: 0 };
+        },
+      };
+    }
+
+    const rootRunner = makeRunner(0);
+    const db = {
+      ...rootRunner,
+      async transaction<T>(fn: (tx: DbRunner) => Promise<T>): Promise<T> {
+        return fn(makeRunner(nextSessionId++));
+      },
+      async withDedicatedConnection<T>(fn: (runner: DbRunner) => Promise<T>): Promise<T> {
+        dedicatedConnectionUsed = true;
+        return fn(makeRunner(nextSessionId++));
+      },
+      async upsertSetting(key: string, value: string) {
+        settings.set(key, value);
+      },
+      async upsertOrder() {},
+      async upsertPass() {},
+      async upsertRecalibration() {},
+      async upsertVisitorSession() {},
+      async upsertReferralPartner() {},
+      async upsertPlanVersion() {},
+      async upsertRecalibrationDraft() {},
+      async upsertServiceRequest() {},
+      async insertWorkoutLog() {},
+    };
+
+    return {
+      db,
+      executedDdl,
+      orderColumns,
+      orderIndexes,
+      webhookIndexes,
+      isWebhookTableCreated: () => webhookTableExists,
+      wasDedicatedConnectionUsed: () => dedicatedConnectionUsed,
+      wasLockReleasedOnSameSession: () => lockReleasedOnSameSession,
+      mutateExternalAddColumn: (col: string) => orderColumns.add(col),
+      setDuplicates: (idem: number, emptyIdem: number, webhookEvts: number) => {
+        duplicateIdemGroups = idem;
+        emptyIdemRows = emptyIdem;
+        duplicateWebhookEventGroups = webhookEvts;
+      },
+    };
+  }
+
+  async function withMigrationServer(
+    opts: { dbOverride?: any; envExtra?: Record<string, string | undefined> },
+    fn: (ctx: { baseUrl: string; adminToken: string; waafiCalls: number }) => Promise<void>,
+  ) {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fitplan-mysql-migration-'));
+    const envKeys = [
+      'FITPLAN_DATA_DIR',
+      'FITPLAN_TOKEN_SECRET',
+      'ADMIN_PASSCODE',
+      'DB_HOST',
+      'DB_NAME',
+      'DB_USER',
+      'DB_PASSWORD',
+      'WAAFIPAY_ENV',
+      'WAAFIPAY_MERCHANT_UID',
+      'WAAFIPAY_API_USER_ID',
+      'WAAFIPAY_API_KEY',
+      'WAAFIPAY_TEST_ONLY',
+      'WAAFIPAY_TEST_PHONE',
+    ] as const;
+    const saved: Record<string, string | undefined> = {};
+    for (const k of envKeys) saved[k] = process.env[k];
+
+    process.env.FITPLAN_DATA_DIR = tmpDir;
+    process.env.FITPLAN_TOKEN_SECRET = 'migration-suite-token-secret-at-least-32-chars!!';
+    process.env.ADMIN_PASSCODE = ADMIN_PASSCODE;
+    delete process.env.DB_HOST;
+    delete process.env.DB_NAME;
+    delete process.env.DB_USER;
+    delete process.env.DB_PASSWORD;
+    if (opts.envExtra) {
+      for (const [k, v] of Object.entries(opts.envExtra)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+
+    let waafiCalls = 0;
+    const { createFitPlanApp } = await import('../server');
+    let server: http.Server | null = null;
+    try {
+      const created = await createFitPlanApp({
+        dataDir: tmpDir,
+        disableExternalAi: true,
+        tokenSecret: 'migration-suite-token-secret-at-least-32-chars!!',
+        trustProxy: false,
+        dbOverride: opts.dbOverride,
+        waafiPayFetchImpl: async () => {
+          waafiCalls += 1;
+          return new Response('{}', { status: 200 });
+        },
+      });
+      server = http.createServer(created.app);
+      await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address() as AddressInfo;
+      const baseUrl = `http://127.0.0.1:${port}`;
+
+      const loginRes = await fetch(`${baseUrl}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: ADMIN_PASSCODE }),
+      });
+      assert.equal(loginRes.status, 200);
+      const { token: adminToken } = await loginRes.json();
+
+      await fn({ baseUrl, adminToken, waafiCalls });
+      assert.equal(waafiCalls, 0, 'Migration endpoints must NEVER contact WaafiPay');
+    } finally {
+      if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+      for (const k of envKeys) {
+        if (saved[k] !== undefined) process.env[k] = saved[k];
+        else delete process.env[k];
+      }
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+
+  it('1. requires requireAdmin authentication on status, dry-run, and apply endpoints (HTTP 401)', async () => {
+    const mock = createStatefulMockMysqlDb();
+    await withMigrationServer({ dbOverride: mock.db }, async ({ baseUrl }) => {
+      const r1 = await fetch(`${baseUrl}/api/admin/waafipay/migration/status`);
+      assert.equal(r1.status, 401);
+
+      const r2 = await fetch(`${baseUrl}/api/admin/waafipay/migration/dry-run`, { method: 'POST' });
+      assert.equal(r2.status, 401);
+
+      const r3 = await fetch(`${baseUrl}/api/admin/waafipay/migration/apply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmBackup: true, confirmationPhrase: CONFIRM_PHRASE, planHash: 'abc' }),
+      });
+      assert.equal(r3.status, 401);
+      assert.equal(mock.executedDdl.length, 0);
+    });
+  });
+
+  it('2. refuses to apply migration on SQLite / AI Studio Preview (HTTP 409 mysql_required) while reporting dialect status cleanly', async () => {
+    await withMigrationServer({}, async ({ baseUrl, adminToken }) => {
+      const statusRes = await fetch(`${baseUrl}/api/admin/waafipay/migration/status`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      assert.equal(statusRes.status, 200);
+      const statusJson = await statusRes.json();
+      assert.equal(statusJson.dialect, 'sqlite');
+      assert.equal(statusJson.mysqlEligible, false);
+      assert.equal(statusJson.readinessStatus, 'UNSUPPORTED_DIALECT');
+
+      const dryRes = await fetch(`${baseUrl}/api/admin/waafipay/migration/dry-run`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      assert.equal(dryRes.status, 200);
+      const dryJson = await dryRes.json();
+      assert.equal(dryJson.dryRun, true);
+      assert.equal(dryJson.applied, false);
+      assert.equal(dryJson.mysqlEligible, false);
+      assert.equal(dryJson.canApply, false);
+
+      const applyRes = await fetch(`${baseUrl}/api/admin/waafipay/migration/apply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          planHash: dryJson.planHash,
+          confirmBackup: true,
+          confirmationPhrase: CONFIRM_PHRASE,
+        }),
+      });
+      assert.equal(applyRes.status, 409);
+      const applyJson = await applyRes.json();
+      assert.equal(applyJson.applied, false);
+      assert.equal(applyJson.reasonCode, 'mysql_required');
+    });
+  });
+
+  it('3. detects partial MySQL migration via INFORMATION_SCHEMA, enforces Dry Run + confirmation, applies only missing objects on a pinned MySQL session, and is idempotent', async () => {
+    // Simulate a previous manual SQL import that failed partway after adding 3 of the 8 columns
+    const mock = createStatefulMockMysqlDb({
+      initialOrderColumns: [...ORIGINAL_18_COLUMNS, 'gateway_env', 'gateway_state', 'gateway_response_code'],
+      initialWebhookTableExists: false,
+    });
+
+    await withMigrationServer(
+      {
+        dbOverride: mock.db,
+        envExtra: { DB_HOST: 'mysql-prod.godaddy.internal', DB_NAME: 'fitplan_prod_db' },
+      },
+      async ({ baseUrl, adminToken }) => {
+        // Apply BEFORE any dry run -> rejected 400 dry_run_required
+        const noDryRes = await fetch(`${baseUrl}/api/admin/waafipay/migration/apply`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({
+            planHash: 'nonexistent-plan-hash',
+            confirmBackup: true,
+            confirmationPhrase: CONFIRM_PHRASE,
+          }),
+        });
+        assert.equal(noDryRes.status, 400);
+        assert.equal((await noDryRes.json()).reasonCode, 'dry_run_required');
+        assert.equal(mock.executedDdl.length, 0);
+
+        // Step A: DRY RUN detects partial migration without executing DDL
+        const dryRes = await fetch(`${baseUrl}/api/admin/waafipay/migration/dry-run`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+        assert.equal(dryRes.status, 200);
+        const dryJson = await dryRes.json();
+        assert.equal(dryJson.dialect, 'mysql');
+        assert.equal(dryJson.mysqlEligible, true);
+        assert.equal(dryJson.partiallyMigrated, true);
+        assert.equal(dryJson.readinessStatus, 'PARTIAL_MIGRATION_READY');
+        assert.deepEqual(dryJson.existingRequiredColumns, ['gateway_env', 'gateway_state', 'gateway_response_code']);
+        assert.deepEqual(dryJson.missingRequiredColumns, [
+          'gateway_error_code',
+          'issuer_transaction_id',
+          'idempotency_key_hash',
+          'webhook_event_id',
+          'reconciled_at',
+        ]);
+        assert.equal(dryJson.webhookTableExists, false);
+        assert.equal(dryJson.canApply, true);
+        assert.equal(dryJson.plannedStatements.length, 7); // 5 ALTERs + 1 CREATE TABLE + 1 CREATE UNIQUE INDEX
+        assert.ok(typeof dryJson.planHash === 'string' && dryJson.planHash.length === 64);
+        assert.equal(mock.executedDdl.length, 0, 'Dry Run must NEVER execute DDL');
+
+        // Apply with wrong confirmation phrase -> rejected 400 confirmation_required
+        const badPhraseRes = await fetch(`${baseUrl}/api/admin/waafipay/migration/apply`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({
+            planHash: dryJson.planHash,
+            confirmBackup: true,
+            confirmationPhrase: 'WRONG PHRASE',
+          }),
+        });
+        assert.equal(badPhraseRes.status, 400);
+        assert.equal((await badPhraseRes.json()).reasonCode, 'confirmation_required');
+        assert.equal(mock.executedDdl.length, 0);
+
+        // Step B: APPLY MIGRATION with matching planHash + confirmation
+        const applyRes = await fetch(`${baseUrl}/api/admin/waafipay/migration/apply`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({
+            planHash: dryJson.planHash,
+            confirmBackup: true,
+            confirmationPhrase: CONFIRM_PHRASE,
+          }),
+        });
+        assert.equal(applyRes.status, 200);
+        const applyJson = await applyRes.json();
+        assert.equal(applyJson.applied, true);
+        assert.equal(applyJson.schemaReady, true);
+        assert.equal(applyJson.readinessStatus, 'ALREADY_MIGRATED');
+        assert.equal(applyJson.existingRequiredColumns.length, 8);
+        assert.deepEqual(applyJson.missingRequiredColumns, []);
+        assert.equal(applyJson.webhookTableExists, true);
+        assert.equal(applyJson.createdWebhookEventsTable, true);
+        assert.equal(mock.executedDdl.length, 7);
+        assert.equal(mock.wasDedicatedConnectionUsed(), true, 'Must use a dedicated single MySQL session for GET_LOCK');
+        assert.equal(mock.wasLockReleasedOnSameSession(), true, 'Must release GET_LOCK on the same MySQL session');
+
+        // Verify all 18 original columns are preserved
+        for (const origCol of ORIGINAL_18_COLUMNS) {
+          assert.ok(mock.orderColumns.has(origCol), `Original column ${origCol} must remain intact`);
+        }
+
+        // Subsequent Dry Run confirms idempotency (0 statements, ALREADY_MIGRATED)
+        const secondDry = await (
+          await fetch(`${baseUrl}/api/admin/waafipay/migration/dry-run`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${adminToken}` },
+          })
+        ).json();
+        assert.equal(secondDry.readinessStatus, 'ALREADY_MIGRATED');
+        assert.equal(secondDry.plannedStatements.length, 0);
+        assert.equal(secondDry.canApply, false);
+
+        // Public payment config still preserves canonical $5 / $10 / $15 pricing
+        const pubCfg = await (await fetch(`${baseUrl}/api/public/payment-config`)).json();
+        assert.equal(pubCfg.plans['1m'].priceUsd, 5);
+        assert.equal(pubCfg.plans['3m'].priceUsd, 10);
+        assert.equal(pubCfg.plans['6m'].priceUsd, 15);
+      },
+    );
+  });
+
+  it('4. blocks apply when duplicates are detected or schema drifts since Dry Run, and never exposes DB or WaafiPay credentials', async () => {
+    const DB_SECRET_PASS = 'SuperSecretGoDaddyDbPass_998877!';
+    const DB_SECRET_USER = 'fitplan_secret_mysql_user';
+    const WAAFI_SECRET_KEY = 'WAAFI_SECRET_KEY_XYZ_445566';
+    const WAAFI_SECRET_UID = 'M_SECRET_UID_778899';
+    const WAAFI_SECRET_USER = 'API_SECRET_USER_112233';
+    const TEST_PHONE_SECRET = '252615777999';
+
+    const capturedLogs: string[] = [];
+    const origInfo = console.info;
+    const origWarn = console.warn;
+    const origError = console.error;
+    console.info = (...args: unknown[]) => capturedLogs.push(args.map(String).join(' '));
+    console.warn = (...args: unknown[]) => capturedLogs.push(args.map(String).join(' '));
+    console.error = (...args: unknown[]) => capturedLogs.push(args.map(String).join(' '));
+
+    try {
+      // 4A. Duplicate idempotency hashes block migration
+      const dupMock = createStatefulMockMysqlDb({
+        initialOrderColumns: [...ORIGINAL_18_COLUMNS, 'idempotency_key_hash'],
+        duplicateIdemGroups: 2,
+      });
+
+      await withMigrationServer(
+        {
+          dbOverride: dupMock.db,
+          envExtra: {
+            DB_HOST: 'mysql-prod.godaddy.internal',
+            DB_NAME: 'fitplan_prod_db',
+            DB_USER: DB_SECRET_USER,
+            DB_PASSWORD: DB_SECRET_PASS,
+            WAAFIPAY_ENV: 'production',
+            WAAFIPAY_MERCHANT_UID: WAAFI_SECRET_UID,
+            WAAFIPAY_API_USER_ID: WAAFI_SECRET_USER,
+            WAAFIPAY_API_KEY: WAAFI_SECRET_KEY,
+            WAAFIPAY_TEST_ONLY: 'true',
+            WAAFIPAY_TEST_PHONE: TEST_PHONE_SECRET,
+          },
+        },
+        async ({ baseUrl, adminToken }) => {
+          const dryRes = await fetch(`${baseUrl}/api/admin/waafipay/migration/dry-run`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${adminToken}` },
+          });
+          const dryText = await dryRes.text();
+          const dryJson = JSON.parse(dryText);
+          assert.equal(dryJson.readinessStatus, 'BLOCKED_DUPLICATES');
+          assert.equal(dryJson.duplicateIdempotencyHashesDetected, 2);
+          assert.equal(dryJson.canApply, false);
+
+          const applyRes = await fetch(`${baseUrl}/api/admin/waafipay/migration/apply`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+            body: JSON.stringify({
+              planHash: dryJson.planHash,
+              confirmBackup: true,
+              confirmationPhrase: CONFIRM_PHRASE,
+            }),
+          });
+          assert.equal(applyRes.status, 409);
+          const applyText = await applyRes.text();
+          assert.equal(JSON.parse(applyText).reasonCode, 'duplicates_detected');
+          assert.equal(dupMock.executedDdl.length, 0);
+
+          const secrets = [
+            DB_SECRET_PASS,
+            DB_SECRET_USER,
+            WAAFI_SECRET_KEY,
+            WAAFI_SECRET_UID,
+            WAAFI_SECRET_USER,
+            TEST_PHONE_SECRET,
+          ];
+          const logsJoined = capturedLogs.join('\n');
+          for (const secret of secrets) {
+            assert.equal(dryText.includes(secret), false, `Dry run leaked secret ${secret}`);
+            assert.equal(applyText.includes(secret), false, `Apply response leaked secret ${secret}`);
+            assert.equal(logsJoined.includes(secret), false, `Logs leaked secret ${secret}`);
+          }
+        },
+      );
+
+      // 4B. Stale dry run rejected with HTTP 409 dry_run_stale if schema changes before apply
+      const staleMock = createStatefulMockMysqlDb();
+      await withMigrationServer({ dbOverride: staleMock.db }, async ({ baseUrl, adminToken }) => {
+        const dryJson = await (
+          await fetch(`${baseUrl}/api/admin/waafipay/migration/dry-run`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${adminToken}` },
+          })
+        ).json();
+        assert.equal(dryJson.canApply, true);
+
+        // External schema drift occurs between Dry Run and Apply
+        staleMock.mutateExternalAddColumn('gateway_env');
+
+        const staleApplyRes = await fetch(`${baseUrl}/api/admin/waafipay/migration/apply`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({
+            planHash: dryJson.planHash,
+            confirmBackup: true,
+            confirmationPhrase: CONFIRM_PHRASE,
+          }),
+        });
+        assert.equal(staleApplyRes.status, 409);
+        assert.equal((await staleApplyRes.json()).reasonCode, 'dry_run_stale');
+        assert.equal(staleMock.executedDdl.length, 0);
+      });
+    } finally {
+      console.info = origInfo;
+      console.warn = origWarn;
+      console.error = origError;
+    }
+  });
+});
+
