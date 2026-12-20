@@ -113,7 +113,24 @@ interface AdminSettings {
   supportWhatsappConfigured?: boolean;
   supportHours?: string;
   evcApiConfigured: boolean;
+  waafipayEnv?: 'sandbox' | 'production' | null;
+  waafipayConfigured?: boolean;
+  waafipaySchemaReady?: boolean;
+  waafipayTestOnly?: boolean;
+  waafipayTestReady?: boolean;
   envAdminControlled: boolean;
+}
+
+interface AdminWaafiTestResult {
+  referenceId: string;
+  status: string;
+  gatewayState: string;
+  transactionId: string;
+  amountUsd: number;
+  planId: string;
+  passCode: string | null;
+  duplicate?: boolean;
+  message: string;
 }
 
 interface AuthStatus {
@@ -251,6 +268,11 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   const [newPassDraft, setNewPassDraft] = useState<string>('');
   const [savingPass, setSavingPass] = useState<boolean>(false);
   const [backupBusy, setBackupBusy] = useState<boolean>(false);
+  const [waafiTestName, setWaafiTestName] = useState<string>('FitPlan Admin Test');
+  const [waafiTestDob, setWaafiTestDob] = useState<string>('1990-01-01');
+  const [waafiTestBusy, setWaafiTestBusy] = useState<boolean>(false);
+  const [waafiTestError, setWaafiTestError] = useState<string>('');
+  const [waafiTestResult, setWaafiTestResult] = useState<AdminWaafiTestResult | null>(null);
 
   const [visitorFilter, setVisitorFilter] = useState<VisitorFilter>('ALL');
   const [visitorSearch, setVisitorSearch] = useState<string>('');
@@ -592,6 +614,69 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
     }
     setToken('');
     setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+  }
+
+  async function handleRunAdminWaafiTest(e: React.FormEvent) {
+    e.preventDefault();
+    if (!token || waafiTestBusy) return;
+    setWaafiTestError('');
+    setWaafiTestResult(null);
+    setWaafiTestBusy(true);
+    try {
+      const randBytes = new Uint8Array(12);
+      window.crypto.getRandomValues(randBytes);
+      const idempotencyKey =
+        'adm_test_' + Array.from(randBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+      const res = await fetch('/api/admin/waafipay/test-purchase', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          'x-idempotency-key': idempotencyKey,
+        },
+        body: JSON.stringify({
+          planId: '1m',
+          customerName: waafiTestName.trim() || 'FitPlan Admin Test',
+          goal: 'fitness',
+          profileSnapshot: {
+            name: waafiTestName.trim() || 'FitPlan Admin Test',
+            dob: waafiTestDob.trim(),
+            gender: 'male',
+            weightKg: 75,
+            heightCm: 175,
+            activityLevel: 'moderate',
+            goal: 'fitness',
+          },
+        }),
+      });
+      if (res.status === 401) {
+        setToken('');
+        setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (data.referenceId) {
+        setWaafiTestResult({
+          referenceId: String(data.referenceId),
+          status: String(data.status || ''),
+          gatewayState: String(data.gatewayState || ''),
+          transactionId: String(data.transactionId || ''),
+          amountUsd: Number(data.amountUsd || 5),
+          planId: String(data.planId || '1m'),
+          passCode: data.passCode ? String(data.passCode) : null,
+          duplicate: Boolean(data.duplicate),
+          message: String(data.message || ''),
+        });
+        fetchOverview(token);
+      } else {
+        setWaafiTestError(data.message || 'Tijaabada WaafiPay way fashilantay.');
+      }
+    } catch {
+      setWaafiTestError('Xiriirka server-ka ayaa go’ay. Ha ku celin mar kale ilaa aad hubiso liiska dalabaadka.');
+    } finally {
+      setWaafiTestBusy(false);
+    }
   }
 
   async function handleApproveOrder(referenceId: string) {
@@ -1380,19 +1465,151 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
               </form>
 
               <div className="space-y-6">
-                <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-6 space-y-3">
-                  <h2 className="text-base font-bold text-[#F8FAFC]">Xaaladda Hormuud EVC API</h2>
+                <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-6 space-y-3.5">
+                  <h2 className="text-base font-bold text-[#F8FAFC]">Xaaladda Hormuud EVC / WaafiPay API</h2>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    {settings.evcApiConfigured
-                      ? 'EVC API wuu shaqaynayaa (Live Credentials waa la geliyey).'
-                      : 'EVC API wuxuu hadda ku shaqaynayaa qaab tijaabo/sugitaan ah. Si uu toos lacagta u jaro, geli EVC_API_URL, EVC_MERCHANT_UID, EVC_API_USER_ID iyo EVC_API_KEY qaybta Secrets.'}
+                    {settings.waafipayTestOnly
+                      ? 'WaafiPay Production wuxuu hadda ku jiraa Tijaabo Xaddidan (Admin-Only). Macaamiisha caadiga ah ma bilaabi karaan EVC API ilaa aad server-ka ka damiso WAAFIPAY_TEST_ONLY=false.'
+                      : settings.evcApiConfigured
+                        ? 'WaafiPay EVC API wuu shaqaynayaa (Live Credentials & Schema waa diyaar).'
+                        : 'EVC API weli ma furna macaamiisha. Manual Payment ayaa si buuxda u shaqaynaya.'}
                   </p>
-                  <div className="pt-2 border-t border-slate-700/60 text-xs text-slate-400 flex items-center justify-between">
-                    <span>Xaaladda Gateway-ga</span>
-                    <span className={settings.evcApiConfigured ? 'text-[#10B981] font-semibold' : 'text-[#F59E0B] font-semibold'}>
-                      {settings.evcApiConfigured ? 'Live Connected' : 'Manual / Sandbox Review'}
-                    </span>
+                  <div className="pt-2 border-t border-slate-700/60 space-y-1.5 text-xs text-slate-400">
+                    <div className="flex items-center justify-between">
+                      <span>Deegaanka (Environment)</span>
+                      <span className="font-mono font-semibold text-slate-200">
+                        {settings.waafipayEnv ? settings.waafipayEnv.toUpperCase() : 'NOT SET'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span>Xaaladda Gateway-ga</span>
+                      <span
+                        className={
+                          settings.waafipayTestOnly
+                            ? 'text-[#F59E0B] font-semibold'
+                            : settings.evcApiConfigured
+                              ? 'text-[#10B981] font-semibold'
+                              : 'text-[#F59E0B] font-semibold'
+                        }
+                      >
+                        {settings.waafipayTestOnly
+                          ? 'Restricted Admin Test Mode'
+                          : settings.evcApiConfigured
+                            ? 'Live Connected'
+                            : 'Manual / Not Enabled'}
+                      </span>
+                    </div>
                   </div>
+
+                  {settings.waafipayTestOnly && (
+                    <form
+                      onSubmit={handleRunAdminWaafiTest}
+                      className="mt-3 pt-3.5 border-t border-amber-500/30 space-y-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="text-xs font-extrabold text-[#F59E0B]">
+                          Admin Production $5 Test (1m — WAAFIPAY_TEST_PHONE Only)
+                        </div>
+                        <p className="text-[11px] text-slate-300 leading-relaxed">
+                          Server-ka ayaa si toos ah u akhrinaya lambarka tijaabada ee ku jira <span className="font-mono text-[#10B981]">WAAFIPAY_TEST_PHONE</span> (halkan lagama geliyo lagamana muujiyo). Xirmadu waa <strong className="text-slate-100">1m ($5.00 USD)</strong> oo keliya.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-300 mb-1" htmlFor="waafiTestNameInput">
+                            Magaca Tijaabada
+                          </label>
+                          <input
+                            id="waafiTestNameInput"
+                            type="text"
+                            value={waafiTestName}
+                            onChange={(e) => setWaafiTestName(e.target.value)}
+                            className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-[#F59E0B] rounded-lg px-3 py-2 text-xs text-[#F8FAFC] outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-300 mb-1" htmlFor="waafiTestDobInput">
+                            Taariikhda Dhalashada (18+ DOB)
+                          </label>
+                          <input
+                            id="waafiTestDobInput"
+                            type="date"
+                            value={waafiTestDob}
+                            onChange={(e) => setWaafiTestDob(e.target.value)}
+                            required
+                            className="w-full font-mono bg-[#0F1E2E] border border-slate-700 focus:border-[#F59E0B] rounded-lg px-3 py-2 text-xs text-[#F8FAFC] outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={waafiTestBusy || !settings.waafipayTestReady}
+                        className="w-full py-2.5 px-4 rounded-xl bg-[#F59E0B] hover:bg-amber-400 disabled:opacity-50 text-[#0F1E2E] font-extrabold text-xs transition"
+                      >
+                        {waafiTestBusy
+                          ? 'Waxaa socda dirista tijaabada $5...'
+                          : settings.waafipayTestReady
+                            ? 'Bilow Tijaabada $5 (1m · Admin Only)'
+                            : 'Dejinta Server-ka Tijaabada Ma Dhamma (Hubi Env & Migration)'}
+                      </button>
+
+                      {waafiTestError && (
+                        <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-400/40 text-red-200 text-[11px]">
+                          {waafiTestError}
+                        </div>
+                      )}
+
+                      {waafiTestResult && (
+                        <div className="p-3 rounded-xl bg-[#0F1E2E] border border-slate-700 space-y-1.5 text-[11px]">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-400">Tixraac (Reference ID)</span>
+                            <span className="font-mono font-bold text-[#F8FAFC]">{waafiTestResult.referenceId}</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-400">Xaaladda (Status)</span>
+                            <span
+                              className={`font-bold ${
+                                waafiTestResult.status === 'APPROVED'
+                                  ? 'text-[#10B981]'
+                                  : waafiTestResult.status === 'REJECTED'
+                                    ? 'text-red-400'
+                                    : 'text-[#F59E0B]'
+                              }`}
+                            >
+                              {waafiTestResult.status} ({waafiTestResult.gatewayState})
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-400">Qiimaha &amp; Xirmada</span>
+                            <span className="font-mono font-bold text-slate-200">
+                              ${waafiTestResult.amountUsd}.00 ({waafiTestResult.planId})
+                            </span>
+                          </div>
+                          {waafiTestResult.transactionId && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-400">Gateway Tx ID</span>
+                              <span className="font-mono text-slate-200">{waafiTestResult.transactionId}</span>
+                            </div>
+                          )}
+                          {waafiTestResult.passCode && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-400">Pass Code</span>
+                              <span className="font-mono font-bold text-[#10B981]">{waafiTestResult.passCode}</span>
+                            </div>
+                          )}
+                          <div className="pt-1.5 border-t border-slate-800 text-slate-300 leading-relaxed">
+                            {waafiTestResult.message}
+                          </div>
+                        </div>
+                      )}
+
+                      <p className="text-[11px] text-slate-400 leading-relaxed">
+                        Marka tijaabada $5 lagu guulaysto, si toos ah uga beddel <span className="font-mono text-slate-200">WAAFIPAY_TEST_ONLY=false</span> qaybta server environment variables ka hor inta aadan macaamiisha u furin EVC Plus API.
+                      </p>
+                    </form>
+                  )}
                 </div>
 
                 {!settings.envAdminControlled && (

@@ -5019,13 +5019,14 @@ describe('WaafiPay Step 3 — Secure Backend EVC Plus Payment Integration', () =
 });
 
 // ---------------------------------------------------------------------------
-// WAAFIPAY PRODUCTION SINGLE-PHONE TEST MODE SAFETY TESTS
+// WAAFIPAY PRODUCTION ADMIN-AUTHENTICATED TEST MODE SAFETY TESTS
 // ---------------------------------------------------------------------------
 
-describe('WaafiPay Production Single-Phone Test Mode', () => {
+describe('WaafiPay Production Admin-Authenticated Test Mode', () => {
   const PROD_MERCHANT_UID = 'M_PROD_MOCK_UID_112233';
   const PROD_API_USER_ID = 'API_PROD_MOCK_USER_445566';
   const PROD_API_KEY = 'API_PROD_MOCK_SECRET_778899_XYZ';
+  const ADMIN_TEST_PASSCODE = 'admin-prod-test-pass-2026!';
   const ALLOWED_TEST_PHONE_CANONICAL = '252615777888';
   const ALLOWED_TEST_PHONE_LOCAL = '0615777888';
   const OTHER_CUSTOMER_PHONE = '0615000999';
@@ -5069,6 +5070,19 @@ describe('WaafiPay Production Single-Phone Test Mode', () => {
     };
   }
 
+  async function loginAsAdmin(baseUrl: string): Promise<string> {
+    const loginRes = await fetch(`${baseUrl}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode: ADMIN_TEST_PASSCODE }),
+    });
+    assert.equal(loginRes.status, 200, 'Admin login must succeed');
+    const loginData = await loginRes.json();
+    assert.equal(loginData.success, true);
+    assert.ok(typeof loginData.token === 'string' && loginData.token.length >= 32);
+    return loginData.token;
+  }
+
   async function withProdTestModeServer(
     opts: {
       env?: string;
@@ -5089,6 +5103,7 @@ describe('WaafiPay Production Single-Phone Test Mode', () => {
       'MYSQL_HOST',
       'FITPLAN_DATA_DIR',
       'FITPLAN_TOKEN_SECRET',
+      'ADMIN_PASSCODE',
       'WAAFIPAY_ENV',
       'WAAFIPAY_MERCHANT_UID',
       'WAAFIPAY_API_USER_ID',
@@ -5105,6 +5120,7 @@ describe('WaafiPay Production Single-Phone Test Mode', () => {
     delete process.env.DB_HOST;
     delete process.env.MYSQL_HOST;
     process.env.FITPLAN_TOKEN_SECRET = 'prod-test-mode-token-secret-at-least-32-chars!!';
+    process.env.ADMIN_PASSCODE = ADMIN_TEST_PASSCODE;
     process.env.WAAFIPAY_ENV = opts.env ?? 'production';
     process.env.WAAFIPAY_MERCHANT_UID = PROD_MERCHANT_UID;
     process.env.WAAFIPAY_API_USER_ID = PROD_API_USER_ID;
@@ -5163,105 +5179,222 @@ describe('WaafiPay Production Single-Phone Test Mode', () => {
     }
   }
 
-  it('1. allows the configured production test phone to reach the existing $5 WaafiPay payment flow', async () => {
+  it('1. blocks unauthenticated callers on BOTH admin test endpoint (401) and public EVC checkout (403) during WAAFIPAY_TEST_ONLY=true', async () => {
     await withProdTestModeServer(
       { testOnly: 'true', testPhone: ALLOWED_TEST_PHONE_CANONICAL },
       async ({ baseUrl, db, captures }) => {
-        const res = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+        // Public payment config must advertise waafipayTestOnly=true and disable public EVC API checkout
+        const pubRes = await fetch(`${baseUrl}/api/public/payment-config`);
+        assert.equal(pubRes.status, 200);
+        const pubJson = await pubRes.json();
+        assert.equal(pubJson.waafipayEnv, 'production');
+        assert.equal(pubJson.waafipayTestOnly, true);
+        assert.equal(pubJson.evcApiConfigured, false);
+
+        // Unauthenticated POST to admin test endpoint -> 401
+        const unauthAdmin = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-idempotency-key': 'idem-prod-allowed-00001' },
-          body: JSON.stringify({
-            phone: ALLOWED_TEST_PHONE_CANONICAL,
-            planId: '1m',
-            customerName: 'Owner Test',
-            profileSnapshot: TEST_ADULT_PROFILE,
-          }),
+          headers: { 'Content-Type': 'application/json', 'x-idempotency-key': 'idem-unauth-admin-0001' },
+          body: JSON.stringify({ planId: '1m', profileSnapshot: TEST_ADULT_PROFILE }),
         });
-        assert.equal(res.status, 200);
-        const data = await res.json();
-        assert.equal(data.success, true);
-        assert.equal(data.approved, true);
-        assert.equal(data.mode, 'production');
-        assert.equal(data.amountUsd, 5);
-        assert.ok(data.pass?.passCode);
+        assert.equal(unauthAdmin.status, 401);
 
-        assert.equal(captures.length, 1);
-        assert.equal(captures[0].url, 'https://api.waafipay.net/asm');
-        assert.equal(captures[0].body?.serviceParams?.payerInfo?.accountNo, ALLOWED_TEST_PHONE_CANONICAL);
-        assert.equal(captures[0].body?.serviceParams?.transactionInfo?.amount, '5.00');
+        // Invalid Bearer token to admin test endpoint -> 401
+        const badTokenAdmin = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer invalid-token-00000000000000000000000000000000',
+            'x-idempotency-key': 'idem-badtoken-admin-0002',
+          },
+          body: JSON.stringify({ planId: '1m', profileSnapshot: TEST_ADULT_PROFILE }),
+        });
+        assert.equal(badTokenAdmin.status, 401);
 
-        const order = await db.get<{ status: string; gateway_env: string; amount_usd: number }>(
-          'SELECT status, gateway_env, amount_usd FROM payment_orders WHERE reference_id = ?',
-          [data.referenceId],
-        );
-        assert.equal(order?.status, 'APPROVED');
-        assert.equal(order?.gateway_env, 'production');
-        assert.equal(Number(order?.amount_usd), 5);
-      },
-    );
-  });
-
-  it('2. rejects all other phone numbers with HTTP 403 and Somali restricted-test message before any gateway request', async () => {
-    await withProdTestModeServer(
-      { testOnly: 'true', testPhone: ALLOWED_TEST_PHONE_CANONICAL },
-      async ({ baseUrl, db, captures }) => {
-        for (const otherPhone of [OTHER_CUSTOMER_PHONE, '+252770123456', '252615777889']) {
-          const res = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+        // Public checkout route MUST reject ALL public calls — EVEN with the exact test phone & client bypass flags
+        for (const phone of [ALLOWED_TEST_PHONE_CANONICAL, ALLOWED_TEST_PHONE_LOCAL, OTHER_CUSTOMER_PHONE]) {
+          const pubPay = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              'x-idempotency-key': `idem-prod-blocked-${otherPhone.replace(/\D/g, '')}`,
+              'x-idempotency-key': `idem-pub-blocked-${phone.replace(/\D/g, '')}`,
             },
             body: JSON.stringify({
-              phone: otherPhone,
+              phone,
               planId: '1m',
+              acceptedTestOnlyGate: true,
+              authorizedTester: true,
+              testOnly: false,
+              bypassTestMode: true,
               profileSnapshot: TEST_ADULT_PROFILE,
             }),
           });
-          assert.equal(res.status, 403, `Expected 403 for ${otherPhone}`);
-          const data = await res.json();
-          assert.equal(data.success, false);
-          assert.equal(data.approved, false);
-          assert.equal(data.restrictedTestMode, true);
-          assert.equal(data.reasonCode, 'restricted_test_mode');
-          assert.match(String(data.message), /tijaabo xaddidan/i);
-          assert.match(String(data.message), /Manual Payment/i);
-          assert.equal(JSON.stringify(data).includes(ALLOWED_TEST_PHONE_CANONICAL), false);
-          assert.equal(JSON.stringify(data).includes(ALLOWED_TEST_PHONE_LOCAL), false);
+          assert.equal(pubPay.status, 403, `Public EVC checkout must return 403 for ${phone}`);
+          const pubPayJson = await pubPay.json();
+          assert.equal(pubPayJson.success, false);
+          assert.equal(pubPayJson.approved, false);
+          assert.equal(pubPayJson.restrictedTestMode, true);
+          assert.equal(pubPayJson.reasonCode, 'restricted_test_mode');
+          assert.match(String(pubPayJson.message), /tijaabo xaddidan/i);
+          assert.match(String(pubPayJson.message), /Manual Payment/i);
         }
 
-        assert.equal(captures.length, 0, 'Zero gateway calls must be sent for non-allowed numbers');
+        // Verify client-side checkbox was completely removed from public checkout HTML
+        const checkoutHtml = fs.readFileSync(
+          path.resolve(process.cwd(), 'public/assets/aistudio/gemini-code-1796374329003_5455ff16.html'),
+          'utf8',
+        );
+        assert.equal(checkoutHtml.includes('testOnlyGateCheckbox'), false, 'Client-side checkbox must be removed');
+        assert.equal(checkoutHtml.includes('acceptedTestOnlyGate'), false, 'Client-side gate flag must be removed');
+        assert.ok(checkoutHtml.includes('Admin-Only Testing'));
+
+        assert.equal(captures.length, 0, 'Zero gateway calls allowed for unauthenticated/public requests');
         const orderCnt = await db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM payment_orders');
-        assert.equal(orderCnt?.cnt, 0, 'Zero payment_orders rows should be created for blocked numbers');
+        assert.equal(orderCnt?.cnt, 0, 'Zero payment_orders rows should be created');
       },
     );
   });
 
-  it('3. normalizes all Somali phone formats (061..., 61..., +252..., 00252..., spaces/dashes) for both env and request', async () => {
-    const variants = ['0615777888', '615-777-888', '+252 61 577 7888', '00252615777888', '252615777888'];
-    for (let i = 0; i < variants.length; i++) {
-      // Configure WAAFIPAY_TEST_PHONE in local 061 format on even runs and 252 format on odd runs
-      const envPhone = i % 2 === 0 ? ALLOWED_TEST_PHONE_LOCAL : ALLOWED_TEST_PHONE_CANONICAL;
+  it('2. allows authenticated administrator to initiate restricted $5 (1m) production test using server env WAAFIPAY_TEST_PHONE', async () => {
+    const envPhoneVariants = [ALLOWED_TEST_PHONE_CANONICAL, ALLOWED_TEST_PHONE_LOCAL, '+252 61 577 7888', '615-777-888'];
+    for (let i = 0; i < envPhoneVariants.length; i++) {
       await withProdTestModeServer(
-        { testOnly: 'true', testPhone: envPhone },
-        async ({ baseUrl, captures }) => {
-          const res = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+        { testOnly: 'true', testPhone: envPhoneVariants[i] },
+        async ({ baseUrl, db, captures }) => {
+          const adminToken = await loginAsAdmin(baseUrl);
+
+          const res = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-idempotency-key': `idem-norm-variant-0000${i}` },
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminToken}`,
+              'x-idempotency-key': `idem-admin-test-ok-000${i}`,
+            },
             body: JSON.stringify({
-              phone: variants[i],
               planId: '1m',
+              customerName: 'FitPlan Admin Test',
               profileSnapshot: TEST_ADULT_PROFILE,
             }),
           });
-          assert.equal(res.status, 200, `Expected 200 for variant ${variants[i]}`);
+          assert.equal(res.status, 200, `Expected 200 for env phone format ${envPhoneVariants[i]}`);
           const data = await res.json();
+          assert.equal(data.success, true);
+          assert.equal(data.adminTest, true);
           assert.equal(data.approved, true);
+          assert.equal(data.mode, 'production');
+          assert.equal(data.planId, '1m');
+          assert.equal(data.amountUsd, 5);
+          assert.equal(data.status, 'APPROVED');
+          assert.equal(data.gatewayState, 'APPROVED');
+          assert.ok(data.referenceId);
+          assert.ok(data.transactionId);
+          assert.ok(data.passCode);
+
           assert.equal(captures.length, 1);
+          assert.equal(captures[0].url, 'https://api.waafipay.net/asm');
           assert.equal(captures[0].body?.serviceParams?.payerInfo?.accountNo, ALLOWED_TEST_PHONE_CANONICAL);
+          assert.equal(captures[0].body?.serviceParams?.transactionInfo?.amount, '5.00');
+
+          const order = await db.get<{ status: string; gateway_env: string; amount_usd: number; sender_phone: string }>(
+            'SELECT status, gateway_env, amount_usd, sender_phone FROM payment_orders WHERE reference_id = ?',
+            [data.referenceId],
+          );
+          assert.equal(order?.status, 'APPROVED');
+          assert.equal(order?.gateway_env, 'production');
+          assert.equal(Number(order?.amount_usd), 5);
+          assert.equal(order?.sender_phone, 'ADMIN_TEST_PHONE', 'Must not store raw test phone in payment_orders');
         },
       );
     }
+  });
+
+  it('3. rejects client-supplied replacement phones, non-1m plans, tampered amounts, and underage DOB on admin test route', async () => {
+    await withProdTestModeServer(
+      { testOnly: 'true', testPhone: ALLOWED_TEST_PHONE_CANONICAL },
+      async ({ baseUrl, db, captures }) => {
+        const adminToken = await loginAsAdmin(baseUrl);
+
+        // Reject ANY client-supplied phone field (even if matching the test phone)
+        const phonePayloads: Array<Record<string, unknown>> = [
+          { phone: OTHER_CUSTOMER_PHONE },
+          { testPhone: OTHER_CUSTOMER_PHONE },
+          { customerPhone: ALLOWED_TEST_PHONE_CANONICAL },
+          { senderPhone: ALLOWED_TEST_PHONE_LOCAL },
+          { accountNo: ALLOWED_TEST_PHONE_CANONICAL },
+        ];
+        for (let i = 0; i < phonePayloads.length; i++) {
+          const r = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminToken}`,
+              'x-idempotency-key': `idem-admin-phone-reject-00${i}`,
+            },
+            body: JSON.stringify({
+              planId: '1m',
+              profileSnapshot: TEST_ADULT_PROFILE,
+              ...phonePayloads[i],
+            }),
+          });
+          assert.equal(r.status, 400);
+          const j = await r.json();
+          assert.equal(j.reasonCode, 'client_phone_not_allowed');
+        }
+
+        // Reject non-1m plans (3m, 6m, unknown)
+        for (const badPlan of ['3m', '6m', 'custom']) {
+          const r = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminToken}`,
+              'x-idempotency-key': `idem-admin-plan-reject-${badPlan}`,
+            },
+            body: JSON.stringify({ planId: badPlan, profileSnapshot: TEST_ADULT_PROFILE }),
+          });
+          assert.equal(r.status, 400, `Plan ${badPlan} must be rejected`);
+          const j = await r.json();
+          assert.equal(j.reasonCode, 'restricted_test_plan_only');
+        }
+
+        // Reject tampered amounts
+        for (const amtPayload of [{ amountUsd: 1 }, { amount: 10 }, { priceUsd: 15 }]) {
+          const r = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminToken}`,
+              'x-idempotency-key': `idem-admin-amt-reject-${Object.keys(amtPayload)[0]}`,
+            },
+            body: JSON.stringify({ planId: '1m', profileSnapshot: TEST_ADULT_PROFILE, ...amtPayload }),
+          });
+          assert.equal(r.status, 400);
+          const j = await r.json();
+          assert.equal(j.reasonCode, 'invalid_test_amount');
+        }
+
+        // Reject underage DOB (adult 18+ rule preserved)
+        const minorRes = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+            'x-idempotency-key': 'idem-admin-underage-0001',
+          },
+          body: JSON.stringify({
+            planId: '1m',
+            profileSnapshot: { ...TEST_ADULT_PROFILE, dob: '2012-06-15' },
+          }),
+        });
+        assert.equal(minorRes.status, 400);
+        const minorJson = await minorRes.json();
+        assert.equal(minorJson.adultOnlyError, true);
+
+        assert.equal(captures.length, 0, 'Zero gateway calls allowed for rejected admin test inputs');
+        const orderCnt = await db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM payment_orders');
+        assert.equal(orderCnt?.cnt, 0);
+      },
+    );
   });
 
   it('4. fails closed (HTTP 503, zero gateway calls) when WAAFIPAY_TEST_PHONE is missing/invalid or WAAFIPAY_TEST_ONLY is malformed', async () => {
@@ -5278,25 +5411,46 @@ describe('WaafiPay Production Single-Phone Test Mode', () => {
       await withProdTestModeServer(
         { testOnly: cfg.testOnly, testPhone: cfg.testPhone },
         async ({ baseUrl, db, captures }) => {
-          const pubRes = await fetch(`${baseUrl}/api/public/payment-config`);
-          const pubJson = await pubRes.json();
-          assert.equal(pubJson.waafipayTestOnly, true, `${cfg.label}: waafipayTestOnly should stay true`);
-          assert.equal(pubJson.evcApiConfigured, false, `${cfg.label}: evcApiConfigured must fail closed to false`);
+          const adminToken = await loginAsAdmin(baseUrl);
 
-          const payRes = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+          const pubJson = await (await fetch(`${baseUrl}/api/public/payment-config`)).json();
+          assert.equal(pubJson.waafipayTestOnly, true, `${cfg.label}: waafipayTestOnly must stay true`);
+          assert.equal(pubJson.evcApiConfigured, false, `${cfg.label}: evcApiConfigured must fail closed`);
+
+          const overviewJson = await (
+            await fetch(`${baseUrl}/api/admin/overview`, {
+              headers: { Authorization: `Bearer ${adminToken}` },
+            })
+          ).json();
+          assert.equal(overviewJson.settings?.waafipayTestOnly, true);
+          assert.equal(overviewJson.settings?.waafipayTestReady, false);
+
+          // Public checkout fails closed with 503
+          const pubPay = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-idempotency-key': `idem-failclosed-0000${i}` },
+            headers: { 'Content-Type': 'application/json', 'x-idempotency-key': `idem-failclosed-pub-${i}` },
             body: JSON.stringify({
               phone: ALLOWED_TEST_PHONE_CANONICAL,
               planId: '1m',
               profileSnapshot: TEST_ADULT_PROFILE,
             }),
           });
-          assert.equal(payRes.status, 503, `${cfg.label}: expected HTTP 503 fail-closed`);
-          const payJson = await payRes.json();
-          assert.equal(payJson.approved, false);
-          assert.equal(payJson.reasonCode, 'test_mode_not_configured');
-          assert.equal(captures.length, 0, `${cfg.label}: zero gateway calls allowed`);
+          assert.equal(pubPay.status, 503, `${cfg.label}: public route must fail closed 503`);
+
+          // Admin test endpoint also fails closed with 503
+          const adminPay = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminToken}`,
+              'x-idempotency-key': `idem-failclosed-adm-${i}`,
+            },
+            body: JSON.stringify({ planId: '1m', profileSnapshot: TEST_ADULT_PROFILE }),
+          });
+          assert.equal(adminPay.status, 503, `${cfg.label}: admin test route must fail closed 503`);
+          const adminPayJson = await adminPay.json();
+          assert.equal(adminPayJson.reasonCode, 'test_mode_not_configured');
+          assert.equal(captures.length, 0);
 
           const orderCnt = await db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM payment_orders');
           assert.equal(orderCnt?.cnt, 0);
@@ -5340,7 +5494,120 @@ describe('WaafiPay Production Single-Phone Test Mode', () => {
     );
   });
 
-  it('6. never exposes WAAFIPAY_TEST_PHONE in public config, error responses, checkout HTML, or server logs', async () => {
+  it('6. prevents duplicate payments/passes via idempotency, never auto-retries on timeout, and enforces strict test rate limits', async () => {
+    // 6A. Idempotency replay -> 1 gateway call, 1 payment_order, 1 plan_pass
+    await withProdTestModeServer(
+      { testOnly: 'true', testPhone: ALLOWED_TEST_PHONE_CANONICAL },
+      async ({ baseUrl, db, captures }) => {
+        const adminToken = await loginAsAdmin(baseUrl);
+        const idemKey = 'idem-admin-dedup-00001';
+
+        const r1 = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+            'x-idempotency-key': idemKey,
+          },
+          body: JSON.stringify({ planId: '1m', profileSnapshot: TEST_ADULT_PROFILE }),
+        });
+        assert.equal(r1.status, 200);
+        const d1 = await r1.json();
+        assert.equal(d1.approved, true);
+
+        const r2 = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+            'x-idempotency-key': idemKey,
+          },
+          body: JSON.stringify({ planId: '1m', profileSnapshot: TEST_ADULT_PROFILE }),
+        });
+        assert.equal(r2.status, 200);
+        const d2 = await r2.json();
+        assert.equal(d2.duplicate, true);
+        assert.equal(d2.referenceId, d1.referenceId);
+        assert.equal(d2.passCode, d1.passCode);
+
+        assert.equal(captures.length, 1, 'Idempotent replay must NOT trigger a second gateway charge');
+        const orderCnt = await db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM payment_orders');
+        const passCnt = await db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM plan_passes');
+        assert.equal(orderCnt?.cnt, 1);
+        assert.equal(passCnt?.cnt, 1);
+      },
+    );
+
+    // 6B. Timeout / uncertain response -> HTTP 202 PENDING_VERIFICATION, 0 auto-retries, 0 passes
+    await withProdTestModeServer(
+      {
+        testOnly: 'true',
+        testPhone: ALLOWED_TEST_PHONE_CANONICAL,
+        mockFetch: async () => {
+          throw new Error('AbortError: simulated gateway timeout');
+        },
+      },
+      async ({ baseUrl, db, captures }) => {
+        const adminToken = await loginAsAdmin(baseUrl);
+        const r = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+            'x-idempotency-key': 'idem-admin-timeout-00001',
+          },
+          body: JSON.stringify({ planId: '1m', profileSnapshot: TEST_ADULT_PROFILE }),
+        });
+        assert.equal(r.status, 202);
+        const d = await r.json();
+        assert.equal(d.pending, true);
+        assert.equal(d.approved, false);
+        assert.equal(d.status, 'PENDING_VERIFICATION');
+        assert.equal(d.passCode, null);
+        assert.equal(captures.length, 1, 'Must NOT auto-retry on timeout/ambiguous response');
+        const passCnt = await db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM plan_passes');
+        assert.equal(passCnt?.cnt, 0);
+      },
+    );
+
+    // 6C. Dedicated test-mode rate limit: max 3 attempts per 15 min on test phone, 4th returns HTTP 429
+    await withProdTestModeServer(
+      { testOnly: 'true', testPhone: ALLOWED_TEST_PHONE_CANONICAL },
+      async ({ baseUrl, captures }) => {
+        const adminToken = await loginAsAdmin(baseUrl);
+        for (let i = 0; i < 3; i++) {
+          const r = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminToken}`,
+              'x-idempotency-key': `idem-admin-rl-ok-000${i}`,
+            },
+            body: JSON.stringify({ planId: '1m', profileSnapshot: TEST_ADULT_PROFILE }),
+          });
+          assert.equal(r.status, 200, `Attempt ${i + 1} should succeed`);
+        }
+        assert.equal(captures.length, 3);
+
+        const fourth = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+            'x-idempotency-key': 'idem-admin-rl-4th-0004',
+          },
+          body: JSON.stringify({ planId: '1m', profileSnapshot: TEST_ADULT_PROFILE }),
+        });
+        assert.equal(fourth.status, 429);
+        const fourthJson = await fourth.json();
+        assert.equal(fourthJson.reasonCode, 'test_mode_rate_limited');
+        assert.ok(fourth.headers.get('retry-after'));
+        assert.equal(captures.length, 3, 'Rate-limited 4th attempt must NOT contact WaafiPay');
+      },
+    );
+  });
+
+  it('7. never exposes WAAFIPAY_TEST_PHONE or API credentials in Admin Panel responses, public config, checkout HTML, or server logs', async () => {
     const capturedLogs: string[] = [];
     const origInfo = console.info;
     const origWarn = console.warn;
@@ -5349,57 +5616,65 @@ describe('WaafiPay Production Single-Phone Test Mode', () => {
     console.warn = (...args: unknown[]) => capturedLogs.push(args.map(String).join(' '));
     console.error = (...args: unknown[]) => capturedLogs.push(args.map(String).join(' '));
 
+    let callIdx = 0;
     try {
       await withProdTestModeServer(
         {
           testOnly: 'true',
           testPhone: ALLOWED_TEST_PHONE_CANONICAL,
           mockFetch: async (_url, init) => {
+            callIdx += 1;
             const reqBody = JSON.parse(String(init?.body || '{}'));
             const refId = reqBody?.serviceParams?.transactionInfo?.referenceId || '';
-            // Echo test phone inside a simulated gateway error/response to verify redaction
-            if (reqBody?.serviceParams?.transactionInfo?.amount === '10.00') {
-              throw new Error(`Simulated timeout for phone ${ALLOWED_TEST_PHONE_CANONICAL} and ${ALLOWED_TEST_PHONE_LOCAL}`);
+            if (callIdx === 2) {
+              throw new Error(
+                `Simulated gateway timeout leaking ${ALLOWED_TEST_PHONE_CANONICAL} / ${ALLOWED_TEST_PHONE_LOCAL} / ${PROD_API_KEY}`,
+              );
             }
             return jsonResp(approvedProdBody(refId, '5.00'));
           },
         },
         async ({ baseUrl }) => {
-          // Public payment config
-          const pubText = await (await fetch(`${baseUrl}/api/public/payment-config`)).text();
-          const pubJson = JSON.parse(pubText);
-          assert.equal(pubJson.waafipayEnv, 'production');
-          assert.equal(pubJson.waafipayTestOnly, true);
-          assert.equal(pubJson.evcApiConfigured, true);
+          const adminToken = await loginAsAdmin(baseUrl);
 
-          // Allowed $5 success + allowed $10 simulated error + blocked phone 403
-          const okRes = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+          const pubText = await (await fetch(`${baseUrl}/api/public/payment-config`)).text();
+
+          const okRes = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-idempotency-key': 'idem-noleak-ok-000001' },
-            body: JSON.stringify({
-              phone: ALLOWED_TEST_PHONE_CANONICAL,
-              planId: '1m',
-              profileSnapshot: TEST_ADULT_PROFILE,
-            }),
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminToken}`,
+              'x-idempotency-key': 'idem-noleak-admin-ok-01',
+            },
+            body: JSON.stringify({ planId: '1m', profileSnapshot: TEST_ADULT_PROFILE }),
           });
           assert.equal(okRes.status, 200);
           const okText = await okRes.text();
 
-          const errRes = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
+          const errRes = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-idempotency-key': 'idem-noleak-err-000002' },
-            body: JSON.stringify({
-              phone: ALLOWED_TEST_PHONE_CANONICAL,
-              planId: '3m',
-              profileSnapshot: TEST_ADULT_PROFILE,
-            }),
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminToken}`,
+              'x-idempotency-key': 'idem-noleak-admin-err-02',
+            },
+            body: JSON.stringify({ planId: '1m', profileSnapshot: TEST_ADULT_PROFILE }),
           });
           assert.equal(errRes.status, 202);
           const errText = await errRes.text();
 
+          const overviewRes = await fetch(`${baseUrl}/api/admin/overview`, {
+            headers: { Authorization: `Bearer ${adminToken}` },
+          });
+          assert.equal(overviewRes.status, 200);
+          const overviewText = await overviewRes.text();
+          const overviewJson = JSON.parse(overviewText);
+          assert.equal(overviewJson.settings?.waafipayTestOnly, true);
+          assert.equal(overviewJson.settings?.waafipayTestReady, true);
+
           const blockedRes = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-idempotency-key': 'idem-noleak-blk-000003' },
+            headers: { 'Content-Type': 'application/json', 'x-idempotency-key': 'idem-noleak-pub-blk-03' },
             body: JSON.stringify({
               phone: OTHER_CUSTOMER_PHONE,
               planId: '1m',
@@ -5408,6 +5683,15 @@ describe('WaafiPay Production Single-Phone Test Mode', () => {
           });
           assert.equal(blockedRes.status, 403);
           const blockedText = await blockedRes.text();
+
+          const checkoutHtml = fs.readFileSync(
+            path.resolve(process.cwd(), 'public/assets/aistudio/gemini-code-1796374329003_5455ff16.html'),
+            'utf8',
+          );
+          const adminPanelTsx = fs.readFileSync(
+            path.resolve(process.cwd(), 'src/components/AdminPanel.tsx'),
+            'utf8',
+          );
 
           const sensitiveFragments = [
             ALLOWED_TEST_PHONE_CANONICAL,
@@ -5422,21 +5706,14 @@ describe('WaafiPay Production Single-Phone Test Mode', () => {
           const combinedLogs = capturedLogs.join('\n');
           for (const secret of sensitiveFragments) {
             assert.equal(pubText.includes(secret), false, `public config leaked ${secret}`);
-            assert.equal(okText.includes(secret), false, `success response leaked ${secret}`);
-            assert.equal(errText.includes(secret), false, `error response leaked ${secret}`);
-            assert.equal(blockedText.includes(secret), false, `403 response leaked ${secret}`);
-            assert.equal(combinedLogs.includes(secret), false, `logs leaked ${secret}`);
+            assert.equal(okText.includes(secret), false, `admin test success response leaked ${secret}`);
+            assert.equal(errText.includes(secret), false, `admin test error response leaked ${secret}`);
+            assert.equal(overviewText.includes(secret), false, `admin overview leaked ${secret}`);
+            assert.equal(blockedText.includes(secret), false, `public 403 response leaked ${secret}`);
+            assert.equal(checkoutHtml.includes(secret), false, `checkout HTML leaked ${secret}`);
+            assert.equal(adminPanelTsx.includes(secret), false, `AdminPanel.tsx leaked ${secret}`);
+            assert.equal(combinedLogs.includes(secret), false, `server logs leaked ${secret}`);
           }
-
-          // Checkout HTML contains restricted testing UX and zero hardcoded test phone
-          const checkoutHtml = fs.readFileSync(
-            path.resolve(process.cwd(), 'public/assets/aistudio/gemini-code-1796374329003_5455ff16.html'),
-            'utf8',
-          );
-          assert.ok(checkoutHtml.includes('waafipayTestOnly'));
-          assert.ok(checkoutHtml.includes('Tijaabo Xaddidan'));
-          assert.ok(checkoutHtml.includes('testOnlyGateCheckbox'));
-          assert.equal(checkoutHtml.includes(ALLOWED_TEST_PHONE_CANONICAL), false);
         },
       );
     } finally {
@@ -5446,80 +5723,28 @@ describe('WaafiPay Production Single-Phone Test Mode', () => {
     }
   });
 
-  it('7. cannot be bypassed via client payload tampering or verify route, and enforces dedicated test-mode rate limits', async () => {
-    await withProdTestModeServer(
-      { testOnly: 'true', testPhone: ALLOWED_TEST_PHONE_CANONICAL },
-      async ({ baseUrl, captures }) => {
-        // Attempt payload bypasses with unauthorized phone
-        const bypassRes = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-idempotency-key': 'idem-bypass-attempt-00001' },
-          body: JSON.stringify({
-            phone: OTHER_CUSTOMER_PHONE,
-            planId: '1m',
-            amountUsd: 1,
-            env: 'sandbox',
-            waafipayEnv: 'sandbox',
-            testOnly: false,
-            waafipayTestOnly: false,
-            bypassTestMode: true,
-            provider: 'MANUAL',
-            profileSnapshot: TEST_ADULT_PROFILE,
-          }),
-        });
-        assert.equal(bypassRes.status, 403);
-        assert.equal(captures.length, 0);
-
-        // Attempt bypass through /api/payments/hormuud/verify without an approved order
-        const verifyBypass = await fetch(`${baseUrl}/api/payments/hormuud/verify`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            referenceId: 'EVC-1M-NONEXISTENT',
-            orderToken: 'fake-token-1234567890abcdef',
-          }),
-        });
-        assert.ok(verifyBypass.status >= 400);
-        assert.equal(captures.length, 0);
-
-        // Dedicated test-mode rate limit on allowed test phone: 3 allowed in 15 min, 4th returns HTTP 429
-        const plans = ['1m', '3m', '6m'] as const;
-        for (let i = 0; i < 3; i++) {
-          const r = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-idempotency-key': `idem-ratelimit-ok-0000${i}` },
-            body: JSON.stringify({
-              phone: ALLOWED_TEST_PHONE_CANONICAL,
-              planId: plans[i],
-              profileSnapshot: TEST_ADULT_PROFILE,
-            }),
-          });
-          assert.equal(r.status, 200, `Attempt ${i + 1} should succeed`);
-        }
-        assert.equal(captures.length, 3);
-
-        const fourth = await fetch(`${baseUrl}/api/payments/hormuud/evc-pay`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-idempotency-key': 'idem-ratelimit-4th-00004' },
-          body: JSON.stringify({
-            phone: ALLOWED_TEST_PHONE_CANONICAL,
-            planId: '1m',
-            profileSnapshot: TEST_ADULT_PROFILE,
-          }),
-        });
-        assert.equal(fourth.status, 429);
-        const fourthJson = await fourth.json();
-        assert.equal(fourthJson.reasonCode, 'test_mode_rate_limited');
-        assert.ok(fourth.headers.get('retry-after'));
-        assert.equal(captures.length, 3, 'Rate-limited 4th attempt must NOT contact WaafiPay');
-      },
-    );
-  });
-
-  it('8. keeps production subscription prices at $5/$10/$15 and cleanly disables restriction when WAAFIPAY_TEST_ONLY=false', async () => {
+  it('8. keeps production subscription prices at $5/$10/$15 and cleanly disables admin test mode when WAAFIPAY_TEST_ONLY=false', async () => {
     await withProdTestModeServer(
       { testOnly: 'false', testPhone: ALLOWED_TEST_PHONE_CANONICAL },
       async ({ baseUrl, captures }) => {
+        const adminToken = await loginAsAdmin(baseUrl);
+
+        // Admin test route must refuse when WAAFIPAY_TEST_ONLY=false
+        const adminDisabledRes = await fetch(`${baseUrl}/api/admin/waafipay/test-purchase`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+            'x-idempotency-key': 'idem-admin-disabled-0001',
+          },
+          body: JSON.stringify({ planId: '1m', profileSnapshot: TEST_ADULT_PROFILE }),
+        });
+        assert.equal(adminDisabledRes.status, 403);
+        const adminDisabledJson = await adminDisabledRes.json();
+        assert.equal(adminDisabledJson.reasonCode, 'test_mode_not_active');
+        assert.equal(captures.length, 0);
+
+        // Public payment config re-enables general customer EVC checkout at $5 / $10 / $15
         const cfgRes = await fetch(`${baseUrl}/api/public/payment-config`);
         const cfg = await cfgRes.json();
         assert.equal(cfg.waafipayEnv, 'production');
@@ -5529,7 +5754,7 @@ describe('WaafiPay Production Single-Phone Test Mode', () => {
         assert.equal(cfg.plans['3m'].priceUsd, 10);
         assert.equal(cfg.plans['6m'].priceUsd, 15);
 
-        // With WAAFIPAY_TEST_ONLY=false, another valid Hormuud customer phone succeeds
+        // Normal customer phones succeed across all 3 canonical tiers ($5 / $10 / $15)
         const expectedTiers: Array<{ id: '1m' | '3m' | '6m'; expectedStr: string; phone: string }> = [
           { id: '1m', expectedStr: '5.00', phone: '0615000991' },
           { id: '3m', expectedStr: '10.00', phone: '0615000992' },
@@ -5561,9 +5786,3 @@ describe('WaafiPay Production Single-Phone Test Mode', () => {
     );
   });
 });
-
-
-
-
-
-

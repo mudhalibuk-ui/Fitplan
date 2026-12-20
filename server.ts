@@ -1069,7 +1069,7 @@ export async function createFitPlanApp(options?: {
         supportWhatsappNumber,
         supportWhatsappConfigured,
         supportHours,
-        evcApiConfigured: evcConfig.configured && schemaReadiness.ready && (!testMode.active || testMode.valid),
+        evcApiConfigured: evcConfig.configured && schemaReadiness.ready && !testMode.active,
         waafipayEnv: evcConfig.env,
         waafipayConfigured: evcConfig.configured,
         waafipaySchemaReady: schemaReadiness.ready,
@@ -1208,7 +1208,598 @@ Return strict JSON matching:
     }
   });
 
-  // Hormuud WaafiPay EVC Plus API Checkout Endpoint (create-first, charge-second, strict verification)
+  // Shared create-first, charge-second WaafiPay EVC Plus checkout workflow
+  // Reused identically by public /api/payments/hormuud/evc-pay (when test mode is off)
+  // and requireAdmin /api/admin/waafipay/test-purchase (during WAAFIPAY_TEST_ONLY=true).
+  async function executeCreateFirstWaafiPayCheckout(params: {
+    req: Request;
+    res: Response;
+    waafiConfig: Extract<ReturnType<typeof resolveWaafiPayConfig>, { configured: true }>;
+    testMode: ReturnType<typeof resolveWaafiPayTestMode>;
+    explicitSecrets: string[];
+    canonicalTier: { id: string; months: number; priceUsd: number; totalDays: number; label: string };
+    normalizedPhone: string;
+    storedSenderPhone: string;
+    cleanProfile: Record<string, unknown> | null;
+    dobCheck: { dob?: string; birthYear?: number };
+    idempotencyKey: string;
+    idempotencyKeyHash: string;
+    candidateOrderToken: string;
+    customerName: string;
+    goal: string;
+    refCode: string;
+    customerNote: string;
+    adminTestResponse: boolean;
+  }) {
+    const {
+      req,
+      res,
+      waafiConfig,
+      testMode,
+      explicitSecrets,
+      canonicalTier,
+      normalizedPhone,
+      storedSenderPhone,
+      cleanProfile,
+      dobCheck,
+      idempotencyKey,
+      idempotencyKeyHash,
+      candidateOrderToken,
+      customerName,
+      goal,
+      refCode,
+      customerNote,
+      adminTestResponse,
+    } = params;
+
+    const planKey = canonicalTier.id;
+    const numericAmount = canonicalTier.priceUsd;
+    const safeName = sanitizeText(customerName, 100) || (adminTestResponse ? 'FitPlan Admin Test' : 'Macmiilka FitPlan');
+    const safeGoal = sanitizeText(goal, 40);
+    const safeRefCode = sanitizeReferralCode(refCode);
+    const profileJsonStr = cleanProfile
+      ? JSON.stringify({ ...cleanProfile, dob: dobCheck.dob, birthYear: dobCheck.birthYear })
+      : '{}';
+    const receiverNumber = await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'));
+    const newReferenceId = `EVC-${canonicalTier.months}M-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+    const newOrderId = crypto.randomUUID();
+    const now = new Date().toISOString();
+
+    // 7. Create-first: reserve payment_orders record inside a transaction BEFORE calling WaafiPay
+    const reserveResult = await db.transaction(async (tx) => {
+      const existingByIdem = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+        'SELECT * FROM payment_orders WHERE idempotency_key_hash = ? LIMIT 1',
+        [idempotencyKeyHash],
+      );
+      if (existingByIdem) {
+        return { kind: 'existing' as const, order: existingByIdem };
+      }
+
+      // Prevent rapid duplicate submissions for the exact same sender & plan within 2 minutes
+      const recentCutoff = new Date(Date.now() - 120 * 1000).toISOString();
+      const existingPending = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+        `SELECT * FROM payment_orders
+         WHERE sender_phone = ? AND plan_id = ? AND status = 'PENDING_VERIFICATION' AND created_at >= ?
+         ORDER BY created_at DESC LIMIT 1`,
+        [storedSenderPhone, planKey, recentCutoff],
+      );
+      if (existingPending) {
+        return { kind: 'existing' as const, order: existingPending };
+      }
+
+      try {
+        await tx.run(
+          `INSERT INTO payment_orders (
+            id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+            sender_phone, receiver_number, customer_note, goal, external_tx_id,
+            status, rejection_reason, verified_by, profile_snapshot, referral_code,
+            gateway_env, gateway_state, gateway_response_code, gateway_error_code,
+            issuer_transaction_id, idempotency_key_hash, webhook_event_id, reconciled_at,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, '', 'PENDING_VERIFICATION', '', '', ?, ?, ?, 'INITIATED', '', '', '', ?, NULL, NULL, ?, ?)`,
+          [
+            newOrderId,
+            newReferenceId,
+            planKey,
+            numericAmount,
+            safeName,
+            storedSenderPhone,
+            receiverNumber,
+            customerNote,
+            safeGoal,
+            profileJsonStr,
+            safeRefCode,
+            waafiConfig.env,
+            idempotencyKeyHash,
+            now,
+            now,
+          ],
+        );
+      } catch (insertErr: unknown) {
+        if (isUniqueConstraintError(insertErr)) {
+          const raceExisting = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+            'SELECT * FROM payment_orders WHERE idempotency_key_hash = ? LIMIT 1',
+            [idempotencyKeyHash],
+          );
+          if (raceExisting) {
+            return { kind: 'existing' as const, order: raceExisting };
+          }
+        }
+        throw insertErr;
+      }
+
+      const inserted = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+        'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+        [newReferenceId],
+      );
+      return { kind: 'created' as const, order: inserted! };
+    });
+
+    // Handle idempotent / duplicate replay without sending a second charge to WaafiPay
+    if (reserveResult.kind === 'existing') {
+      const existing = reserveResult.order;
+      const isApproved = existing.status === 'APPROVED';
+      const isRejected = existing.status === 'REJECTED';
+      const msg = isApproved
+        ? `Dalabkan (${existing.reference_id}) hore ayaa loo xaqiijiyey. Ha bixin mar kale.`
+        : isRejected
+          ? existing.rejection_reason || `Dalabkan (${existing.reference_id}) waa la diiday ama la joojiyey.`
+          : `Dalabkan (${existing.reference_id}) weli waa la hubinayaa. Fadlan ha bixin mar kale hadda ilaa xaqiijintu dhammaato.`;
+
+      if (adminTestResponse) {
+        const passRow = isApproved ? await ensurePlanPassForOrder(existing, cleanProfile) : null;
+        return res.json({
+          success: isApproved || !isRejected,
+          duplicate: true,
+          adminTest: true,
+          approved: isApproved,
+          pending: existing.status === 'PENDING_VERIFICATION',
+          rejected: isRejected,
+          mode: existing.gateway_env || waafiConfig.env,
+          verificationMode: 'automatic_gateway',
+          referenceId: existing.reference_id,
+          transactionId: existing.external_tx_id || '',
+          issuerTransactionId: existing.issuer_transaction_id || '',
+          planId: existing.plan_id,
+          amountUsd: existing.amount_usd,
+          status: existing.status,
+          gatewayState: existing.gateway_state || existing.status,
+          passCode: passRow?.pass_code || null,
+          message: msg,
+        });
+      }
+
+      const recoveredToken = await recoverOrderTokenForAuthorizedRetry(
+        existing.reference_id,
+        idempotencyKey,
+        candidateOrderToken,
+      );
+      let passPayload = null;
+      if (isApproved && recoveredToken) {
+        const passRow = await ensurePlanPassForOrder(existing, cleanProfile);
+        if (passRow) {
+          passPayload = await buildPassPayload(req, passRow, true);
+        }
+      }
+      return res.json({
+        success: isApproved || !isRejected,
+        duplicate: true,
+        approved: isApproved,
+        pending: existing.status === 'PENDING_VERIFICATION',
+        rejected: isRejected,
+        mode: existing.gateway_env || waafiConfig.env,
+        verificationMode: existing.payment_method === 'evc_api' ? 'automatic_gateway' : 'manual_admin_verification',
+        referenceId: existing.reference_id,
+        ...(recoveredToken ? { orderToken: recoveredToken } : { requiresOrderRecovery: true }),
+        transactionId: existing.external_tx_id || existing.reference_id,
+        receiverNumber: existing.receiver_number,
+        amountUsd: existing.amount_usd,
+        status: existing.status,
+        gatewayState: existing.gateway_state || existing.status,
+        pass: passPayload,
+        message: msg,
+      });
+    }
+
+    const createdOrder = reserveResult.order;
+    const referenceId = createdOrder.reference_id;
+
+    // Issue orderToken BEFORE external network request so status can always be verified on timeout/crash
+    const orderToken = await issueOrderAccessToken(referenceId, idempotencyKey);
+
+    // 8. Charge-second: call isolated WaafiPay client outside DB transaction (no auto-retry)
+    const requestId = crypto.randomUUID();
+    const execResult = await executeWaafiPayPurchase({
+      config: waafiConfig,
+      input: {
+        phone: normalizedPhone,
+        amountUsd: numericAmount,
+        referenceId,
+        invoiceId: referenceId,
+        description: `FitPlan ${canonicalTier.label}`,
+        requestId,
+        timestamp: now,
+      },
+      fetchImpl: options?.waafiPayFetchImpl,
+    });
+
+    const updatedAt = new Date().toISOString();
+    const auditPhoneLabel = testMode.active ? '[TEST_PHONE_REDACTED]' : maskPhoneForAudit(normalizedPhone);
+
+    // 8A. Timeout / network error / invalid JSON / ambiguous transport outcome -> keep PENDING_VERIFICATION
+    if (!execResult.ok) {
+      if (execResult.outcome === 'RESTRICTED_TEST_MODE') {
+        console.warn(
+          `WaafiPay purchase blocked by defense-in-depth test mode: ref=${referenceId} env=${waafiConfig.env}`,
+        );
+        await db.run(
+          `UPDATE payment_orders
+           SET status = 'REJECTED',
+               rejection_reason = ?,
+               gateway_state = 'RESTRICTED_TEST_MODE',
+               updated_at = ?
+           WHERE reference_id = ? AND status <> 'APPROVED'`,
+          [
+            'Adeegga tooska ah ee EVC Plus wuxuu hadda ku jiraa tijaabo xaddidan. Fadlan isticmaal habka Manual Payment.',
+            updatedAt,
+            referenceId,
+          ],
+        );
+        const blockedStatus = !testMode.valid ? 503 : 403;
+        return res.status(blockedStatus).json({
+          success: false,
+          approved: false,
+          pending: false,
+          restrictedTestMode: true,
+          reasonCode: blockedStatus === 503 ? 'test_mode_not_configured' : 'restricted_test_mode',
+          message:
+            'Adeegga tooska ah ee EVC Plus wuxuu hadda ku jiraa tijaabo xaddidan oo maamulku wado. Fadlan isticmaal habka Manual Payment.',
+        });
+      }
+
+      console.warn(
+        `WaafiPay purchase uncertain: ref=${referenceId} env=${waafiConfig.env} phone=${auditPhoneLabel} outcome=${execResult.outcome} detail=${redactWaafiPaySecrets(execResult.safeErrorDetail, explicitSecrets)}`,
+      );
+      await db.run(
+        `UPDATE payment_orders
+         SET gateway_state = ?, updated_at = ?
+         WHERE reference_id = ? AND status <> 'APPROVED'`,
+        [execResult.outcome, updatedAt, referenceId],
+      );
+      if (adminTestResponse) {
+        return res.status(202).json({
+          success: false,
+          adminTest: true,
+          approved: false,
+          pending: true,
+          rejected: false,
+          mode: waafiConfig.env,
+          verificationMode: 'automatic_gateway',
+          referenceId,
+          transactionId: '',
+          issuerTransactionId: '',
+          planId: planKey,
+          amountUsd: numericAmount,
+          status: 'PENDING_VERIFICATION',
+          gatewayState: execResult.outcome,
+          passCode: null,
+          message:
+            'Lacag-bixinta tijaabada weli waa la hubinayaa (jawaabta adeegga way dib dhacday). Ha ku celin mar kale hadda ilaa xaaladda dalabka la xaqiijiyo.',
+        });
+      }
+      return res.status(202).json({
+        success: false,
+        approved: false,
+        pending: true,
+        rejected: false,
+        mode: waafiConfig.env,
+        verificationMode: 'automatic_gateway',
+        referenceId,
+        orderToken,
+        transactionId: '',
+        status: 'PENDING_VERIFICATION',
+        gatewayState: execResult.outcome,
+        receiverNumber,
+        amountUsd: numericAmount,
+        pass: null,
+        message:
+          'Lacag-bixintaada weli waa la hubinayaa (jawaabta adeegga way dib dhacday). Fadlan ha bixin mar kale hadda ilaa xaaladda dalabka la xaqiijiyo.',
+      });
+    }
+
+    const v = execResult.validation;
+    console.info(
+      `WaafiPay purchase result: ref=${referenceId} env=${execResult.env} phone=${testMode.active ? '[TEST_PHONE_REDACTED]' : execResult.maskedPhone} status=${v.status} responseCode=${v.responseCode || '-'} errorCode=${v.errorCode || '-'} approved=${v.isApproved}`,
+    );
+
+    // 8B. Strict approval check (defense-in-depth alongside validateWaafiPayPurchaseResponse)
+    const strictVerified =
+      v.isApproved === true &&
+      v.status === 'APPROVED' &&
+      v.responseCode === '2001' &&
+      (!v.errorCode || v.errorCode === '0' || v.errorCode === '00') &&
+      v.state === 'APPROVED' &&
+      Boolean(v.transactionId) &&
+      (!v.currency || v.currency === 'USD') &&
+      v.txAmount !== null &&
+      Math.round(v.txAmount * 100) === Math.round(numericAmount * 100) &&
+      (!v.referenceId || v.referenceId === referenceId);
+
+    if (strictVerified) {
+      const activationResult = await db.transaction(async (tx) => {
+        const current = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+          'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+          [referenceId],
+        );
+        if (!current) return { order: null, passRow: null, amountMismatch: false as const };
+
+        // Verify stored order amount matches verified transaction amount to the cent
+        if (Math.round(Number(current.amount_usd) * 100) !== Math.round(Number(v.txAmount) * 100)) {
+          return { order: current, passRow: null, amountMismatch: true as const };
+        }
+
+        if (current.status !== 'APPROVED') {
+          await tx.run(
+            `UPDATE payment_orders
+             SET status = 'APPROVED',
+                 external_tx_id = ?,
+                 issuer_transaction_id = ?,
+                 gateway_state = 'APPROVED',
+                 gateway_response_code = ?,
+                 gateway_error_code = ?,
+                 verified_by = ?,
+                 rejection_reason = '',
+                 updated_at = ?
+             WHERE reference_id = ? AND status <> 'APPROVED'`,
+            [
+              v.transactionId,
+              v.issuerTransactionId || '',
+              v.responseCode,
+              v.errorCode || '',
+              `WaafiPay ${execResult.env}`,
+              updatedAt,
+              referenceId,
+            ],
+          );
+        }
+
+        const refreshed = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+          'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+          [referenceId],
+        );
+        const passRow = refreshed
+          ? await ensurePlanPassForOrder(refreshed, cleanProfile, tx, { skipAccessToken: true })
+          : null;
+        return { order: refreshed || current, passRow, amountMismatch: false as const };
+      });
+
+      if (activationResult.amountMismatch || !activationResult.order || activationResult.order.status !== 'APPROVED') {
+        await db.run(
+          `UPDATE payment_orders
+           SET gateway_state = 'AMOUNT_MISMATCH', gateway_response_code = ?, gateway_error_code = ?, updated_at = ?
+           WHERE reference_id = ? AND status <> 'APPROVED'`,
+          [v.responseCode, v.errorCode || '', updatedAt, referenceId],
+        );
+        if (adminTestResponse) {
+          return res.status(202).json({
+            success: false,
+            adminTest: true,
+            approved: false,
+            pending: true,
+            rejected: false,
+            mode: execResult.env,
+            verificationMode: 'automatic_gateway',
+            referenceId,
+            transactionId: '',
+            issuerTransactionId: '',
+            planId: planKey,
+            amountUsd: numericAmount,
+            status: 'PENDING_VERIFICATION',
+            gatewayState: 'AMOUNT_MISMATCH',
+            passCode: null,
+            message:
+              'Qaddarka lacagta la xaqiijiyey ma waafaqsana dalabka ($5.00). Ha ku celin mar kale ilaa xaaladda la hubiyo.',
+          });
+        }
+        return res.status(202).json({
+          success: false,
+          approved: false,
+          pending: true,
+          rejected: false,
+          mode: execResult.env,
+          verificationMode: 'automatic_gateway',
+          referenceId,
+          orderToken,
+          transactionId: '',
+          status: 'PENDING_VERIFICATION',
+          gatewayState: 'AMOUNT_MISMATCH',
+          receiverNumber,
+          amountUsd: numericAmount,
+          pass: null,
+          message:
+            'Qaddarka lacagta la xaqiijiyey ma waafaqsana dalabka. Fadlan ha bixin mar kale hadda ilaa maamulka uu hubiyo.',
+        });
+      }
+
+      if (activationResult.passRow) {
+        await ensurePassAccessToken(activationResult.passRow.pass_code);
+      }
+
+      if (adminTestResponse) {
+        return res.json({
+          success: true,
+          adminTest: true,
+          approved: true,
+          pending: false,
+          rejected: false,
+          mode: execResult.env,
+          verificationMode: 'automatic_gateway',
+          referenceId,
+          transactionId: activationResult.order.external_tx_id || v.transactionId,
+          issuerTransactionId: activationResult.order.issuer_transaction_id || v.issuerTransactionId || '',
+          planId: planKey,
+          amountUsd: numericAmount,
+          status: 'APPROVED',
+          gatewayState: 'APPROVED',
+          passCode: activationResult.passRow?.pass_code || null,
+          message: `Tijaabada Maamulka ee $${numericAmount}.00 (1m) waa la xaqiijiyey!`,
+        });
+      }
+
+      const passPayload = activationResult.passRow
+        ? await buildPassPayload(req, activationResult.passRow, true)
+        : null;
+
+      return res.json({
+        success: true,
+        approved: true,
+        pending: false,
+        rejected: false,
+        mode: execResult.env,
+        verificationMode: 'automatic_gateway',
+        referenceId,
+        orderToken,
+        transactionId: activationResult.order.external_tx_id || v.transactionId,
+        issuerTransactionId: activationResult.order.issuer_transaction_id || v.issuerTransactionId || '',
+        status: 'APPROVED',
+        gatewayState: 'APPROVED',
+        receiverNumber,
+        amountUsd: numericAmount,
+        pass: passPayload,
+        message: `Bixinta $${numericAmount} ee EVC Plus waa la xaqiijiyey!`,
+      });
+    }
+
+    // 8C. Explicit declined or cancelled states -> REJECTED (never downgrade an already APPROVED order)
+    if (v.status === 'DECLINED' || v.status === 'CANCELLED') {
+      await db.run(
+        `UPDATE payment_orders
+         SET status = 'REJECTED',
+             rejection_reason = ?,
+             external_tx_id = ?,
+             issuer_transaction_id = ?,
+             gateway_state = ?,
+             gateway_response_code = ?,
+             gateway_error_code = ?,
+             verified_by = ?,
+             updated_at = ?
+         WHERE reference_id = ? AND status <> 'APPROVED'`,
+        [
+          v.safeReasonSo,
+          v.transactionId || '',
+          v.issuerTransactionId || '',
+          v.status,
+          v.responseCode || '',
+          v.errorCode || '',
+          `WaafiPay ${execResult.env}`,
+          updatedAt,
+          referenceId,
+        ],
+      );
+      if (adminTestResponse) {
+        return res.json({
+          success: false,
+          adminTest: true,
+          approved: false,
+          pending: false,
+          rejected: true,
+          mode: execResult.env,
+          verificationMode: 'automatic_gateway',
+          referenceId,
+          transactionId: v.transactionId || '',
+          issuerTransactionId: v.issuerTransactionId || '',
+          planId: planKey,
+          amountUsd: numericAmount,
+          status: 'REJECTED',
+          gatewayState: v.status,
+          passCode: null,
+          message: v.safeReasonSo,
+        });
+      }
+      return res.json({
+        success: false,
+        approved: false,
+        pending: false,
+        rejected: true,
+        mode: execResult.env,
+        verificationMode: 'automatic_gateway',
+        referenceId,
+        orderToken,
+        transactionId: v.transactionId || '',
+        status: 'REJECTED',
+        gatewayState: v.status,
+        receiverNumber,
+        amountUsd: numericAmount,
+        pass: null,
+        message: v.safeReasonSo,
+      });
+    }
+
+    // 8D. All other non-approved outcomes (PENDING, 2001 without APPROVED, AMOUNT_MISMATCH, REFERENCE_MISMATCH, MALFORMED, FAILED)
+    // stay PENDING_VERIFICATION until verified reconciliation (never downgrade an already APPROVED order).
+    const safeExternalTx =
+      v.status === 'AMOUNT_MISMATCH' || v.status === 'REFERENCE_MISMATCH' ? '' : v.transactionId || '';
+    await db.run(
+      `UPDATE payment_orders
+       SET external_tx_id = ?,
+           issuer_transaction_id = ?,
+           gateway_state = ?,
+           gateway_response_code = ?,
+           gateway_error_code = ?,
+           updated_at = ?
+       WHERE reference_id = ? AND status <> 'APPROVED'`,
+      [
+        safeExternalTx,
+        v.issuerTransactionId || '',
+        v.status,
+        v.responseCode || '',
+        v.errorCode || '',
+        updatedAt,
+        referenceId,
+      ],
+    );
+    if (adminTestResponse) {
+      return res.status(202).json({
+        success: false,
+        adminTest: true,
+        approved: false,
+        pending: true,
+        rejected: false,
+        mode: execResult.env,
+        verificationMode: 'automatic_gateway',
+        referenceId,
+        transactionId: safeExternalTx,
+        issuerTransactionId: v.issuerTransactionId || '',
+        planId: planKey,
+        amountUsd: numericAmount,
+        status: 'PENDING_VERIFICATION',
+        gatewayState: v.status,
+        passCode: null,
+        message:
+          'Lacag-bixinta tijaabada weli waa la hubinayaa. Ha ku celin mar kale hadda ilaa xaaladda dalabka la xaqiijiyo.',
+      });
+    }
+    return res.status(202).json({
+      success: false,
+      approved: false,
+      pending: true,
+      rejected: false,
+      mode: execResult.env,
+      verificationMode: 'automatic_gateway',
+      referenceId,
+      orderToken,
+      transactionId: safeExternalTx,
+      status: 'PENDING_VERIFICATION',
+      gatewayState: v.status,
+      receiverNumber,
+      amountUsd: numericAmount,
+      pass: null,
+      message:
+        'Lacag-bixintaada weli waa la hubinayaa. Fadlan ha bixin mar kale hadda ilaa xaaladda dalabka la xaqiijiyo.',
+    });
+  }
+
+  // Hormuud WaafiPay EVC Plus Public Checkout Endpoint (create-first, charge-second, strict verification)
   app.post('/api/payments/hormuud/evc-pay', rateLimitMiddleware('pay-submit', 12, 5 * 60 * 1000), async (req, res) => {
     const waafiConfig = resolveWaafiPayConfig(process.env);
     const testMode = resolveWaafiPayTestMode(waafiConfig, process.env);
@@ -1217,20 +1808,31 @@ Return strict JSON matching:
       ...collectWaafiPayTestPhoneRedactionValues(process.env),
     ];
     try {
-      // 0. Fail closed immediately if production test mode is enabled without a valid allowed test phone
-      if (testMode.active && !testMode.valid) {
-        const failClosed = checkWaafiPayTestPhoneAccess(testMode, '');
-        console.warn(`WaafiPay production test mode fail-closed: reason=${testMode.reasonCode || 'invalid_config'}`);
-        return res.status(failClosed.allowed ? 503 : failClosed.httpStatus).json({
+      // 0. During WAAFIPAY_TEST_ONLY=true in production, public checkout MUST NOT initiate any WaafiPay charge.
+      // Only an authenticated administrator via POST /api/admin/waafipay/test-purchase may run the restricted test.
+      if (testMode.active) {
+        if (!testMode.valid) {
+          console.warn(`WaafiPay production test mode fail-closed (public route): reason=${testMode.reasonCode || 'invalid_config'}`);
+          return res.status(503).json({
+            success: false,
+            approved: false,
+            pending: false,
+            restrictedTestMode: true,
+            temporarilyUnavailable: true,
+            reasonCode: 'test_mode_not_configured',
+            message:
+              'Adeegga tooska ah ee EVC Plus wuxuu ku jiraa tijaabo xaddidan oo maamulku leeyahay. Fadlan isticmaal habka Manual Payment.',
+          });
+        }
+        console.warn('WaafiPay production test mode blocked public checkout request.');
+        return res.status(403).json({
           success: false,
           approved: false,
           pending: false,
           restrictedTestMode: true,
-          temporarilyUnavailable: true,
-          reasonCode: failClosed.allowed ? 'test_mode_not_configured' : failClosed.reasonCode,
-          message: failClosed.allowed
-            ? 'Adeegga tooska ah ee EVC Plus wuxuu ku jiraa tijaabo xaddidan. Fadlan isticmaal habka Manual Payment.'
-            : failClosed.messageSo,
+          reasonCode: 'restricted_test_mode',
+          message:
+            'Adeegga tooska ah ee EVC Plus wuxuu hadda ku jiraa tijaabo xaddidan oo maamulka keliya u furan. Fadlan isticmaal habka Manual Payment.',
         });
       }
 
@@ -1248,8 +1850,6 @@ Return strict JSON matching:
           message: 'Xirmada la doortay ma saxna.'
         });
       }
-      const planKey = canonicalTier.id;
-      const numericAmount = canonicalTier.priceUsd;
 
       // 2. Strict Somali Hormuud EVC Plus phone normalization via server/waafipay.ts
       const phoneCheck = normalizeSomaliEvcPhone(phone);
@@ -1261,22 +1861,6 @@ Return strict JSON matching:
         });
       }
       const normalizedPhone = phoneCheck.normalized;
-
-      // 2B. Temporary single-phone production test mode restriction (server env controlled only)
-      if (testMode.active) {
-        const testAccess = checkWaafiPayTestPhoneAccess(testMode, normalizedPhone);
-        if (!testAccess.allowed) {
-          console.warn(`WaafiPay production test mode rejected request: reason=${testAccess.reasonCode}`);
-          return res.status(testAccess.httpStatus).json({
-            success: false,
-            approved: false,
-            pending: false,
-            restrictedTestMode: true,
-            reasonCode: testAccess.reasonCode,
-            message: testAccess.messageSo,
-          });
-        }
-      }
 
       // 3. Adult (18+) eligibility validation via existing clinical rule
       const cleanProfile = sanitizeProfileSnapshot(profileSnapshot);
@@ -1299,9 +1883,6 @@ Return strict JSON matching:
           message: 'Codsigan ma wato furaha xaqiijinta (idempotency key). Fadlan bogga cusboonaysii oo mar kale isku day.',
         });
       }
-      const idempotencyKey = idemCheck.key;
-      const idempotencyKeyHash = idemCheck.hash;
-      const candidateOrderToken = extractOrderTokenFromRequest(req);
 
       // 5. Refuse cleanly if Step 2 WaafiPay DB migration has NOT been applied (never auto-migrate or execute DDL)
       const schemaReadiness = await checkWaafiPaySchemaReadiness(db);
@@ -1332,8 +1913,192 @@ Return strict JSON matching:
         });
       }
 
-      // 6B. Dedicated strict rate limits on the allowed test phone and client IP to prevent repeated charge prompts
-      if (testMode.active && testMode.valid) {
+      return await executeCreateFirstWaafiPayCheckout({
+        req,
+        res,
+        waafiConfig,
+        testMode,
+        explicitSecrets,
+        canonicalTier,
+        normalizedPhone,
+        storedSenderPhone: normalizedPhone,
+        cleanProfile,
+        dobCheck,
+        idempotencyKey: idemCheck.key,
+        idempotencyKeyHash: idemCheck.hash,
+        candidateOrderToken: extractOrderTokenFromRequest(req),
+        customerName: String(customerName || ''),
+        goal: String(goal || ''),
+        refCode: String(refCode || ''),
+        customerNote: 'WaafiPay EVC Plus Checkout',
+        adminTestResponse: false,
+      });
+    } catch (err: unknown) {
+      console.error(
+        'WaafiPay EVC Plus checkout error:',
+        redactWaafiPaySecrets(String(err instanceof Error ? err.message : err), explicitSecrets),
+      );
+      return res.status(500).json({
+        success: false,
+        message: 'Cilad farsamo ayaa ka dhacday adeegga EVC Plus. Fadlan ha bixin mar kale ilaa xaaladda dalabka la hubiyo.',
+      });
+    }
+  });
+
+  // Admin-authenticated WaafiPay Production $5 Test Purchase Endpoint (strictly server-env phone + 1m/$5 only)
+  app.post(
+    '/api/admin/waafipay/test-purchase',
+    requireAdmin,
+    rateLimitMiddleware('pay-submit', 12, 5 * 60 * 1000),
+    async (req, res) => {
+      const waafiConfig = resolveWaafiPayConfig(process.env);
+      const testMode = resolveWaafiPayTestMode(waafiConfig, process.env);
+      const explicitSecrets = [
+        ...(waafiConfig.configured ? [waafiConfig.apiKey, waafiConfig.apiUserId, waafiConfig.merchantUid] : []),
+        ...collectWaafiPayTestPhoneRedactionValues(process.env),
+      ];
+      try {
+        // 1. Only active when WAAFIPAY_ENV=production and WAAFIPAY_TEST_ONLY=true
+        if (!testMode.active) {
+          return res.status(403).json({
+            success: false,
+            approved: false,
+            pending: false,
+            reasonCode: 'test_mode_not_active',
+            message:
+              'Tijaabada xaddidan ee WaafiPay Production ma shidna (WAAFIPAY_ENV=production iyo WAAFIPAY_TEST_ONLY=true ayaa loo baahan yahay).',
+          });
+        }
+
+        // 2. Fail closed if server-side WAAFIPAY_TEST_PHONE is missing/invalid or flag is malformed
+        if (!testMode.valid || !testMode.allowedPhoneNormalized) {
+          console.warn(
+            `Admin WaafiPay production test fail-closed: reason=${testMode.reasonCode || 'invalid_config'}`,
+          );
+          return res.status(503).json({
+            success: false,
+            approved: false,
+            pending: false,
+            restrictedTestMode: true,
+            reasonCode: 'test_mode_not_configured',
+            message:
+              'WAAFIPAY_TEST_PHONE lama dejin ama ma aha lambar Hormuud EVC Plus sax ah. Fadlan ku sax server environment variables.',
+          });
+        }
+
+        const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+
+        // 3. Never accept a replacement test phone from the client (phone must come exclusively from process.env)
+        const forbiddenPhoneFields = ['phone', 'testPhone', 'customerPhone', 'senderPhone', 'accountNo'] as const;
+        for (const field of forbiddenPhoneFields) {
+          if (body[field] !== undefined && body[field] !== null && String(body[field]).trim() !== '') {
+            return res.status(400).json({
+              success: false,
+              approved: false,
+              pending: false,
+              reasonCode: 'client_phone_not_allowed',
+              message:
+                'Lambar tijaabo ah lagama soo diri karo browser-ka; server-ka ayaa si toos ah u adeegsanaya WAAFIPAY_TEST_PHONE.',
+            });
+          }
+        }
+
+        // 4. Restrict first test strictly to planId = '1m' and server-owned price = $5
+        const rawPlanId = body.planId === undefined ? '1m' : typeof body.planId === 'string' ? body.planId.trim() : '';
+        if (rawPlanId !== '1m') {
+          return res.status(400).json({
+            success: false,
+            approved: false,
+            pending: false,
+            reasonCode: 'restricted_test_plan_only',
+            message: 'Tijaabada koowaad waxaa loo oggol yahay oo keliya xirmada 1m ($5.00).',
+          });
+        }
+        for (const amountField of ['amount', 'amountUsd', 'priceUsd'] as const) {
+          if (body[amountField] !== undefined && body[amountField] !== null && body[amountField] !== '') {
+            const parsedAmt = Number(body[amountField]);
+            if (!Number.isFinite(parsedAmt) || Math.round(parsedAmt * 100) !== 500) {
+              return res.status(400).json({
+                success: false,
+                approved: false,
+                pending: false,
+                reasonCode: 'invalid_test_amount',
+                message: 'Qiimaha tijaabada koowaad waa $5.00 oo keliya (server-owned).',
+              });
+            }
+          }
+        }
+        const canonicalTier = PLAN_TIERS_SERVER['1m'];
+
+        // 5. Preserve adult (18+) eligibility validation
+        const cleanProfile = sanitizeProfileSnapshot(body.profileSnapshot);
+        const dobCheck = validateProfileAdultEligibility(cleanProfile);
+        if (!dobCheck.valid) {
+          return res.status(400).json({
+            success: false,
+            adultOnlyError: true,
+            message: dobCheck.reason,
+          });
+        }
+
+        // 6. Require valid idempotency key to prevent duplicate charges
+        const rawIdemKey = req.headers['x-idempotency-key'] ?? body.idempotencyKey;
+        const idemCheck = validateIdempotencyKeyInput(rawIdemKey);
+        if (!idemCheck.valid) {
+          return res.status(400).json({
+            success: false,
+            reasonCode: 'invalid_idempotency_key',
+            message: 'Codsiga tijaabada ma wato furaha xaqiijinta (idempotency key).',
+          });
+        }
+
+        // 7. Refuse cleanly if Step 2 DB migration has NOT been applied or credentials are missing
+        const schemaReadiness = await checkWaafiPaySchemaReadiness(db);
+        if (!schemaReadiness.ready) {
+          console.warn('Admin WaafiPay test unavailable: database schema is not ready.');
+          return res.status(503).json({
+            success: false,
+            approved: false,
+            pending: false,
+            reasonCode: 'schema_not_ready',
+            message: 'Qaab-dhismeedka kaydka (WaafiPay migration) weli lama hirgelin.',
+          });
+        }
+        if (!waafiConfig.configured) {
+          console.warn(`Admin WaafiPay test unavailable: ${waafiConfig.reasonCode}`);
+          return res.status(503).json({
+            success: false,
+            approved: false,
+            pending: false,
+            reasonCode: 'gateway_not_configured',
+            message: 'Furayaasha WaafiPay ee server-ka si buuxda looma dejin.',
+          });
+        }
+
+        // 8. Re-normalize server test phone strictly via normalizeSomaliEvcPhone() & enforce double-check
+        const serverPhoneCheck = normalizeSomaliEvcPhone(process.env.WAAFIPAY_TEST_PHONE);
+        if (!serverPhoneCheck.valid) {
+          return res.status(503).json({
+            success: false,
+            approved: false,
+            pending: false,
+            reasonCode: 'test_mode_not_configured',
+            message: 'WAAFIPAY_TEST_PHONE ma saxna.',
+          });
+        }
+        const normalizedPhone = serverPhoneCheck.normalized;
+        const testAccess = checkWaafiPayTestPhoneAccess(testMode, normalizedPhone);
+        if (!testAccess.allowed) {
+          return res.status(testAccess.httpStatus).json({
+            success: false,
+            approved: false,
+            pending: false,
+            reasonCode: testAccess.reasonCode,
+            message: testAccess.messageSo,
+          });
+        }
+
+        // 9. Enforce dedicated strict rate limits on the hashed test phone and admin client IP
         const testPhoneLimit = await consumeRateLimit(
           `rl:waafi-test-phone:${sha256Hex(normalizedPhone)}`,
           3,
@@ -1366,431 +2131,41 @@ Return strict JSON matching:
             message: `Tijaabada EVC Plus waxaa loo xaddiday codsiyada IP-gan. Fadlan sug ${testIpLimit.retrySec} ilbiriqsi.`,
           });
         }
-      }
 
-      const safeName = sanitizeText(customerName, 100) || 'Macmiilka FitPlan';
-      const safeGoal = sanitizeText(goal, 40);
-      const safeRefCode = sanitizeReferralCode(refCode);
-      const profileJsonStr = cleanProfile
-        ? JSON.stringify({ ...cleanProfile, dob: dobCheck.dob, birthYear: dobCheck.birthYear })
-        : '{}';
-      const receiverNumber = await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'));
-      const newReferenceId = `EVC-${canonicalTier.months}M-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
-      const newOrderId = crypto.randomUUID();
-      const now = new Date().toISOString();
-
-      // 7. Create-first: reserve payment_orders record inside a transaction BEFORE calling WaafiPay
-      const reserveResult = await db.transaction(async (tx) => {
-        const existingByIdem = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
-          'SELECT * FROM payment_orders WHERE idempotency_key_hash = ? LIMIT 1',
-          [idempotencyKeyHash],
-        );
-        if (existingByIdem) {
-          return { kind: 'existing' as const, order: existingByIdem };
-        }
-
-        // Prevent rapid duplicate submissions for the exact same normalized phone & plan within 2 minutes
-        const recentCutoff = new Date(Date.now() - 120 * 1000).toISOString();
-        const existingPending = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
-          `SELECT * FROM payment_orders
-           WHERE sender_phone = ? AND plan_id = ? AND status = 'PENDING_VERIFICATION' AND created_at >= ?
-           ORDER BY created_at DESC LIMIT 1`,
-          [normalizedPhone, planKey, recentCutoff],
-        );
-        if (existingPending) {
-          return { kind: 'existing' as const, order: existingPending };
-        }
-
-        try {
-          await tx.run(
-            `INSERT INTO payment_orders (
-              id, reference_id, plan_id, amount_usd, payment_method, customer_name,
-              sender_phone, receiver_number, customer_note, goal, external_tx_id,
-              status, rejection_reason, verified_by, profile_snapshot, referral_code,
-              gateway_env, gateway_state, gateway_response_code, gateway_error_code,
-              issuer_transaction_id, idempotency_key_hash, webhook_event_id, reconciled_at,
-              created_at, updated_at
-            ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, '', 'PENDING_VERIFICATION', '', '', ?, ?, ?, 'INITIATED', '', '', '', ?, NULL, NULL, ?, ?)`,
-            [
-              newOrderId,
-              newReferenceId,
-              planKey,
-              numericAmount,
-              safeName,
-              normalizedPhone,
-              receiverNumber,
-              'WaafiPay EVC Plus Checkout',
-              safeGoal,
-              profileJsonStr,
-              safeRefCode,
-              waafiConfig.env,
-              idempotencyKeyHash,
-              now,
-              now,
-            ],
-          );
-        } catch (insertErr: unknown) {
-          if (isUniqueConstraintError(insertErr)) {
-            const raceExisting = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
-              'SELECT * FROM payment_orders WHERE idempotency_key_hash = ? LIMIT 1',
-              [idempotencyKeyHash],
-            );
-            if (raceExisting) {
-              return { kind: 'existing' as const, order: raceExisting };
-            }
-          }
-          throw insertErr;
-        }
-
-        const inserted = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
-          'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
-          [newReferenceId],
-        );
-        return { kind: 'created' as const, order: inserted! };
-      });
-
-      // Handle idempotent / duplicate replay without sending a second charge to WaafiPay
-      if (reserveResult.kind === 'existing') {
-        const existing = reserveResult.order;
-        const recoveredToken = await recoverOrderTokenForAuthorizedRetry(
-          existing.reference_id,
-          idempotencyKey,
-          candidateOrderToken,
-        );
-        let passPayload = null;
-        if (existing.status === 'APPROVED' && recoveredToken) {
-          const passRow = await ensurePlanPassForOrder(existing, cleanProfile);
-          if (passRow) {
-            passPayload = await buildPassPayload(req, passRow, true);
-          }
-        }
-        const isApproved = existing.status === 'APPROVED';
-        const isRejected = existing.status === 'REJECTED';
-        return res.json({
-          success: isApproved || !isRejected,
-          duplicate: true,
-          approved: isApproved,
-          pending: existing.status === 'PENDING_VERIFICATION',
-          rejected: isRejected,
-          mode: existing.gateway_env || waafiConfig.env,
-          verificationMode: existing.payment_method === 'evc_api' ? 'automatic_gateway' : 'manual_admin_verification',
-          referenceId: existing.reference_id,
-          ...(recoveredToken ? { orderToken: recoveredToken } : { requiresOrderRecovery: true }),
-          transactionId: existing.external_tx_id || existing.reference_id,
-          receiverNumber: existing.receiver_number,
-          amountUsd: existing.amount_usd,
-          status: existing.status,
-          gatewayState: existing.gateway_state || existing.status,
-          pass: passPayload,
-          message: isApproved
-            ? `Dalabkan (${existing.reference_id}) hore ayaa loo xaqiijiyey. Ha bixin mar kale.`
-            : isRejected
-              ? existing.rejection_reason || `Dalabkan (${existing.reference_id}) waa la diiday ama la joojiyey.`
-              : `Dalabkan (${existing.reference_id}) weli waa la hubinayaa. Fadlan ha bixin mar kale hadda ilaa xaqiijintu dhammaato.`,
+        // 10. Reuse existing create-first, charge-second payment workflow with redacted sender_phone storage
+        return await executeCreateFirstWaafiPayCheckout({
+          req,
+          res,
+          waafiConfig,
+          testMode,
+          explicitSecrets,
+          canonicalTier,
+          normalizedPhone,
+          storedSenderPhone: 'ADMIN_TEST_PHONE',
+          cleanProfile,
+          dobCheck,
+          idempotencyKey: idemCheck.key,
+          idempotencyKeyHash: idemCheck.hash,
+          candidateOrderToken: '',
+          customerName: typeof body.customerName === 'string' ? body.customerName : 'FitPlan Admin Test',
+          goal: typeof body.goal === 'string' ? body.goal : 'fitness',
+          refCode: '',
+          customerNote: 'Admin WaafiPay Production $5 Test',
+          adminTestResponse: true,
         });
-      }
-
-      const createdOrder = reserveResult.order;
-      const referenceId = createdOrder.reference_id;
-
-      // Issue orderToken BEFORE external network request so customer can always check status on timeout/crash
-      const orderToken = await issueOrderAccessToken(referenceId, idempotencyKey);
-
-      // 8. Charge-second: call isolated WaafiPay client outside DB transaction (no auto-retry)
-      const requestId = crypto.randomUUID();
-      const execResult = await executeWaafiPayPurchase({
-        config: waafiConfig,
-        input: {
-          phone: normalizedPhone,
-          amountUsd: numericAmount,
-          referenceId,
-          invoiceId: referenceId,
-          description: `FitPlan ${canonicalTier.label}`,
-          requestId,
-          timestamp: now,
-        },
-        fetchImpl: options?.waafiPayFetchImpl,
-      });
-
-      const updatedAt = new Date().toISOString();
-      const auditPhoneLabel = testMode.active ? '[TEST_PHONE_REDACTED]' : maskPhoneForAudit(normalizedPhone);
-
-      // 8A. Timeout / network error / invalid JSON / ambiguous transport outcome -> keep PENDING_VERIFICATION
-      if (!execResult.ok) {
-        if (execResult.outcome === 'RESTRICTED_TEST_MODE') {
-          console.warn(
-            `WaafiPay purchase blocked by defense-in-depth test mode: ref=${referenceId} env=${waafiConfig.env}`,
-          );
-          await db.run(
-            `UPDATE payment_orders
-             SET status = 'REJECTED',
-                 rejection_reason = ?,
-                 gateway_state = 'RESTRICTED_TEST_MODE',
-                 updated_at = ?
-             WHERE reference_id = ? AND status <> 'APPROVED'`,
-            [
-              'Adeegga tooska ah ee EVC Plus wuxuu hadda ku jiraa tijaabo xaddidan. Fadlan isticmaal habka Manual Payment.',
-              updatedAt,
-              referenceId,
-            ],
-          );
-          const blockedStatus = !testMode.valid ? 503 : 403;
-          return res.status(blockedStatus).json({
-            success: false,
-            approved: false,
-            pending: false,
-            restrictedTestMode: true,
-            reasonCode: blockedStatus === 503 ? 'test_mode_not_configured' : 'restricted_test_mode',
-            message:
-              'Adeegga tooska ah ee EVC Plus wuxuu hadda ku jiraa tijaabo xaddidan oo maamulku wado. Fadlan isticmaal habka Manual Payment.',
-          });
-        }
-
-        console.warn(
-          `WaafiPay purchase uncertain: ref=${referenceId} env=${waafiConfig.env} phone=${auditPhoneLabel} outcome=${execResult.outcome} detail=${redactWaafiPaySecrets(execResult.safeErrorDetail, explicitSecrets)}`,
+      } catch (err: unknown) {
+        console.error(
+          'Admin WaafiPay production test error:',
+          redactWaafiPaySecrets(String(err instanceof Error ? err.message : err), explicitSecrets),
         );
-        await db.run(
-          `UPDATE payment_orders
-           SET gateway_state = ?, updated_at = ?
-           WHERE reference_id = ? AND status <> 'APPROVED'`,
-          [execResult.outcome, updatedAt, referenceId],
-        );
-        return res.status(202).json({
+        return res.status(500).json({
           success: false,
-          approved: false,
-          pending: true,
-          rejected: false,
-          mode: waafiConfig.env,
-          verificationMode: 'automatic_gateway',
-          referenceId,
-          orderToken,
-          transactionId: '',
-          status: 'PENDING_VERIFICATION',
-          gatewayState: execResult.outcome,
-          receiverNumber,
-          amountUsd: numericAmount,
-          pass: null,
           message:
-            'Lacag-bixintaada weli waa la hubinayaa (jawaabta adeegga way dib dhacday). Fadlan ha bixin mar kale hadda ilaa xaaladda dalabka la xaqiijiyo.',
+            'Cilad farsamo ayaa ka dhacday tijaabada EVC Plus. Ha ku celin mar kale ilaa xaaladda dalabka la hubiyo.',
         });
       }
-
-      const v = execResult.validation;
-      console.info(
-        `WaafiPay purchase result: ref=${referenceId} env=${execResult.env} phone=${testMode.active ? '[TEST_PHONE_REDACTED]' : execResult.maskedPhone} status=${v.status} responseCode=${v.responseCode || '-'} errorCode=${v.errorCode || '-'} approved=${v.isApproved}`,
-      );
-
-      // 8B. Strict approval check (defense-in-depth alongside validateWaafiPayPurchaseResponse)
-      const strictVerified =
-        v.isApproved === true &&
-        v.status === 'APPROVED' &&
-        v.responseCode === '2001' &&
-        (!v.errorCode || v.errorCode === '0' || v.errorCode === '00') &&
-        v.state === 'APPROVED' &&
-        Boolean(v.transactionId) &&
-        (!v.currency || v.currency === 'USD') &&
-        v.txAmount !== null &&
-        Math.round(v.txAmount * 100) === Math.round(numericAmount * 100) &&
-        (!v.referenceId || v.referenceId === referenceId);
-
-      if (strictVerified) {
-        const activationResult = await db.transaction(async (tx) => {
-          const current = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
-            'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
-            [referenceId],
-          );
-          if (!current) return { order: null, passRow: null };
-
-          // Verify stored order amount matches verified transaction amount to the cent
-          if (Math.round(Number(current.amount_usd) * 100) !== Math.round(Number(v.txAmount) * 100)) {
-            return { order: current, passRow: null, amountMismatch: true as const };
-          }
-
-          if (current.status !== 'APPROVED') {
-            await tx.run(
-              `UPDATE payment_orders
-               SET status = 'APPROVED',
-                   external_tx_id = ?,
-                   issuer_transaction_id = ?,
-                   gateway_state = 'APPROVED',
-                   gateway_response_code = ?,
-                   gateway_error_code = ?,
-                   verified_by = ?,
-                   rejection_reason = '',
-                   updated_at = ?
-               WHERE reference_id = ? AND status <> 'APPROVED'`,
-              [
-                v.transactionId,
-                v.issuerTransactionId || '',
-                v.responseCode,
-                v.errorCode || '',
-                `WaafiPay ${execResult.env}`,
-                updatedAt,
-                referenceId,
-              ],
-            );
-          }
-
-          const refreshed = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
-            'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
-            [referenceId],
-          );
-          const passRow = refreshed
-            ? await ensurePlanPassForOrder(refreshed, cleanProfile, tx, { skipAccessToken: true })
-            : null;
-          return { order: refreshed || current, passRow, amountMismatch: false as const };
-        });
-
-        if (activationResult.amountMismatch || !activationResult.order || activationResult.order.status !== 'APPROVED') {
-          await db.run(
-            `UPDATE payment_orders
-             SET gateway_state = 'AMOUNT_MISMATCH', gateway_response_code = ?, gateway_error_code = ?, updated_at = ?
-             WHERE reference_id = ? AND status <> 'APPROVED'`,
-            [v.responseCode, v.errorCode || '', updatedAt, referenceId],
-          );
-          return res.status(202).json({
-            success: false,
-            approved: false,
-            pending: true,
-            rejected: false,
-            mode: execResult.env,
-            verificationMode: 'automatic_gateway',
-            referenceId,
-            orderToken,
-            transactionId: '',
-            status: 'PENDING_VERIFICATION',
-            gatewayState: 'AMOUNT_MISMATCH',
-            receiverNumber,
-            amountUsd: numericAmount,
-            pass: null,
-            message:
-              'Qaddarka lacagta la xaqiijiyey ma waafaqsana dalabka. Fadlan ha bixin mar kale hadda ilaa maamulka uu hubiyo.',
-          });
-        }
-
-        let passPayload = null;
-        if (activationResult.passRow) {
-          await ensurePassAccessToken(activationResult.passRow.pass_code);
-          passPayload = await buildPassPayload(req, activationResult.passRow, true);
-        }
-
-        return res.json({
-          success: true,
-          approved: true,
-          pending: false,
-          rejected: false,
-          mode: execResult.env,
-          verificationMode: 'automatic_gateway',
-          referenceId,
-          orderToken,
-          transactionId: activationResult.order.external_tx_id || v.transactionId,
-          issuerTransactionId: activationResult.order.issuer_transaction_id || v.issuerTransactionId || '',
-          status: 'APPROVED',
-          gatewayState: 'APPROVED',
-          receiverNumber,
-          amountUsd: numericAmount,
-          pass: passPayload,
-          message: `Bixinta $${numericAmount} ee EVC Plus waa la xaqiijiyey!`,
-        });
-      }
-
-      // 8C. Explicit declined or cancelled states -> REJECTED (never downgrade an already APPROVED order)
-      if (v.status === 'DECLINED' || v.status === 'CANCELLED') {
-        await db.run(
-          `UPDATE payment_orders
-           SET status = 'REJECTED',
-               rejection_reason = ?,
-               external_tx_id = ?,
-               issuer_transaction_id = ?,
-               gateway_state = ?,
-               gateway_response_code = ?,
-               gateway_error_code = ?,
-               verified_by = ?,
-               updated_at = ?
-           WHERE reference_id = ? AND status <> 'APPROVED'`,
-          [
-            v.safeReasonSo,
-            v.transactionId || '',
-            v.issuerTransactionId || '',
-            v.status,
-            v.responseCode || '',
-            v.errorCode || '',
-            `WaafiPay ${execResult.env}`,
-            updatedAt,
-            referenceId,
-          ],
-        );
-        return res.json({
-          success: false,
-          approved: false,
-          pending: false,
-          rejected: true,
-          mode: execResult.env,
-          verificationMode: 'automatic_gateway',
-          referenceId,
-          orderToken,
-          transactionId: v.transactionId || '',
-          status: 'REJECTED',
-          gatewayState: v.status,
-          receiverNumber,
-          amountUsd: numericAmount,
-          pass: null,
-          message: v.safeReasonSo,
-        });
-      }
-
-      // 8D. All other non-approved outcomes (PENDING, 2001 without APPROVED, AMOUNT_MISMATCH, REFERENCE_MISMATCH, MALFORMED, FAILED)
-      // stay PENDING_VERIFICATION until verified reconciliation (never downgrade an already APPROVED order).
-      const safeExternalTx =
-        v.status === 'AMOUNT_MISMATCH' || v.status === 'REFERENCE_MISMATCH' ? '' : v.transactionId || '';
-      await db.run(
-        `UPDATE payment_orders
-         SET external_tx_id = ?,
-             issuer_transaction_id = ?,
-             gateway_state = ?,
-             gateway_response_code = ?,
-             gateway_error_code = ?,
-             updated_at = ?
-         WHERE reference_id = ? AND status <> 'APPROVED'`,
-        [
-          safeExternalTx,
-          v.issuerTransactionId || '',
-          v.status,
-          v.responseCode || '',
-          v.errorCode || '',
-          updatedAt,
-          referenceId,
-        ],
-      );
-      return res.status(202).json({
-        success: false,
-        approved: false,
-        pending: true,
-        rejected: false,
-        mode: execResult.env,
-        verificationMode: 'automatic_gateway',
-        referenceId,
-        orderToken,
-        transactionId: safeExternalTx,
-        status: 'PENDING_VERIFICATION',
-        gatewayState: v.status,
-        receiverNumber,
-        amountUsd: numericAmount,
-        pass: null,
-        message:
-          'Lacag-bixintaada weli waa la hubinayaa. Fadlan ha bixin mar kale hadda ilaa xaaladda dalabka la xaqiijiyo.',
-      });
-    } catch (err: unknown) {
-      console.error(
-        'WaafiPay EVC Plus checkout error:',
-        redactWaafiPaySecrets(String(err instanceof Error ? err.message : err), explicitSecrets),
-      );
-      return res.status(500).json({
-        success: false,
-        message: 'Cilad farsamo ayaa ka dhacday adeegga EVC Plus. Fadlan ha bixin mar kale ilaa xaaladda dalabka la hubiyo.',
-      });
-    }
-  });
+    },
+  );
 
   // Manual Payment Submission Endpoint (Customer sends money to merchant number, then reports sender phone)
   app.post('/api/payments/manual/submit', rateLimitMiddleware('pay-submit', 12, 5 * 60 * 1000), async (req, res) => {
@@ -3188,11 +3563,23 @@ Rules:
         max_recalibrations: number;
       }>('SELECT pass_code, order_reference_id, expires_at, total_days, recalibrations_used, max_recalibrations FROM plan_passes');
 
+      const evcConfig = getEvcApiConfig();
+      const schemaReadiness = await checkWaafiPaySchemaReadiness(db);
+      const testMode = resolveWaafiPayTestMode(evcConfig.waafi, process.env);
+      const testPhoneSecrets = new Set(collectWaafiPayTestPhoneRedactionValues(process.env));
+
       const passByRef = new Map(passRows.map((p) => [p.order_reference_id, p]));
       const orders = ordersRaw.map((o) => {
         const p = passByRef.get(o.reference_id);
+        const rawSender = String(o.sender_phone || '');
+        const normSender = normalizeSomaliEvcPhone(rawSender);
+        const matchesTestPhone =
+          rawSender === 'ADMIN_TEST_PHONE' ||
+          testPhoneSecrets.has(rawSender) ||
+          (normSender.valid && Boolean(testMode.allowedPhoneNormalized) && normSender.normalized === testMode.allowedPhoneNormalized);
         return {
           ...o,
+          sender_phone: matchesTestPhone ? '[ADMIN_TEST_PHONE]' : o.sender_phone,
           pass_code: p?.pass_code || '',
           pass_expires_at: p?.expires_at || '',
           pass_remaining_days: p ? computeRemainingDays(p.expires_at, p.total_days) : 0,
@@ -3230,9 +3617,6 @@ Rules:
       const visitorCountRow = await db.get<{ cnt: number }>('SELECT COUNT(*) as cnt FROM visitor_sessions');
       const totalVisitors = Number(visitorCountRow?.cnt) || 0;
 
-      const evcConfig = getEvcApiConfig();
-      const schemaReadiness = await checkWaafiPaySchemaReadiness(db);
-      const testMode = resolveWaafiPayTestMode(evcConfig.waafi, process.env);
       res.json({
         success: true,
         stats: {
@@ -3253,8 +3637,12 @@ Rules:
           supportWhatsappNumber: sanitizeWhatsappNumber(await getSetting('support_whatsapp_number', '')),
           supportWhatsappConfigured: isWhatsappSupportConfigured(await getSetting('support_whatsapp_number', '')),
           supportHours: await getSetting('support_hours', 'Sabti – Khamiis · 08:00 AM – 09:00 PM'),
-          evcApiConfigured: evcConfig.configured && schemaReadiness.ready && (!testMode.active || testMode.valid),
+          evcApiConfigured: evcConfig.configured && schemaReadiness.ready && !testMode.active,
+          waafipayEnv: evcConfig.env,
+          waafipayConfigured: evcConfig.configured,
+          waafipaySchemaReady: schemaReadiness.ready,
           waafipayTestOnly: testMode.active,
+          waafipayTestReady: testMode.active && testMode.valid && evcConfig.configured && schemaReadiness.ready,
           envAdminControlled: isEnvAdminPasscodeSet()
         },
         orders
