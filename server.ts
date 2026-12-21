@@ -12,7 +12,9 @@ import QRCode from 'qrcode';
 import {
   createFitPlanDb,
   inspectWaafiPayDatabaseSchema,
+  insertPaymentWebhookEventIfAbsent,
   runWaafiPayDatabaseMigration,
+  updatePaymentWebhookEventStatus,
   WAAFIPAY_PAYMENT_ORDER_COLUMNS,
   WAAFIPAY_WEBHOOK_EVENTS_TABLE,
   type DbRunner,
@@ -26,6 +28,11 @@ import {
   collectWaafiPayTestPhoneRedactionValues,
   normalizeSomaliEvcPhone,
   executeWaafiPayPurchase,
+  resolveWaafiPayWebhookSecret,
+  verifyWaafiPayWebhookSignature,
+  classifyWaafiPayWebhookEvent,
+  executeWaafiPayTransactionInquiry,
+  executeWaafiPayReversal,
   maskPhoneForAudit,
   redactWaafiPaySecrets,
 } from './server/waafipay';
@@ -69,7 +76,7 @@ interface PaymentOrderRow {
   customer_note: string;
   goal: string;
   external_tx_id: string;
-  status: 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
+  status: 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED' | 'REFUNDED' | 'REVERSED';
   rejection_reason: string;
   verified_by: string;
   referral_code?: string;
@@ -263,7 +270,17 @@ export async function createFitPlanApp(options?: {
     next();
   });
 
-  app.use(express.json({ limit: '256kb' }));
+  app.use(
+    express.json({
+      limit: '256kb',
+      verify: (req, _res, buf) => {
+        const rawUrl = String((req as Request).originalUrl || (req as Request).url || '');
+        if (rawUrl.startsWith('/api/payments/waafipay/webhook')) {
+          (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+        }
+      },
+    }),
+  );
 
   // Persistent DB-backed rate limiting & brute-force lockout (survives restarts & multi-instance deployments)
   async function consumeRateLimit(
@@ -697,6 +714,27 @@ export async function createFitPlanApp(options?: {
     );
     if (!currentOrder || currentOrder.status !== 'APPROVED') return null;
 
+    // Safeguard 1: Verify canonical plan exists and paid amount matches server-owned tier price to the cent
+    const canonicalTier = PLAN_TIERS_SERVER[currentOrder.plan_id];
+    if (!canonicalTier) return null;
+    const paidCents = Math.round(Number(currentOrder.amount_usd) * 100);
+    const expectedCents = Math.round(canonicalTier.priceUsd * 100);
+    if (!Number.isFinite(paidCents) || paidCents !== expectedCents) {
+      return null;
+    }
+
+    // Safeguard 2: Automatic EVC API orders require gateway approval + transaction ID (unless Admin override)
+    if (
+      currentOrder.payment_method === 'evc_api' &&
+      currentOrder.verified_by !== 'Admin'
+    ) {
+      const hasTxId = Boolean(String(currentOrder.external_tx_id || '').trim());
+      const gwApproved = String(currentOrder.gateway_state || '').toUpperCase() === 'APPROVED';
+      if (!hasTxId || !gwApproved) {
+        return null;
+      }
+    }
+
     const existing = await runner.get<PlanPassRow>(
       'SELECT * FROM plan_passes WHERE order_reference_id = ?',
       [currentOrder.reference_id],
@@ -705,6 +743,14 @@ export async function createFitPlanApp(options?: {
     const now = new Date().toISOString();
 
     if (existing) {
+      // Safeguard 3: Never resurrect a pass whose token was revoked (e.g. refund/reversal)
+      const revokedRow = await runner.get<{ value: string }>(
+        'SELECT `value` FROM app_settings WHERE `key` = ?',
+        [`pass_token_revoked:${existing.pass_code.toUpperCase()}`],
+      );
+      if (revokedRow?.value === '1') {
+        return null;
+      }
       if (incomingProfile && Object.keys(incomingProfile).length > 0) {
         const serialized = JSON.stringify(incomingProfile);
         await runner.run('UPDATE plan_passes SET profile_json = ?, updated_at = ? WHERE pass_code = ?', [
@@ -718,7 +764,7 @@ export async function createFitPlanApp(options?: {
       return existing;
     }
 
-    const tier = PLAN_TIERS_SERVER[currentOrder.plan_id] || PLAN_TIERS_SERVER['3m'];
+    const tier = canonicalTier;
     const passCode = await generateUniquePassCode(runner);
     const startDate =
       currentOrder.updated_at && Number.isFinite(Date.parse(currentOrder.updated_at))
@@ -2493,6 +2539,647 @@ Return strict JSON matching:
     },
   );
 
+  // ---------------------------------------------------------------------------
+  // WaafiPay Webhook (HMAC-SHA256 verified, replay-protected, idempotent)
+  // ---------------------------------------------------------------------------
+  app.post(
+    '/api/payments/waafipay/webhook',
+    rateLimitMiddleware('waafi-webhook', 60, 60 * 1000),
+    async (req, res) => {
+      const secretConfig = resolveWaafiPayWebhookSecret(process.env);
+      if (!secretConfig.configured) {
+        return res.status(503).json({
+          received: false,
+          reasonCode: secretConfig.reasonCode,
+          message: 'Webhook verification is not configured on this server.',
+        });
+      }
+
+      const schemaReadiness = await checkWaafiPaySchemaReadiness(db);
+      if (!schemaReadiness.ready) {
+        return res.status(503).json({
+          received: false,
+          reasonCode: 'waafipay_schema_not_ready',
+          message: 'WaafiPay database schema is not ready for webhook processing.',
+        });
+      }
+
+      const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+      const sigHeader = String(
+        req.headers['x-waafipay-signature'] ||
+          req.headers['x-webhook-signature'] ||
+          req.headers['x-signature-sha256'] ||
+          '',
+      ).trim();
+      const tsHeader = String(
+        req.headers['x-waafipay-timestamp'] ||
+          req.headers['x-webhook-timestamp'] ||
+          '',
+      ).trim();
+      const headerEventId = String(
+        req.headers['x-waafipay-event-id'] ||
+          req.headers['x-webhook-event-id'] ||
+          '',
+      ).trim();
+
+      const sigCheck = verifyWaafiPayWebhookSignature({
+        rawBody: rawBody ?? Buffer.alloc(0),
+        signatureHeader: sigHeader,
+        timestampHeader: tsHeader || undefined,
+        secret: secretConfig.secret,
+        maxSkewSec: secretConfig.maxSkewSec,
+      });
+
+      if (!sigCheck.valid) {
+        return res.status(401).json({
+          received: false,
+          reasonCode: sigCheck.reasonCode,
+          message: 'Invalid webhook signature.',
+        });
+      }
+
+      const parsedEvent = classifyWaafiPayWebhookEvent(req.body, rawBody!, headerEventId || undefined);
+      const now = new Date().toISOString();
+      const envConfig = resolveWaafiPayConfig(process.env);
+      const currentEnv = envConfig.configured ? envConfig.env : (parsedEvent.gatewayEnv || null);
+
+      try {
+        const { inserted } = await insertPaymentWebhookEventIfAbsent(db, {
+          id: `whe_${crypto.randomBytes(12).toString('hex')}`,
+          event_id: parsedEvent.eventId,
+          gateway_env: parsedEvent.gatewayEnv || currentEnv,
+          reference_id: parsedEvent.referenceId || null,
+          event_type: parsedEvent.eventType,
+          payload_hash: parsedEvent.payloadHash,
+          processing_status: 'RECEIVED',
+          received_at: now,
+          processed_at: null,
+          created_at: now,
+        });
+
+        if (!inserted) {
+          return res.json({
+            received: true,
+            duplicate: true,
+            eventId: parsedEvent.eventId,
+          });
+        }
+
+        if (parsedEvent.classification === 'MALFORMED') {
+          await updatePaymentWebhookEventStatus(db, parsedEvent.eventId, 'IGNORED_MALFORMED', now);
+          return res.json({
+            received: true,
+            processed: false,
+            eventId: parsedEvent.eventId,
+            status: 'IGNORED_MALFORMED',
+          });
+        }
+
+        // Look up matching order by reference_id or external_tx_id
+        let order: (PaymentOrderRow & { profile_snapshot?: string }) | undefined;
+        if (parsedEvent.referenceId) {
+          order = await db.get<PaymentOrderRow & { profile_snapshot?: string }>(
+            'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+            [parsedEvent.referenceId],
+          );
+        }
+        if (!order && parsedEvent.transactionId) {
+          order = await db.get<PaymentOrderRow & { profile_snapshot?: string }>(
+            "SELECT * FROM payment_orders WHERE external_tx_id <> '' AND external_tx_id = ? LIMIT 1",
+            [parsedEvent.transactionId],
+          );
+        }
+
+        if (!order) {
+          await updatePaymentWebhookEventStatus(db, parsedEvent.eventId, 'IGNORED_UNMATCHED', now);
+          return res.json({
+            received: true,
+            processed: false,
+            eventId: parsedEvent.eventId,
+            status: 'IGNORED_UNMATCHED',
+          });
+        }
+
+        // Prevent cross-environment webhook mutation
+        if (
+          order.gateway_env &&
+          parsedEvent.gatewayEnv &&
+          order.gateway_env !== parsedEvent.gatewayEnv
+        ) {
+          await updatePaymentWebhookEventStatus(db, parsedEvent.eventId, 'REJECTED_ENV_MISMATCH', now);
+          return res.status(409).json({
+            received: true,
+            processed: false,
+            eventId: parsedEvent.eventId,
+            status: 'REJECTED_ENV_MISMATCH',
+          });
+        }
+
+        const canonicalTier = PLAN_TIERS_SERVER[order.plan_id];
+        if (!canonicalTier) {
+          await updatePaymentWebhookEventStatus(db, parsedEvent.eventId, 'REJECTED_INVALID_PLAN', now);
+          return res.json({
+            received: true,
+            processed: false,
+            eventId: parsedEvent.eventId,
+            status: 'REJECTED_INVALID_PLAN',
+          });
+        }
+
+        // Strict currency & cent-level amount check whenever payload supplies them (always required for APPROVED)
+        if (parsedEvent.classification === 'APPROVED') {
+          if (parsedEvent.currency && parsedEvent.currency !== 'USD') {
+            await updatePaymentWebhookEventStatus(db, parsedEvent.eventId, 'REJECTED_CURRENCY_MISMATCH', now);
+            return res.json({
+              received: true,
+              processed: false,
+              eventId: parsedEvent.eventId,
+              status: 'REJECTED_CURRENCY_MISMATCH',
+            });
+          }
+          const expectedCents = Math.round(canonicalTier.priceUsd * 100);
+          const orderCents = Math.round(Number(order.amount_usd) * 100);
+          const eventCents =
+            parsedEvent.txAmount !== null ? Math.round(parsedEvent.txAmount * 100) : null;
+          if (eventCents === null || eventCents !== expectedCents || orderCents !== expectedCents) {
+            await updatePaymentWebhookEventStatus(db, parsedEvent.eventId, 'REJECTED_AMOUNT_MISMATCH', now);
+            return res.json({
+              received: true,
+              processed: false,
+              eventId: parsedEvent.eventId,
+              status: 'REJECTED_AMOUNT_MISMATCH',
+            });
+          }
+        }
+
+        let passToRevoke: string | null = null;
+        let finalEventStatus = 'PROCESSED';
+        let activatedPassCode = '';
+
+        await db.transaction(async (tx) => {
+          const fresh = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+            'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+            [order!.reference_id],
+          );
+          if (!fresh) {
+            finalEventStatus = 'IGNORED_UNMATCHED';
+            return;
+          }
+
+          if (parsedEvent.classification === 'APPROVED') {
+            // Never re-activate REFUNDED or REVERSED orders
+            if (fresh.status === 'REFUNDED' || fresh.status === 'REVERSED') {
+              finalEventStatus = 'IGNORED_TERMINAL_STATE';
+              return;
+            }
+            const nextTxId = parsedEvent.transactionId || fresh.external_tx_id || '';
+            const nextIssuer = parsedEvent.issuerTransactionId || fresh.issuer_transaction_id || null;
+            await tx.run(
+              `UPDATE payment_orders
+               SET status = 'APPROVED',
+                   external_tx_id = ?,
+                   issuer_transaction_id = ?,
+                   gateway_state = 'APPROVED',
+                   gateway_response_code = ?,
+                   gateway_error_code = ?,
+                   webhook_event_id = ?,
+                   reconciled_at = ?,
+                   verified_by = COALESCE(NULLIF(verified_by, ''), 'WaafiPay Webhook'),
+                   rejection_reason = '',
+                   updated_at = ?
+               WHERE reference_id = ?`,
+              [
+                nextTxId,
+                nextIssuer,
+                parsedEvent.responseCode || '2001',
+                parsedEvent.errorCode || '0',
+                parsedEvent.eventId,
+                now,
+                now,
+                fresh.reference_id,
+              ],
+            );
+            const updatedOrder = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+              'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+              [fresh.reference_id],
+            );
+            if (updatedOrder) {
+              const passRow = await ensurePlanPassForOrder(updatedOrder, null, tx, {
+                skipAccessToken: true,
+              });
+              activatedPassCode = passRow?.pass_code || '';
+            }
+            finalEventStatus = 'PROCESSED_APPROVED';
+          } else if (
+            parsedEvent.classification === 'REFUNDED' ||
+            parsedEvent.classification === 'REVERSED'
+          ) {
+            const targetStatus = parsedEvent.classification;
+            if (fresh.status === targetStatus) {
+              finalEventStatus = 'PROCESSED_NOOP';
+            } else {
+              await tx.run(
+                `UPDATE payment_orders
+                 SET status = ?,
+                     gateway_state = ?,
+                     gateway_response_code = COALESCE(NULLIF(?, ''), gateway_response_code),
+                     gateway_error_code = COALESCE(NULLIF(?, ''), gateway_error_code),
+                     webhook_event_id = ?,
+                     reconciled_at = ?,
+                     rejection_reason = COALESCE(NULLIF(rejection_reason, ''), ?),
+                     verified_by = 'WaafiPay Webhook',
+                     updated_at = ?
+                 WHERE reference_id = ?`,
+                [
+                  targetStatus,
+                  targetStatus,
+                  parsedEvent.responseCode || '',
+                  parsedEvent.errorCode || '',
+                  parsedEvent.eventId,
+                  now,
+                  targetStatus === 'REFUNDED'
+                    ? 'Lacagtan waa la celiyey (WaafiPay Webhook).'
+                    : 'Lacagtan dib ayaa loo rogay (WaafiPay Webhook).',
+                  now,
+                  fresh.reference_id,
+                ],
+              );
+              const existingPass = await tx.get<{ pass_code: string }>(
+                'SELECT pass_code FROM plan_passes WHERE order_reference_id = ? LIMIT 1',
+                [fresh.reference_id],
+              );
+              if (existingPass?.pass_code) {
+                passToRevoke = existingPass.pass_code;
+              }
+              finalEventStatus = `PROCESSED_${targetStatus}`;
+            }
+          } else if (
+            parsedEvent.classification === 'DECLINED' ||
+            parsedEvent.classification === 'CANCELLED' ||
+            parsedEvent.classification === 'FAILED'
+          ) {
+            // Never downgrade an APPROVED, REFUNDED, or REVERSED order
+            if (
+              fresh.status === 'APPROVED' ||
+              fresh.status === 'REFUNDED' ||
+              fresh.status === 'REVERSED'
+            ) {
+              finalEventStatus = 'IGNORED_NO_DOWNGRADE';
+            } else {
+              await tx.run(
+                `UPDATE payment_orders
+                 SET status = 'REJECTED',
+                     gateway_state = ?,
+                     gateway_response_code = COALESCE(NULLIF(?, ''), gateway_response_code),
+                     gateway_error_code = COALESCE(NULLIF(?, ''), gateway_error_code),
+                     webhook_event_id = ?,
+                     reconciled_at = ?,
+                     rejection_reason = ?,
+                     verified_by = 'WaafiPay Webhook',
+                     updated_at = ?
+                 WHERE reference_id = ?`,
+                [
+                  parsedEvent.classification,
+                  parsedEvent.responseCode || '',
+                  parsedEvent.errorCode || '',
+                  parsedEvent.eventId,
+                  now,
+                  parsedEvent.classification === 'CANCELLED'
+                    ? 'Lacag-bixinta waa la joojiyey (WaafiPay).'
+                    : 'Lacag-bixinta waa la diiday (WaafiPay).',
+                  now,
+                  fresh.reference_id,
+                ],
+              );
+              finalEventStatus = `PROCESSED_${parsedEvent.classification}`;
+            }
+          } else {
+            // PENDING callback: record metadata without changing terminal status
+            await tx.run(
+              `UPDATE payment_orders
+               SET webhook_event_id = ?, reconciled_at = ?, updated_at = ?
+               WHERE reference_id = ? AND status = 'PENDING_VERIFICATION'`,
+              [parsedEvent.eventId, now, now, fresh.reference_id],
+            );
+            finalEventStatus = 'PROCESSED_PENDING';
+          }
+        });
+
+        // Revoke customer pass & sessions immediately after refund/reversal
+        if (passToRevoke) {
+          await revokePassTokens(passToRevoke);
+        }
+        // Issue access token outside tx if a new pass was activated
+        if (activatedPassCode) {
+          await ensurePassAccessToken(activatedPassCode);
+        }
+
+        await updatePaymentWebhookEventStatus(db, parsedEvent.eventId, finalEventStatus, now);
+
+        return res.json({
+          received: true,
+          processed: true,
+          eventId: parsedEvent.eventId,
+          status: finalEventStatus,
+        });
+      } catch (err: unknown) {
+        const secrets = [
+          secretConfig.secret,
+          ...collectWaafiPayTestPhoneRedactionValues(process.env),
+        ];
+        console.error(
+          'WaafiPay webhook processing error:',
+          redactWaafiPaySecrets(String(err instanceof Error ? err.message : err), secrets),
+        );
+        await updatePaymentWebhookEventStatus(db, parsedEvent.eventId, 'FAILED', now).catch(() => {});
+        return res.status(500).json({
+          received: false,
+          reasonCode: 'webhook_processing_error',
+          message: 'Webhook processing failed.',
+        });
+      }
+    },
+  );
+
+  // Admin list of recent redacted WaafiPay webhook events
+  app.get('/api/admin/waafipay/webhooks', requireAdmin, async (_req, res) => {
+    try {
+      const schemaReadiness = await checkWaafiPaySchemaReadiness(db);
+      if (!schemaReadiness.ready) {
+        return res.json({ success: true, schemaReady: false, events: [] });
+      }
+      const rows = await db.all<{
+        id: string;
+        event_id: string;
+        gateway_env: string | null;
+        reference_id: string | null;
+        event_type: string | null;
+        processing_status: string;
+        received_at: string;
+        processed_at: string | null;
+      }>(
+        `SELECT id, event_id, gateway_env, reference_id, event_type, processing_status, received_at, processed_at
+         FROM ${WAAFIPAY_WEBHOOK_EVENTS_TABLE}
+         ORDER BY received_at DESC
+         LIMIT 50`,
+      );
+      return res.json({ success: true, schemaReady: true, events: rows });
+    } catch (err: unknown) {
+      console.error('Admin webhook list error:', err);
+      return res.status(500).json({ success: false, message: 'Soo dejinta webhooks-ka way fashilantay.' });
+    }
+  });
+
+  // Shared read-only reconciliation helper (never sends API_PURCHASE or auto-retries)
+  async function reconcileSingleEvcOrder(referenceId: string): Promise<{
+    httpStatus: number;
+    payload: Record<string, unknown>;
+  }> {
+    const order = await db.get<PaymentOrderRow & { profile_snapshot?: string }>(
+      'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+      [referenceId],
+    );
+    if (!order) {
+      return {
+        httpStatus: 404,
+        payload: { success: false, message: 'Dalabka lama helin.' },
+      };
+    }
+    if (order.payment_method !== 'evc_api') {
+      return {
+        httpStatus: 400,
+        payload: {
+          success: false,
+          message: 'Reconciliation toos ah waxaa loo isticmaalaa dalabyada EVC Plus API keliya.',
+        },
+      };
+    }
+    if (order.status === 'REFUNDED' || order.status === 'REVERSED') {
+      return {
+        httpStatus: 409,
+        payload: {
+          success: false,
+          status: order.status,
+          message: 'Dalabkan mar hore ayaa lacag-celin ama dib-u-rogid lagu sameeyey.',
+        },
+      };
+    }
+    if (order.status !== 'PENDING_VERIFICATION') {
+      return {
+        httpStatus: 200,
+        payload: {
+          success: true,
+          changed: false,
+          status: order.status,
+          referenceId: order.reference_id,
+          message: `Dalabku mar hore wuxuu ku jiraa xaaladda ${order.status}.`,
+        },
+      };
+    }
+
+    const evcConfig = resolveWaafiPayConfig(process.env);
+    if (!evcConfig.configured) {
+      return {
+        httpStatus: 503,
+        payload: {
+          success: false,
+          reasonCode: evcConfig.reasonCode,
+          message: 'WaafiPay API si buuxda uguma diyaarsana server-ka.',
+        },
+      };
+    }
+
+    const schemaReadiness = await checkWaafiPaySchemaReadiness(db);
+    if (!schemaReadiness.ready) {
+      return {
+        httpStatus: 503,
+        payload: {
+          success: false,
+          reasonCode: 'waafipay_schema_not_ready',
+          message: 'Database schema-ga WaafiPay weli lama cusboonaysiin.',
+        },
+      };
+    }
+
+    const canonicalTier = PLAN_TIERS_SERVER[order.plan_id];
+    const expectedAmount = canonicalTier ? canonicalTier.priceUsd : Number(order.amount_usd);
+
+    const inquiry = await executeWaafiPayTransactionInquiry({
+      config: evcConfig,
+      input: {
+        referenceId: order.reference_id,
+        transactionId: order.external_tx_id || undefined,
+        expectedAmountUsd: expectedAmount,
+        expectedCurrency: 'USD',
+      },
+      fetchImpl: options?.waafiPayFetchImpl,
+      envSource: process.env,
+    });
+
+    const now = new Date().toISOString();
+    if (!inquiry.ok) {
+      await db.run(
+        `UPDATE payment_orders SET reconciled_at = ?, updated_at = ? WHERE reference_id = ? AND status = 'PENDING_VERIFICATION'`,
+        [now, now, order.reference_id],
+      );
+      return {
+        httpStatus: 202,
+        payload: {
+          success: false,
+          changed: false,
+          outcome: inquiry.outcome,
+          status: 'PENDING_VERIFICATION',
+          referenceId: order.reference_id,
+          message: inquiry.messageSo,
+        },
+      };
+    }
+
+    let nextStatus: PaymentOrderRow['status'] = 'PENDING_VERIFICATION';
+    let passCode = '';
+    let passToRevoke: string | null = null;
+    let changed = false;
+
+    await db.transaction(async (tx) => {
+      const fresh = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+        'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+        [order.reference_id],
+      );
+      if (!fresh || fresh.status !== 'PENDING_VERIFICATION') return;
+
+      if (inquiry.isApproved && inquiry.status === 'APPROVED') {
+        nextStatus = 'APPROVED';
+        changed = true;
+        await tx.run(
+          `UPDATE payment_orders
+           SET status = 'APPROVED',
+               external_tx_id = ?,
+               issuer_transaction_id = ?,
+               gateway_state = 'APPROVED',
+               gateway_response_code = ?,
+               gateway_error_code = ?,
+               reconciled_at = ?,
+               verified_by = 'WaafiPay Reconciliation',
+               rejection_reason = '',
+               updated_at = ?
+           WHERE reference_id = ?`,
+          [
+            inquiry.transactionId || fresh.external_tx_id || '',
+            inquiry.issuerTransactionId || fresh.issuer_transaction_id || null,
+            inquiry.responseCode || '2001',
+            inquiry.errorCode || '0',
+            now,
+            now,
+            fresh.reference_id,
+          ],
+        );
+        const updatedOrder = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+          'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+          [fresh.reference_id],
+        );
+        if (updatedOrder) {
+          const passRow = await ensurePlanPassForOrder(updatedOrder, null, tx, {
+            skipAccessToken: true,
+          });
+          passCode = passRow?.pass_code || '';
+        }
+      } else if (inquiry.status === 'REFUNDED' || inquiry.status === 'REVERSED') {
+        nextStatus = inquiry.status;
+        changed = true;
+        await tx.run(
+          `UPDATE payment_orders
+           SET status = ?,
+               gateway_state = ?,
+               gateway_response_code = ?,
+               gateway_error_code = ?,
+               reconciled_at = ?,
+               rejection_reason = ?,
+               verified_by = 'WaafiPay Reconciliation',
+               updated_at = ?
+           WHERE reference_id = ?`,
+          [
+            inquiry.status,
+            inquiry.status,
+            inquiry.responseCode || '',
+            inquiry.errorCode || '',
+            now,
+            inquiry.safeReasonSo,
+            now,
+            fresh.reference_id,
+          ],
+        );
+        const existingPass = await tx.get<{ pass_code: string }>(
+          'SELECT pass_code FROM plan_passes WHERE order_reference_id = ? LIMIT 1',
+          [fresh.reference_id],
+        );
+        if (existingPass?.pass_code) passToRevoke = existingPass.pass_code;
+      } else if (
+        inquiry.status === 'DECLINED' ||
+        inquiry.status === 'CANCELLED' ||
+        inquiry.status === 'FAILED'
+      ) {
+        nextStatus = 'REJECTED';
+        changed = true;
+        await tx.run(
+          `UPDATE payment_orders
+           SET status = 'REJECTED',
+               gateway_state = ?,
+               gateway_response_code = ?,
+               gateway_error_code = ?,
+               reconciled_at = ?,
+               rejection_reason = ?,
+               verified_by = 'WaafiPay Reconciliation',
+               updated_at = ?
+           WHERE reference_id = ?`,
+          [
+            inquiry.status,
+            inquiry.responseCode || '',
+            inquiry.errorCode || '',
+            now,
+            inquiry.safeReasonSo,
+            now,
+            fresh.reference_id,
+          ],
+        );
+      } else {
+        // PENDING / AMOUNT_MISMATCH / REFERENCE_MISMATCH / MALFORMED -> keep PENDING for manual review
+        await tx.run(
+          `UPDATE payment_orders
+           SET gateway_state = ?,
+               gateway_response_code = COALESCE(NULLIF(?, ''), gateway_response_code),
+               gateway_error_code = COALESCE(NULLIF(?, ''), gateway_error_code),
+               reconciled_at = ?,
+               updated_at = ?
+           WHERE reference_id = ?`,
+          [
+            inquiry.status,
+            inquiry.responseCode || '',
+            inquiry.errorCode || '',
+            now,
+            now,
+            fresh.reference_id,
+          ],
+        );
+      }
+    });
+
+    if (passCode) await ensurePassAccessToken(passCode);
+    if (passToRevoke) await revokePassTokens(passToRevoke);
+
+    return {
+      httpStatus: 200,
+      payload: {
+        success: true,
+        changed,
+        referenceId: order.reference_id,
+        status: nextStatus,
+        gatewayStatus: inquiry.status,
+        passCode,
+        message: inquiry.safeReasonSo,
+      },
+    };
+  }
+
   // Manual Payment Submission Endpoint (Customer sends money to merchant number, then reports sender phone)
   app.post('/api/payments/manual/submit', rateLimitMiddleware('pay-submit', 12, 5 * 60 * 1000), async (req, res) => {
     try {
@@ -2727,6 +3414,8 @@ Return strict JSON matching:
           approved: row.status === 'APPROVED',
           pending: row.status === 'PENDING_VERIFICATION',
           rejected: row.status === 'REJECTED',
+          refunded: row.status === 'REFUNDED',
+          reversed: row.status === 'REVERSED',
           updatedAt: row.updated_at,
         });
       }
@@ -2753,6 +3442,8 @@ Return strict JSON matching:
         approved: row.status === 'APPROVED',
         pending: row.status === 'PENDING_VERIFICATION',
         rejected: row.status === 'REJECTED',
+        refunded: row.status === 'REFUNDED',
+        reversed: row.status === 'REVERSED',
         rejectionReason: row.rejection_reason || '',
         updatedAt: row.updated_at,
         pass: passPayload
@@ -2850,7 +3541,15 @@ Return strict JSON matching:
           }
         }
         const passRow = await ensurePlanPassForOrder(order, cleanProfile);
-        const passPayload = passRow ? await buildPassPayload(req, passRow, true) : null;
+        if (!passRow) {
+          return res.status(409).json({
+            success: false,
+            verified: false,
+            approved: false,
+            message: 'Dalabkan lama furin karo sababtoo ah xaqiijinta qiimaha ama xaaladda adeegga ayaan dhammaystirnayn.',
+          });
+        }
+        const passPayload = await buildPassPayload(req, passRow, true);
         return res.json({
           success: true,
           verified: true,
@@ -2861,6 +3560,20 @@ Return strict JSON matching:
           senderPhone: maskPhone(order.sender_phone),
           pass: passPayload,
           message: `Bixinta $${canonicalTier.priceUsd} waa la xaqiijiyey! Buugga FitPlan waa kuu furan yahay.`
+        });
+      }
+
+      if (order.status === 'REFUNDED' || order.status === 'REVERSED') {
+        return res.status(402).json({
+          success: false,
+          verified: false,
+          approved: false,
+          refunded: order.status === 'REFUNDED',
+          reversed: order.status === 'REVERSED',
+          message:
+            order.status === 'REFUNDED'
+              ? 'Lacag-bixintaan waa la celiyey (Refunded). Buugga FitPlan hadda ma furna.'
+              : 'Lacag-bixintaan dib ayaa loo rogay (Reversed). Buugga FitPlan hadda ma furna.',
         });
       }
 
@@ -3860,7 +4573,7 @@ Rules:
       const conditions: string[] = [];
       const params: unknown[] = [];
 
-      if (statusFilter && ['PENDING_VERIFICATION', 'APPROVED', 'REJECTED'].includes(statusFilter)) {
+      if (statusFilter && ['PENDING_VERIFICATION', 'APPROVED', 'REJECTED', 'REFUNDED', 'REVERSED'].includes(statusFilter)) {
         conditions.push('status = ?');
         params.push(statusFilter);
       }
@@ -3923,15 +4636,26 @@ Rules:
       let pendingCount = 0;
       let approvedCount = 0;
       let rejectedCount = 0;
+      let refundedCount = 0;
+      let reversedCount = 0;
       let totalRevenueUsd = 0;
       let manualRevenueUsd = 0;
       let evcApiRevenueUsd = 0;
+      let refundedRevenueUsd = 0;
 
       for (const r of summaryRows) {
         const cnt = Number(r.cnt) || 0;
         const usd = Number(r.total_usd) || 0;
         if (r.status === 'PENDING_VERIFICATION') pendingCount += cnt;
         if (r.status === 'REJECTED') rejectedCount += cnt;
+        if (r.status === 'REFUNDED') {
+          refundedCount += cnt;
+          refundedRevenueUsd += usd;
+        }
+        if (r.status === 'REVERSED') {
+          reversedCount += cnt;
+          refundedRevenueUsd += usd;
+        }
         if (r.status === 'APPROVED') {
           approvedCount += cnt;
           totalRevenueUsd += usd;
@@ -3940,6 +4664,7 @@ Rules:
         }
       }
 
+      const netRevenueUsd = totalRevenueUsd;
       const visitorCountRow = await db.get<{ cnt: number }>('SELECT COUNT(*) as cnt FROM visitor_sessions');
       const totalVisitors = Number(visitorCountRow?.cnt) || 0;
 
@@ -3949,7 +4674,11 @@ Rules:
           pendingCount,
           approvedCount,
           rejectedCount,
+          refundedCount,
+          reversedCount,
           totalRevenueUsd,
+          refundedRevenueUsd,
+          netRevenueUsd,
           manualRevenueUsd,
           evcApiRevenueUsd,
           totalVisitors
@@ -4332,22 +5061,59 @@ Rules:
     try {
       const ref = sanitizeText(req.params.referenceId, 80);
       const now = new Date().toISOString();
-      const info = await db.run(
-        `UPDATE payment_orders
-         SET status = 'APPROVED', rejection_reason = '', verified_by = 'Admin', updated_at = ?
-         WHERE reference_id = ?`,
-        [now, ref]
-      );
+      let statusCode = 200;
+      let responseBody: Record<string, unknown> = { success: true };
+      let newPassCode = '';
 
-      if (Number(info.changes) === 0) {
-        return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
+      await db.transaction(async (tx) => {
+        const existing = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+          'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+          [ref],
+        );
+        if (!existing) {
+          statusCode = 404;
+          responseBody = { success: false, message: 'Dalabka lama helin.' };
+          return;
+        }
+        if (existing.status === 'REFUNDED' || existing.status === 'REVERSED') {
+          statusCode = 409;
+          responseBody = {
+            success: false,
+            message: 'Dalab lacag-celin ama dib-u-rogid lagu sameeyey dib looma fasaxi karo.',
+          };
+          return;
+        }
+        const tier = PLAN_TIERS_SERVER[existing.plan_id];
+        if (!tier || Math.round(Number(existing.amount_usd) * 100) !== Math.round(tier.priceUsd * 100)) {
+          statusCode = 409;
+          responseBody = {
+            success: false,
+            message: 'Qiimaha dalabka ma waafaqsana qiimaha rasmiga ah ee xirmada; lama fasaxi karo.',
+          };
+          return;
+        }
+
+        await tx.run(
+          `UPDATE payment_orders
+           SET status = 'APPROVED', rejection_reason = '', verified_by = 'Admin', updated_at = ?
+           WHERE reference_id = ?`,
+          [now, ref],
+        );
+        const updated = await tx.get<PaymentOrderRow & { profile_snapshot?: string }>(
+          'SELECT * FROM payment_orders WHERE reference_id = ?',
+          [ref],
+        );
+        const passRow = updated
+          ? await ensurePlanPassForOrder(updated, null, tx, { skipAccessToken: true })
+          : null;
+        newPassCode = passRow?.pass_code || '';
+        responseBody = { success: true, order: updated, passCode: newPassCode };
+      });
+
+      if (newPassCode) {
+        await ensurePassAccessToken(newPassCode);
       }
-      const updated = await db.get<PaymentOrderRow & { profile_snapshot?: string }>(
-        'SELECT * FROM payment_orders WHERE reference_id = ?',
-        [ref]
-      );
-      const passRow = updated ? await ensurePlanPassForOrder(updated) : null;
-      res.json({ success: true, order: updated, passCode: passRow?.pass_code || '' });
+      return res.status(statusCode).json(responseBody);
     } catch (err) {
       console.error('Admin approve order error:', err);
       res.status(500).json({ success: false, message: 'Fasaxidda dalabka way fashilantay.' });
@@ -4357,18 +5123,33 @@ Rules:
   app.post('/api/admin/orders/:referenceId/reject', requireAdmin, async (req, res) => {
     try {
       const ref = sanitizeText(req.params.referenceId, 80);
+      const existing = await db.get<PaymentOrderRow>(
+        'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+        [ref],
+      );
+      if (!existing) {
+        return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
+      }
+      if (existing.status === 'APPROVED') {
+        return res.status(409).json({
+          success: false,
+          message: 'Dalab la fasaxay si toos ah looma diidi karo. Fadlan isticmaal Lacag-Celin / Dib-u-Rogid (Refund / Reversal).',
+        });
+      }
+      if (existing.status === 'REFUNDED' || existing.status === 'REVERSED') {
+        return res.status(409).json({
+          success: false,
+          message: 'Dalabkan mar hore ayaa lacag-celin ama dib-u-rogid lagu sameeyey.',
+        });
+      }
       const reason = sanitizeText(req.body?.reason, 220) || 'Lacagta lagama helin lambarkan.';
       const now = new Date().toISOString();
-      const info = await db.run(
+      await db.run(
         `UPDATE payment_orders
          SET status = 'REJECTED', rejection_reason = ?, verified_by = 'Admin', updated_at = ?
          WHERE reference_id = ?`,
-        [reason, now, ref]
+        [reason, now, ref],
       );
-
-      if (Number(info.changes) === 0) {
-        return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
-      }
       const updated = await db.get('SELECT * FROM payment_orders WHERE reference_id = ?', [ref]);
       res.json({ success: true, order: updated });
     } catch (err) {
@@ -4380,17 +5161,26 @@ Rules:
   app.post('/api/admin/orders/:referenceId/pending', requireAdmin, async (req, res) => {
     try {
       const ref = sanitizeText(req.params.referenceId, 80);
+      const existing = await db.get<PaymentOrderRow>(
+        'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+        [ref],
+      );
+      if (!existing) {
+        return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
+      }
+      if (existing.status === 'APPROVED' || existing.status === 'REFUNDED' || existing.status === 'REVERSED') {
+        return res.status(409).json({
+          success: false,
+          message: 'Dalab la fasaxay ama lacag-celin lagu sameeyey dib looguma celin karo Pending.',
+        });
+      }
       const now = new Date().toISOString();
-      const info = await db.run(
+      await db.run(
         `UPDATE payment_orders
          SET status = 'PENDING_VERIFICATION', rejection_reason = '', verified_by = '', updated_at = ?
          WHERE reference_id = ?`,
-        [now, ref]
+        [now, ref],
       );
-
-      if (Number(info.changes) === 0) {
-        return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
-      }
       const updated = await db.get('SELECT * FROM payment_orders WHERE reference_id = ?', [ref]);
       res.json({ success: true, order: updated });
     } catch (err) {
@@ -4399,13 +5189,252 @@ Rules:
     }
   });
 
+  // Admin single-order WaafiPay reconciliation
+  app.post(
+    '/api/admin/orders/:referenceId/reconcile',
+    requireAdmin,
+    rateLimitMiddleware('admin-reconcile', 30, 60 * 1000),
+    async (req, res) => {
+      try {
+        const ref = sanitizeText(req.params.referenceId, 80);
+        const result = await reconcileSingleEvcOrder(ref);
+        return res.status(result.httpStatus).json(result.payload);
+      } catch (err) {
+        console.error('Admin reconcile order error:', err);
+        return res.status(500).json({ success: false, message: 'Hubinta WaafiPay way fashilantay.' });
+      }
+    },
+  );
+
+  // Admin batch reconciliation for oldest pending EVC API orders (max 25 per run)
+  app.post(
+    '/api/admin/waafipay/reconcile-pending',
+    requireAdmin,
+    rateLimitMiddleware('admin-reconcile-batch', 10, 5 * 60 * 1000),
+    async (_req, res) => {
+      try {
+        const pendingOrders = await db.all<{ reference_id: string }>(
+          `SELECT reference_id
+           FROM payment_orders
+           WHERE payment_method = 'evc_api' AND status = 'PENDING_VERIFICATION'
+           ORDER BY created_at ASC
+           LIMIT 25`,
+        );
+
+        const results: Array<{
+          referenceId: string;
+          status: string;
+          changed: boolean;
+          message: string;
+        }> = [];
+        let approvedCount = 0;
+        let rejectedCount = 0;
+        let reversedCount = 0;
+        let unchangedCount = 0;
+
+        for (const row of pendingOrders) {
+          const single = await reconcileSingleEvcOrder(row.reference_id);
+          const status = String(single.payload.status || 'PENDING_VERIFICATION');
+          const changed = Boolean(single.payload.changed);
+          if (changed && status === 'APPROVED') approvedCount += 1;
+          else if (changed && status === 'REJECTED') rejectedCount += 1;
+          else if (changed && (status === 'REFUNDED' || status === 'REVERSED')) reversedCount += 1;
+          else unchangedCount += 1;
+          results.push({
+            referenceId: row.reference_id,
+            status,
+            changed,
+            message: String(single.payload.message || ''),
+          });
+        }
+
+        return res.json({
+          success: true,
+          checkedCount: pendingOrders.length,
+          approvedCount,
+          rejectedCount,
+          reversedCount,
+          unchangedCount,
+          results,
+          message:
+            pendingOrders.length === 0
+              ? 'Ma jiraan dalabyo EVC API ah oo Pending ah.'
+              : `${pendingOrders.length} dalab ayaa la hubiyey (${approvedCount} la fasaxay, ${rejectedCount} la diiday, ${reversedCount} la rogay, ${unchangedCount} weli Pending).`,
+        });
+      } catch (err) {
+        console.error('Admin batch reconcile error:', err);
+        return res.status(500).json({ success: false, message: 'Reconciliation-ka guud wuu fashilmay.' });
+      }
+    },
+  );
+
+  // Admin Refund / Reversal workflow (marks order REFUNDED/REVERSED & immediately revokes customer pass)
+  app.post(
+    '/api/admin/orders/:referenceId/refund',
+    requireAdmin,
+    rateLimitMiddleware('admin-refund', 20, 5 * 60 * 1000),
+    async (req, res) => {
+      try {
+        const ref = sanitizeText(req.params.referenceId, 80);
+        const modeRaw = sanitizeText(req.body?.mode, 20).toLowerCase();
+        const mode: 'refund' | 'reversal' = modeRaw === 'reversal' ? 'reversal' : 'refund';
+        const targetStatus: 'REFUNDED' | 'REVERSED' = mode === 'reversal' ? 'REVERSED' : 'REFUNDED';
+        const reason = sanitizeText(req.body?.reason, 220);
+        const executeGatewayReversal = req.body?.executeGatewayReversal === true;
+
+        if (!reason || reason.length < 3) {
+          return res.status(400).json({
+            success: false,
+            message: 'Fadlan qor sababta lacag-celinta ama dib-u-rogidda (ugu yaraan 3 xaraf).',
+          });
+        }
+
+        const existing = await db.get<PaymentOrderRow>(
+          'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+          [ref],
+        );
+        if (!existing) {
+          return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
+        }
+        if (existing.status !== 'APPROVED') {
+          return res.status(409).json({
+            success: false,
+            message: 'Lacag-celin / dib-u-rogid waxaa lagu samayn karaa dalab APPROVED ah oo keliya.',
+          });
+        }
+
+        let gatewayReversed = false;
+        let gatewayResponseCode = existing.gateway_response_code || null;
+        let gatewayErrorCode = existing.gateway_error_code || null;
+
+        if (executeGatewayReversal) {
+          if (existing.payment_method !== 'evc_api' || !String(existing.external_tx_id || '').trim()) {
+            return res.status(400).json({
+              success: false,
+              message: 'Dalabkan ma laha tixraac WaafiPay transactionId si toos loogu diro reversal.',
+            });
+          }
+          const evcConfig = resolveWaafiPayConfig(process.env);
+          if (!evcConfig.configured) {
+            return res.status(503).json({
+              success: false,
+              message: 'WaafiPay API si buuxda uguma diyaarsana server-ka.',
+            });
+          }
+          const revResult = await executeWaafiPayReversal({
+            config: evcConfig,
+            input: {
+              transactionId: existing.external_tx_id,
+              description: reason,
+              referenceId: existing.reference_id,
+            },
+            fetchImpl: options?.waafiPayFetchImpl,
+            envSource: process.env,
+          });
+          if (!revResult.ok) {
+            return res.status(502).json({
+              success: false,
+              outcome: revResult.outcome,
+              message: revResult.messageSo,
+            });
+          }
+          if (!revResult.confirmed) {
+            return res.status(502).json({
+              success: false,
+              confirmed: false,
+              responseCode: revResult.responseCode,
+              errorCode: revResult.errorCode,
+              message: revResult.safeReasonSo,
+            });
+          }
+          gatewayReversed = true;
+          gatewayResponseCode = revResult.responseCode || '2001';
+          gatewayErrorCode = revResult.errorCode || '0';
+        }
+
+        const now = new Date().toISOString();
+        let revokedPassCode = '';
+
+        await db.transaction(async (tx) => {
+          const fresh = await tx.get<PaymentOrderRow>(
+            'SELECT * FROM payment_orders WHERE reference_id = ? LIMIT 1',
+            [ref],
+          );
+          if (!fresh || fresh.status !== 'APPROVED') return;
+
+          await tx.run(
+            `UPDATE payment_orders
+             SET status = ?,
+                 gateway_state = ?,
+                 gateway_response_code = ?,
+                 gateway_error_code = ?,
+                 reconciled_at = ?,
+                 rejection_reason = ?,
+                 verified_by = 'Admin',
+                 updated_at = ?
+             WHERE reference_id = ?`,
+            [
+              targetStatus,
+              targetStatus,
+              gatewayResponseCode,
+              gatewayErrorCode,
+              now,
+              reason,
+              now,
+              ref,
+            ],
+          );
+
+          const existingPass = await tx.get<{ pass_code: string }>(
+            'SELECT pass_code FROM plan_passes WHERE order_reference_id = ? LIMIT 1',
+            [ref],
+          );
+          if (existingPass?.pass_code) {
+            revokedPassCode = existingPass.pass_code;
+          }
+        });
+
+        // Immediately disable the customer's pass QR token & all active sessions
+        if (revokedPassCode) {
+          await revokePassTokens(revokedPassCode);
+        }
+
+        const updated = await db.get('SELECT * FROM payment_orders WHERE reference_id = ?', [ref]);
+        return res.json({
+          success: true,
+          status: targetStatus,
+          gatewayReversed,
+          passRevoked: Boolean(revokedPassCode),
+          order: updated,
+          message:
+            targetStatus === 'REFUNDED'
+              ? 'Dalabka waxaa loo diiwaangeliyey lacag-celin (REFUNDED), furaha buugguna waa la joojiyey.'
+              : 'Dalabka waxaa loo diiwaangeliyey dib-u-rogid (REVERSED), furaha buugguna waa la joojiyey.',
+        });
+      } catch (err) {
+        console.error('Admin refund order error:', err);
+        return res.status(500).json({ success: false, message: 'Maareynta lacag-celinta way fashilantay.' });
+      }
+    },
+  );
+
   app.delete('/api/admin/orders/:referenceId', requireAdmin, async (req, res) => {
     try {
       const ref = sanitizeText(req.params.referenceId, 80);
-      const info = await db.run('DELETE FROM payment_orders WHERE reference_id = ?', [ref]);
-      if (Number(info.changes) === 0) {
+      const existing = await db.get<PaymentOrderRow>(
+        'SELECT status FROM payment_orders WHERE reference_id = ? LIMIT 1',
+        [ref],
+      );
+      if (!existing) {
         return res.status(404).json({ success: false, message: 'Dalabka lama helin.' });
       }
+      if (existing.status === 'APPROVED' || existing.status === 'REFUNDED' || existing.status === 'REVERSED') {
+        return res.status(409).json({
+          success: false,
+          message: 'Dalab la fasaxay ama lacag-celin lagu sameeyey lama tirtiri karo (ilaalinta xisaab-celinta).',
+        });
+      }
+      await db.run('DELETE FROM payment_orders WHERE reference_id = ?', [ref]);
       res.json({ success: true });
     } catch (err) {
       console.error('Admin delete order error:', err);

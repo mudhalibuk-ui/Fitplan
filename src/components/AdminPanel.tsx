@@ -35,9 +35,13 @@ interface PaymentOrder {
   customer_note: string;
   goal: string;
   external_tx_id: string;
-  status: 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
+  status: 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED' | 'REFUNDED' | 'REVERSED';
   rejection_reason: string;
   verified_by: string;
+  gateway_state?: string | null;
+  reconciled_at?: string | null;
+  webhook_event_id?: string | null;
+  issuer_transaction_id?: string | null;
   created_at: string;
   updated_at: string;
   pass_code?: string;
@@ -51,10 +55,25 @@ interface AdminStats {
   pendingCount: number;
   approvedCount: number;
   rejectedCount: number;
+  refundedCount?: number;
+  reversedCount?: number;
   totalRevenueUsd: number;
+  refundedRevenueUsd?: number;
+  netRevenueUsd?: number;
   manualRevenueUsd: number;
   evcApiRevenueUsd: number;
   totalVisitors?: number;
+}
+
+interface WaafiWebhookEventRow {
+  id: string;
+  event_id: string;
+  gateway_env: string | null;
+  reference_id: string | null;
+  event_type: string | null;
+  processing_status: string;
+  received_at: string;
+  processed_at: string | null;
 }
 
 interface AnalyticsSummary {
@@ -211,7 +230,7 @@ interface ReferralsSummary {
 }
 
 type AdminSection = 'orders' | 'analytics' | 'referrals' | 'customers' | 'support' | 'settings';
-type StatusFilter = 'ALL' | 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
+type StatusFilter = 'ALL' | 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED' | 'REFUNDED' | 'REVERSED';
 type MethodFilter = 'ALL' | 'manual' | 'evc_api';
 type VisitorFilter = 'ALL' | 'COMPLETED' | 'DROPPED' | 'PAID' | 'SUBMITTED_UNPAID';
 
@@ -281,6 +300,13 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   const [dataLoading, setDataLoading] = useState<boolean>(false);
   const [actionBusyRef, setActionBusyRef] = useState<string>('');
   const [rejectingRef, setRejectingRef] = useState<string>('');
+  const [refundingRef, setRefundingRef] = useState<string>('');
+  const [refundMode, setRefundMode] = useState<'refund' | 'reversal'>('refund');
+  const [refundReasonInput, setRefundReasonInput] = useState<string>('');
+  const [refundExecuteGateway, setRefundExecuteGateway] = useState<boolean>(false);
+  const [webhookEvents, setWebhookEvents] = useState<WaafiWebhookEventRow[]>([]);
+  const [webhookLoading, setWebhookLoading] = useState<boolean>(false);
+  const [reconcileBatchBusy, setReconcileBatchBusy] = useState<boolean>(false);
   const [rejectReasonInput, setRejectReasonInput] = useState<string>('');
   const [deletingRef, setDeletingRef] = useState<string>('');
   const [panelNotice, setPanelNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -593,6 +619,24 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
     }
   }, [setToken]);
 
+  const fetchWebhookEvents = useCallback(async (authToken: string) => {
+    setWebhookLoading(true);
+    try {
+      const res = await fetch('/api/admin/waafipay/webhooks', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.events)) {
+        setWebhookEvents(data.events);
+      }
+    } catch {
+      // Ignore transient refresh failure
+    } finally {
+      setWebhookLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (token && section === 'analytics') {
       fetchAnalytics(token);
@@ -602,8 +646,9 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
       fetchServiceRequests(token);
     } else if (token && section === 'settings') {
       fetchMigrationStatus(token);
+      fetchWebhookEvents(token);
     }
-  }, [token, section, fetchAnalytics, fetchReferrals, fetchServiceRequests, fetchMigrationStatus]);
+  }, [token, section, fetchAnalytics, fetchReferrals, fetchServiceRequests, fetchMigrationStatus, fetchWebhookEvents]);
 
   // Auto-refresh orders or analytics every 15 seconds while viewing dashboard
   useEffect(() => {
@@ -884,6 +929,94 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
       setRejectingRef('');
       setRejectReasonInput('');
       setPanelNotice({ type: 'success', text: `Dalabka ${referenceId} waa la calaamadeeyey in la diiday.` });
+      await fetchOverview(token);
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
+    } finally {
+      setActionBusyRef('');
+    }
+  }
+
+  async function handleReconcileOrder(referenceId: string) {
+    setActionBusyRef(referenceId);
+    setPanelNotice(null);
+    try {
+      const res = await fetch(`/api/admin/orders/${encodeURIComponent(referenceId)}/reconcile`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPanelNotice({ type: 'error', text: data.message || 'Hubinta WaafiPay way fashilantay.' });
+        return;
+      }
+      setPanelNotice({
+        type: data.changed ? 'success' : 'error',
+        text: data.message || `Xaaladda dalabka ${referenceId}: ${data.status}.`,
+      });
+      await fetchOverview(token);
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
+    } finally {
+      setActionBusyRef('');
+    }
+  }
+
+  async function handleReconcilePendingBatch() {
+    setReconcileBatchBusy(true);
+    setPanelNotice(null);
+    try {
+      const res = await fetch('/api/admin/waafipay/reconcile-pending', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPanelNotice({ type: 'error', text: data.message || 'Reconciliation-ka guud wuu fashilmay.' });
+        return;
+      }
+      setPanelNotice({ type: 'success', text: data.message || 'Dalabyada Pending waa la hubiyey.' });
+      await fetchOverview(token);
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
+    } finally {
+      setReconcileBatchBusy(false);
+    }
+  }
+
+  async function handleRefundOrder(referenceId: string) {
+    const cleanReason = refundReasonInput.trim();
+    if (cleanReason.length < 3) {
+      setPanelNotice({
+        type: 'error',
+        text: 'Fadlan qor sababta lacag-celinta ama dib-u-rogidda (ugu yaraan 3 xaraf).',
+      });
+      return;
+    }
+    setActionBusyRef(referenceId);
+    setPanelNotice(null);
+    try {
+      const res = await fetch(`/api/admin/orders/${encodeURIComponent(referenceId)}/refund`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          mode: refundMode,
+          reason: cleanReason,
+          executeGatewayReversal: refundExecuteGateway,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPanelNotice({ type: 'error', text: data.message || 'Maareynta lacag-celinta way fashilantay.' });
+        return;
+      }
+      setRefundingRef('');
+      setRefundReasonInput('');
+      setRefundExecuteGateway(false);
+      setPanelNotice({ type: 'success', text: data.message || `Dalabka ${referenceId} waa la cusboonaysiiyey.` });
       await fetchOverview(token);
     } catch {
       setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
@@ -1771,6 +1904,67 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                       </p>
                     </form>
                   )}
+
+                  {/* Admin-only WaafiPay Reconciliation & Recent Webhooks Panel */}
+                  <div className="mt-4 pt-4 border-t border-slate-700/70 space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <h3 className="text-sm font-bold text-[#F8FAFC]">Reconciliation &amp; Webhooks</h3>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Xalinta dalabyada EVC API ee Pending ah iyo hubinta fariimaha HMAC-la-xaqiijiyey ee WaafiPay.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleReconcilePendingBatch}
+                          disabled={reconcileBatchBusy}
+                          className="px-2.5 py-1 rounded-lg bg-[#10B981]/15 border border-[#10B981]/40 text-[11px] font-bold text-[#10B981] hover:bg-[#10B981]/25 disabled:opacity-50 transition"
+                        >
+                          {reconcileBatchBusy ? 'Waa la hubinayaa...' : 'Reconcile Pending EVC'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => fetchWebhookEvents(token)}
+                          disabled={webhookLoading}
+                          className="px-2.5 py-1 rounded-lg border border-slate-600 hover:border-slate-400 text-[11px] font-semibold text-slate-200 disabled:opacity-50 transition"
+                        >
+                          {webhookLoading ? '...' : 'Cusboonaysii'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {webhookEvents.length === 0 ? (
+                      <div className="text-[11px] text-slate-400 bg-[#0F1E2E] border border-slate-700/60 rounded-lg px-3 py-2">
+                        Weli fariin webhook ah lama diiwaangelin. (Hubi in <span className="font-mono text-slate-200">WAAFIPAY_WEBHOOK_SECRET</span> lagu daray server-ka.)
+                      </div>
+                    ) : (
+                      <div className="max-h-44 overflow-y-auto bg-[#0F1E2E] border border-slate-700/60 rounded-lg divide-y divide-slate-800 text-[11px]">
+                        {webhookEvents.slice(0, 12).map((ev) => (
+                          <div key={ev.id} className="px-3 py-2 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <span className="font-mono text-slate-200">{ev.reference_id || 'N/A'}</span>
+                              <span className="text-slate-500 mx-1.5">·</span>
+                              <span className="text-slate-400">{ev.event_type || 'CALLBACK'}</span>
+                            </div>
+                            <span
+                              className={`font-semibold shrink-0 ${
+                                ev.processing_status.includes('APPROVED')
+                                  ? 'text-[#10B981]'
+                                  : ev.processing_status.includes('REFUND') || ev.processing_status.includes('REVERS')
+                                    ? 'text-purple-300'
+                                    : ev.processing_status.includes('REJECTED') || ev.processing_status === 'FAILED'
+                                      ? 'text-red-400'
+                                      : 'text-slate-300'
+                              }`}
+                            >
+                              {ev.processing_status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
 
                   {/* Admin-only WaafiPay MySQL Database Migration Panel */}
                   <div className="mt-4 pt-4 border-t border-slate-700/70 space-y-3">
@@ -2846,6 +3040,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                         ['PENDING_VERIFICATION', 'Sugaya Xaqiijin'],
                         ['APPROVED', 'La Fasaxay'],
                         ['REJECTED', 'La Diiday'],
+                        ['REFUNDED', 'Lacag la Celiyey'],
+                        ['REVERSED', 'Dib loo Rogay'],
                       ] as Array<[StatusFilter, string]>
                     ).map(([key, label]) => (
                       <button
@@ -2926,6 +3122,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                       {displayedOrders.map((order) => {
                         const isBusy = actionBusyRef === order.reference_id;
                         const isRejectOpen = rejectingRef === order.reference_id;
+                        const isRefundOpen = refundingRef === order.reference_id;
                         const isDeleteConfirm = deletingRef === order.reference_id;
 
                         return (
@@ -2982,6 +3179,17 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                                       </div>
                                     )}
                                   </div>
+                                ) : order.status === 'REFUNDED' || order.status === 'REVERSED' ? (
+                                  <div>
+                                    <span className="text-xs font-bold text-purple-300">
+                                      {order.status === 'REFUNDED' ? 'Lacag la Celiyey' : 'Dib loo Rogay'}
+                                    </span>
+                                    {order.rejection_reason && (
+                                      <div className="text-[11px] text-slate-400 max-w-[180px] truncate mt-0.5">
+                                        {order.rejection_reason}
+                                      </div>
+                                    )}
+                                  </div>
                                 ) : order.status === 'REJECTED' ? (
                                   <div>
                                     <span className="text-xs font-bold text-red-400">La Diiday</span>
@@ -2992,7 +3200,14 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                                     )}
                                   </div>
                                 ) : (
-                                  <span className="text-xs font-bold text-[#F59E0B]">Sugaya Xaqiijin</span>
+                                  <div>
+                                    <span className="text-xs font-bold text-[#F59E0B]">Sugaya Xaqiijin</span>
+                                    {order.gateway_state && (
+                                      <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                                        {order.gateway_state}
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
                               </td>
 
@@ -3005,24 +3220,56 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                                   >
                                     360 / Taariikh
                                   </button>
-                                  {order.status !== 'APPROVED' && (
+
+                                  {order.status === 'PENDING_VERIFICATION' && order.payment_method === 'evc_api' && (
                                     <button
                                       type="button"
                                       disabled={isBusy}
-                                      onClick={() => handleApproveOrder(order.reference_id)}
-                                      className="px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] font-bold text-xs inline-flex items-center gap-1 transition disabled:opacity-50 whitespace-nowrap shrink-0"
+                                      onClick={() => handleReconcileOrder(order.reference_id)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-sky-500/50 bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 font-semibold text-xs transition disabled:opacity-50 whitespace-nowrap shrink-0"
                                     >
-                                      <Check className="w-3.5 h-3.5" />
-                                      <span>Xaqiiji &amp; Fasax</span>
+                                      Hubi Xaaladda
                                     </button>
                                   )}
 
-                                  {order.status !== 'REJECTED' && (
+                                  {order.status !== 'APPROVED' &&
+                                    order.status !== 'REFUNDED' &&
+                                    order.status !== 'REVERSED' && (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => handleApproveOrder(order.reference_id)}
+                                        className="px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] font-bold text-xs inline-flex items-center gap-1 transition disabled:opacity-50 whitespace-nowrap shrink-0"
+                                      >
+                                        <Check className="w-3.5 h-3.5" />
+                                        <span>Xaqiiji &amp; Fasax</span>
+                                      </button>
+                                    )}
+
+                                  {order.status === 'APPROVED' && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => {
+                                        setRefundingRef(isRefundOpen ? '' : order.reference_id);
+                                        setRejectingRef('');
+                                        setRefundMode('refund');
+                                        setRefundReasonInput('');
+                                        setRefundExecuteGateway(false);
+                                      }}
+                                      className="px-2.5 py-1.5 rounded-lg border border-purple-500/50 hover:border-purple-400 text-purple-200 hover:bg-purple-500/15 font-semibold text-xs transition whitespace-nowrap shrink-0"
+                                    >
+                                      Lacag-Celin
+                                    </button>
+                                  )}
+
+                                  {order.status === 'PENDING_VERIFICATION' && (
                                     <button
                                       type="button"
                                       disabled={isBusy}
                                       onClick={() => {
                                         setRejectingRef(isRejectOpen ? '' : order.reference_id);
+                                        setRefundingRef('');
                                         setRejectReasonInput('');
                                       }}
                                       className="px-2.5 py-1.5 rounded-lg border border-slate-700 hover:border-red-400 text-slate-300 hover:text-red-300 font-semibold text-xs transition whitespace-nowrap shrink-0"
@@ -3031,26 +3278,29 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                                     </button>
                                   )}
 
-                                  {isDeleteConfirm ? (
-                                    <button
-                                      type="button"
-                                      disabled={isBusy}
-                                      onClick={() => handleDeleteOrder(order.reference_id)}
-                                      className="px-2.5 py-1.5 rounded-lg bg-red-500/20 border border-red-500/50 text-red-300 font-bold text-xs transition whitespace-nowrap shrink-0"
-                                    >
-                                      Tirtir?
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      disabled={isBusy}
-                                      onClick={() => setDeletingRef(order.reference_id)}
-                                      title="Tirtir dalabka"
-                                      className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 transition shrink-0"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
+                                  {order.status !== 'APPROVED' &&
+                                    order.status !== 'REFUNDED' &&
+                                    order.status !== 'REVERSED' &&
+                                    (isDeleteConfirm ? (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => handleDeleteOrder(order.reference_id)}
+                                        className="px-2.5 py-1.5 rounded-lg bg-red-500/20 border border-red-500/50 text-red-300 font-bold text-xs transition whitespace-nowrap shrink-0"
+                                      >
+                                        Tirtir?
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => setDeletingRef(order.reference_id)}
+                                        title="Tirtir dalabka"
+                                        className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 transition shrink-0"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    ))}
                                 </div>
                               </td>
                             </tr>
@@ -3083,6 +3333,61 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                                         Ka Noqo
                                       </button>
                                     </div>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+
+                            {isRefundOpen && (
+                              <tr className="bg-[#0F1E2E]/85">
+                                <td colSpan={7} className="px-4 py-3">
+                                  <div className="flex flex-col gap-2.5">
+                                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                                      <select
+                                        value={refundMode}
+                                        onChange={(e) => setRefundMode(e.target.value as 'refund' | 'reversal')}
+                                        aria-label="Nooca lacag-celinta"
+                                        className="bg-[#152639] border border-slate-700 rounded-lg px-3 py-2 text-xs text-[#F8FAFC] outline-none"
+                                      >
+                                        <option value="refund">Lacag-Celin (REFUNDED)</option>
+                                        <option value="reversal">Dib-u-Rogid (REVERSED)</option>
+                                      </select>
+                                      <input
+                                        type="text"
+                                        value={refundReasonInput}
+                                        onChange={(e) => setRefundReasonInput(e.target.value)}
+                                        placeholder="Qor sababta lacag-celinta ama dib-u-rogidda..."
+                                        className="flex-1 bg-[#152639] border border-slate-700 focus:border-purple-400 rounded-lg px-3 py-2 text-xs text-[#F8FAFC] outline-none"
+                                      />
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() => handleRefundOrder(order.reference_id)}
+                                          className="px-3.5 py-2 rounded-lg bg-purple-500/20 border border-purple-500/50 text-purple-200 font-bold text-xs whitespace-nowrap"
+                                        >
+                                          Xaqiiji &amp; Jooji Furaha
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setRefundingRef('')}
+                                          className="px-3 py-2 rounded-lg border border-slate-700 text-slate-400 text-xs font-semibold whitespace-nowrap"
+                                        >
+                                          Ka Noqo
+                                        </button>
+                                      </div>
+                                    </div>
+                                    {order.payment_method === 'evc_api' && order.external_tx_id && (
+                                      <label className="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                                        <input
+                                          type="checkbox"
+                                          checked={refundExecuteGateway}
+                                          onChange={(e) => setRefundExecuteGateway(e.target.checked)}
+                                          className="rounded border-slate-600"
+                                        />
+                                        <span>Sidoo kale u dir WaafiPay API_REVERSAL (tixraac: {order.external_tx_id})</span>
+                                      </label>
+                                    )}
                                   </div>
                                 </td>
                               </tr>

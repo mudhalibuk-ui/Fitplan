@@ -1960,3 +1960,19 @@ export async function insertPaymentWebhookEventIfAbsent(
   return { inserted: Number(result.changes) > 0 };
 }
 
+/**
+ * Updates the processing status and completion timestamp of a recorded webhook event.
+ */
+export async function updatePaymentWebhookEventStatus(
+  runner: DbRunner,
+  eventId: string,
+  processingStatus: string,
+  processedAt: string = new Date().toISOString(),
+): Promise<void> {
+  await runner.run(
+    `UPDATE ${WAAFIPAY_WEBHOOK_EVENTS_TABLE}
+     SET processing_status = ?, processed_at = ?
+     WHERE event_id = ?`,
+    [processingStatus, processedAt, eventId],
+  );
+}

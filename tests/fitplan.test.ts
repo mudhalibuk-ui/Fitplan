@@ -6391,3 +6391,410 @@ describe('Admin-Only Automated WaafiPay MySQL Migration', () => {
   });
 });
 
+describe('Suite 17: WaafiPay Webhooks, Reconciliation, Activation Safeguards & Refund/Reversal', () => {
+  async function withPaymentReliabilityServer<T>(
+    options: {
+      envExtra?: Record<string, string | undefined>;
+      waafiPayFetchImpl?: typeof globalThis.fetch;
+    },
+    run: (ctx: { baseUrl: string; adminToken: string; db: import('../db').FitPlanDb }) => Promise<T>,
+  ): Promise<T> {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fitplan-pay-rel-'));
+    const savedEnv: Record<string, string | undefined> = {};
+    const envKeys = [
+      'WAAFIPAY_ENV',
+      'WAAFIPAY_MERCHANT_UID',
+      'WAAFIPAY_API_USER_ID',
+      'WAAFIPAY_API_KEY',
+      'WAAFIPAY_WEBHOOK_SECRET',
+      'WAAFIPAY_WEBHOOK_MAX_SKEW_SEC',
+      'WAAFIPAY_TEST_ONLY',
+      'WAAFIPAY_TEST_PHONE',
+      'DB_HOST',
+      'DB_NAME',
+      'DB_USER',
+      'DB_PASSWORD',
+      ...(options.envExtra ? Object.keys(options.envExtra) : []),
+    ];
+    for (const k of envKeys) {
+      savedEnv[k] = process.env[k];
+      delete process.env[k];
+    }
+    if (options.envExtra) {
+      for (const [k, v] of Object.entries(options.envExtra)) {
+        if (v !== undefined) process.env[k] = v;
+      }
+    }
+
+    const { createFitPlanApp } = await import('../server');
+    const { runWaafiPayDatabaseMigration } = await import('../db');
+    const { app, db } = await createFitPlanApp({
+      dataDir: tmpDir,
+      disableExternalAi: true,
+      tokenSecret: 'test-token-secret-suite17-reliability-32bytes',
+      waafiPayFetchImpl: options.waafiPayFetchImpl,
+    });
+    await runWaafiPayDatabaseMigration(db, { authorized: true, dryRun: false });
+    const server = await new Promise<import('node:http').Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const addr = server.address() as import('node:net').AddressInfo;
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const setupRes = await fetch(`${baseUrl}/api/admin/setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: 'FitPlanTest!17' }),
+      });
+      const setupJson = await setupRes.json();
+      assert.ok(setupJson.token, 'Expected admin token from setup');
+      return await run({ baseUrl, adminToken: setupJson.token, db });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  }
+
+  function signPayload(secret: string, bodyStr: string): string {
+    return crypto.createHmac('sha256', secret).update(Buffer.from(bodyStr, 'utf8')).digest('hex');
+  }
+
+  it('verifies webhook HMAC, deduplicates replays, enforces amount integrity, and revokes pass on refund webhook', async () => {
+    const WEBHOOK_SECRET = 'suite17-webhook-secret-0123456789abcdef';
+    await withPaymentReliabilityServer(
+      {
+        envExtra: {
+          WAAFIPAY_ENV: 'sandbox',
+          WAAFIPAY_MERCHANT_UID: 'M_S17',
+          WAAFIPAY_API_USER_ID: 'U_S17',
+          WAAFIPAY_API_KEY: 'K_S17_SECRET',
+          WAAFIPAY_WEBHOOK_SECRET: WEBHOOK_SECRET,
+        },
+      },
+      async ({ baseUrl, adminToken, db }) => {
+        // Seed two pending evc_api orders
+        const now = new Date().toISOString();
+        await db.run(
+          `INSERT INTO payment_orders (
+             id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+             sender_phone, receiver_number, customer_note, goal, external_tx_id,
+             status, rejection_reason, verified_by, gateway_env, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            'ord_s17_1',
+            'EVC-1M-S17OK',
+            '1m',
+            5,
+            'evc_api',
+            'Ahmed Test',
+            '252615111222',
+            '0615000101',
+            '',
+            'loss',
+            '',
+            'PENDING_VERIFICATION',
+            '',
+            '',
+            'sandbox',
+            now,
+            now,
+          ],
+        );
+
+        // 1. Invalid HMAC rejected with 401
+        const badBody = JSON.stringify({ eventId: 'evt_bad', params: { state: 'APPROVED', referenceId: 'EVC-1M-S17OK', transactionId: 'TX1', txAmount: 5, currency: 'USD' } });
+        const badRes = await fetch(`${baseUrl}/api/payments/waafipay/webhook`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-waafipay-signature': 'deadbeef'.repeat(8) },
+          body: badBody,
+        });
+        assert.equal(badRes.status, 401);
+
+        // 2. Underpaid APPROVED webhook rejected safely (no pass issued)
+        const mismatchBody = JSON.stringify({
+          eventId: 'evt_amt_bad',
+          responseCode: '2001',
+          errorCode: '0',
+          env: 'sandbox',
+          params: { state: 'APPROVED', referenceId: 'EVC-1M-S17OK', transactionId: 'TX-BAD', txAmount: '1.00', currency: 'USD' },
+        });
+        const mismatchRes = await fetch(`${baseUrl}/api/payments/waafipay/webhook`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-waafipay-signature': signPayload(WEBHOOK_SECRET, mismatchBody) },
+          body: mismatchBody,
+        });
+        assert.equal(mismatchRes.status, 200);
+        assert.equal((await mismatchRes.json()).status, 'REJECTED_AMOUNT_MISMATCH');
+        assert.equal(await db.get('SELECT * FROM plan_passes WHERE order_reference_id = ?', ['EVC-1M-S17OK']), undefined);
+
+        // 3. Valid APPROVED webhook activates order and pass
+        const approveBody = JSON.stringify({
+          eventId: 'evt_ok_1',
+          responseCode: '2001',
+          errorCode: '0',
+          env: 'sandbox',
+          params: { state: 'APPROVED', referenceId: 'EVC-1M-S17OK', transactionId: 'TX-OK-1', txAmount: '5.00', currency: 'USD' },
+        });
+        const approveRes = await fetch(`${baseUrl}/api/payments/waafipay/webhook`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-waafipay-signature': signPayload(WEBHOOK_SECRET, approveBody) },
+          body: approveBody,
+        });
+        assert.equal(approveRes.status, 200);
+        assert.equal((await approveRes.json()).status, 'PROCESSED_APPROVED');
+
+        const passAfterApprove = await db.get<{ pass_code: string }>(
+          'SELECT pass_code FROM plan_passes WHERE order_reference_id = ?',
+          ['EVC-1M-S17OK'],
+        );
+        assert.ok(passAfterApprove?.pass_code, 'Pass should be created on valid webhook approval');
+
+        // 4. Duplicate webhook replay returns duplicate:true without creating a second pass
+        const replayRes = await fetch(`${baseUrl}/api/payments/waafipay/webhook`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-waafipay-signature': signPayload(WEBHOOK_SECRET, approveBody) },
+          body: approveBody,
+        });
+        assert.equal(replayRes.status, 200);
+        assert.equal((await replayRes.json()).duplicate, true);
+
+        // 5. Declined webhook never downgrades already-APPROVED order
+        const declinedBody = JSON.stringify({
+          eventId: 'evt_decl_after_ok',
+          env: 'sandbox',
+          params: { state: 'DECLINED', referenceId: 'EVC-1M-S17OK' },
+        });
+        const declRes = await fetch(`${baseUrl}/api/payments/waafipay/webhook`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-waafipay-signature': signPayload(WEBHOOK_SECRET, declinedBody) },
+          body: declinedBody,
+        });
+        assert.equal(declRes.status, 200);
+        assert.equal((await declRes.json()).status, 'IGNORED_NO_DOWNGRADE');
+
+        // 6. REVERSED webhook transitions order to REVERSED and immediately revokes pass token
+        const revBody = JSON.stringify({
+          eventId: 'evt_rev_1',
+          env: 'sandbox',
+          params: { state: 'REVERSED', referenceId: 'EVC-1M-S17OK', transactionId: 'TX-OK-1' },
+        });
+        const revRes = await fetch(`${baseUrl}/api/payments/waafipay/webhook`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-waafipay-signature': signPayload(WEBHOOK_SECRET, revBody) },
+          body: revBody,
+        });
+        assert.equal(revRes.status, 200);
+        assert.equal((await revRes.json()).status, 'PROCESSED_REVERSED');
+
+        const revOrder = await db.get<{ status: string }>('SELECT status FROM payment_orders WHERE reference_id = ?', ['EVC-1M-S17OK']);
+        assert.equal(revOrder?.status, 'REVERSED');
+
+        const revokedFlag = await db.get<{ value: string }>(
+          'SELECT `value` FROM app_settings WHERE `key` = ?',
+          [`pass_token_revoked:${passAfterApprove!.pass_code.toUpperCase()}`],
+        );
+        assert.equal(revokedFlag?.value, '1');
+
+        // 7. Re-approving REVERSED order via Admin /approve is blocked with 409
+        const reApproveRes = await fetch(`${baseUrl}/api/admin/orders/EVC-1M-S17OK/approve`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+        assert.equal(reApproveRes.status, 409);
+
+        // 8. Admin webhook list returns redacted history
+        const whListRes = await fetch(`${baseUrl}/api/admin/waafipay/webhooks`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+        assert.equal(whListRes.status, 200);
+        const whListJson = await whListRes.json();
+        assert.ok(Array.isArray(whListJson.events) && whListJson.events.length >= 4);
+      },
+    );
+  });
+
+  it('reconciles pending EVC orders, enforces activation safeguards, and handles admin refund/reversal', async () => {
+    let fetchCalls = 0;
+    const mockFetch: typeof globalThis.fetch = async (_url, init) => {
+      fetchCalls += 1;
+      const body = JSON.parse(String(init?.body || '{}'));
+      if (body.serviceName === 'API_GET_TRANSACTION_INFO') {
+        if (body.serviceParams?.referenceId === 'EVC-1M-REC1') {
+          return new Response(
+            JSON.stringify({
+              responseCode: '2001',
+              errorCode: '0',
+              params: {
+                state: 'APPROVED',
+                referenceId: 'EVC-1M-REC1',
+                transactionId: 'TX-REC-1',
+                txAmount: '5.00',
+                currency: 'USD',
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ responseCode: '2001', errorCode: '0', params: { state: 'PENDING' } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (body.serviceName === 'API_REVERSAL') {
+        return new Response(
+          JSON.stringify({
+            responseCode: '2001',
+            errorCode: '0',
+            params: { state: 'REVERSED', transactionId: body.serviceParams?.transactionId },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 400 });
+    };
+
+    await withPaymentReliabilityServer(
+      {
+        envExtra: {
+          WAAFIPAY_ENV: 'sandbox',
+          WAAFIPAY_MERCHANT_UID: 'M_S17',
+          WAAFIPAY_API_USER_ID: 'U_S17',
+          WAAFIPAY_API_KEY: 'K_S17_SECRET',
+        },
+        waafiPayFetchImpl: mockFetch,
+      },
+      async ({ baseUrl, adminToken, db }) => {
+        const now = new Date().toISOString();
+        await db.run(
+          `INSERT INTO payment_orders (
+             id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+             sender_phone, receiver_number, customer_note, goal, external_tx_id,
+             status, rejection_reason, verified_by, gateway_env, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            'ord_rec_1',
+            'EVC-1M-REC1',
+            '1m',
+            5,
+            'evc_api',
+            'Halima Test',
+            '252615222333',
+            '0615000101',
+            '',
+            'gain',
+            '',
+            'PENDING_VERIFICATION',
+            '',
+            '',
+            'sandbox',
+            now,
+            now,
+          ],
+        );
+        // Tampered amount order (should be blocked from admin approve!)
+        await db.run(
+          `INSERT INTO payment_orders (
+             id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+             sender_phone, receiver_number, customer_note, goal, external_tx_id,
+             status, rejection_reason, verified_by, gateway_env, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            'ord_tamper_1',
+            'MAN-3M-BADAMT',
+            '3m',
+            1, // Canonical 3m price is $10
+            'manual',
+            'Tamper Test',
+            '0615999000',
+            '0615000101',
+            '',
+            'loss',
+            '',
+            'PENDING_VERIFICATION',
+            '',
+            '',
+            null,
+            now,
+            now,
+          ],
+        );
+
+        // Unauthorized reconciliation denied
+        assert.equal(
+          (await fetch(`${baseUrl}/api/admin/orders/EVC-1M-REC1/reconcile`, { method: 'POST' })).status,
+          401,
+        );
+
+        // Tampered amount order blocked from approval (409)
+        const tamperRes = await fetch(`${baseUrl}/api/admin/orders/MAN-3M-BADAMT/approve`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+        assert.equal(tamperRes.status, 409);
+
+        // Reconcile pending EVC order approves it & creates pass
+        const recRes = await fetch(`${baseUrl}/api/admin/orders/EVC-1M-REC1/reconcile`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+        assert.equal(recRes.status, 200);
+        const recJson = await recRes.json();
+        assert.equal(recJson.status, 'APPROVED');
+        assert.ok(recJson.passCode);
+
+        // Direct reject & delete on APPROVED order are blocked (409)
+        assert.equal(
+          (
+            await fetch(`${baseUrl}/api/admin/orders/EVC-1M-REC1/reject`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+              body: JSON.stringify({ reason: 'test' }),
+            })
+          ).status,
+          409,
+        );
+        assert.equal(
+          (
+            await fetch(`${baseUrl}/api/admin/orders/EVC-1M-REC1`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${adminToken}` },
+            })
+          ).status,
+          409,
+        );
+
+        // Admin reversal with gateway API_REVERSAL marks order REVERSED & revokes pass
+        const refundRes = await fetch(`${baseUrl}/api/admin/orders/EVC-1M-REC1/refund`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({
+            mode: 'reversal',
+            reason: 'Customer requested reversal',
+            executeGatewayReversal: true,
+          }),
+        });
+        assert.equal(refundRes.status, 200);
+        const refundJson = await refundRes.json();
+        assert.equal(refundJson.status, 'REVERSED');
+        assert.equal(refundJson.gatewayReversed, true);
+        assert.equal(refundJson.passRevoked, true);
+
+        // Admin overview reports accurate net vs refunded revenue
+        const ovRes = await fetch(`${baseUrl}/api/admin/overview`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+        const ovJson = await ovRes.json();
+        assert.equal(ovJson.stats.reversedCount, 1);
+        assert.equal(ovJson.stats.refundedRevenueUsd, 5);
+        assert.equal(ovJson.stats.netRevenueUsd, 0);
+        assert.ok(fetchCalls >= 2);
+      },
+    );
+  });
+});
+

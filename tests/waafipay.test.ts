@@ -1,12 +1,16 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 
 import {
   WAAFIPAY_ENDPOINTS,
   DEFAULT_WAAFIPAY_TIMEOUT_MS,
   buildApiPurchaseRequest,
+  classifyWaafiPayWebhookEvent,
   describeWaafiPayConfig,
   executeWaafiPayPurchase,
+  executeWaafiPayReversal,
+  executeWaafiPayTransactionInquiry,
   formatUsdAmount,
   isSafeWaafiPayEndpoint,
   maskPhoneForAudit,
@@ -14,7 +18,9 @@ import {
   redactObjectForAudit,
   redactWaafiPaySecrets,
   resolveWaafiPayConfig,
+  resolveWaafiPayWebhookSecret,
   validateWaafiPayPurchaseResponse,
+  verifyWaafiPayWebhookSignature,
   type WaafiPayConfigValid,
 } from '../server/waafipay';
 
@@ -516,6 +522,164 @@ describe('WaafiPay Client Module (Step 1 — Isolated)', () => {
       assert.equal(badJsonResult.ok, false);
       if (!badJsonResult.ok) {
         assert.equal(badJsonResult.outcome, 'INVALID_JSON');
+      }
+    });
+  });
+
+  describe('webhook HMAC-SHA256 verification, inquiry, and reversal helpers', () => {
+    const WEBHOOK_SECRET = 'test-webhook-hmac-secret-9988776655';
+
+    it('fails closed on missing or weak webhook secret', () => {
+      assert.equal(resolveWaafiPayWebhookSecret({}).configured, false);
+      assert.equal(resolveWaafiPayWebhookSecret({ WAAFIPAY_WEBHOOK_SECRET: 'short' }).configured, false);
+      const valid = resolveWaafiPayWebhookSecret({ WAAFIPAY_WEBHOOK_SECRET: WEBHOOK_SECRET });
+      assert.equal(valid.configured, true);
+    });
+
+    it('verifies HMAC-SHA256 over raw body, rejects tampered bodies and expired timestamps', () => {
+      const rawBody = Buffer.from(JSON.stringify({ referenceId: 'EVC-1M-TEST', state: 'APPROVED' }), 'utf8');
+      const nowMs = 1_760_000_000_000;
+      const nowSec = Math.floor(nowMs / 1000);
+      const goodSig = crypto.createHmac('sha256', WEBHOOK_SECRET).update(rawBody).digest('hex');
+
+      assert.equal(
+        verifyWaafiPayWebhookSignature({
+          rawBody,
+          signatureHeader: `sha256=${goodSig}`,
+          timestampHeader: String(nowSec),
+          secret: WEBHOOK_SECRET,
+          nowMs,
+        }).valid,
+        true,
+      );
+
+      // Timestamp-prefixed HMAC (`${timestamp}.${rawBody}`)
+      const tsSig = crypto
+        .createHmac('sha256', WEBHOOK_SECRET)
+        .update(Buffer.concat([Buffer.from(`${nowSec}.`, 'utf8'), rawBody]))
+        .digest('hex');
+      assert.equal(
+        verifyWaafiPayWebhookSignature({
+          rawBody,
+          signatureHeader: tsSig,
+          timestampHeader: String(nowSec),
+          secret: WEBHOOK_SECRET,
+          nowMs,
+        }).valid,
+        true,
+      );
+
+      // Tampered body rejected
+      const tamperedBody = Buffer.from(JSON.stringify({ referenceId: 'EVC-1M-TEST', state: 'APPROVED', extra: 1 }), 'utf8');
+      assert.equal(
+        verifyWaafiPayWebhookSignature({
+          rawBody: tamperedBody,
+          signatureHeader: goodSig,
+          secret: WEBHOOK_SECRET,
+          nowMs,
+        }).valid,
+        false,
+      );
+
+      // Expired timestamp rejected
+      const expired = verifyWaafiPayWebhookSignature({
+        rawBody,
+        signatureHeader: goodSig,
+        timestampHeader: String(nowSec - 600),
+        secret: WEBHOOK_SECRET,
+        maxSkewSec: 300,
+        nowMs,
+      });
+      assert.equal(expired.valid, false);
+      if (!expired.valid) assert.equal(expired.reasonCode, 'timestamp_expired');
+    });
+
+    it('classifies webhook events safely and requires transactionId for APPROVED', () => {
+      const approved = {
+        responseCode: '2001',
+        errorCode: '0',
+        params: {
+          state: 'APPROVED',
+          referenceId: 'EVC-1M-OK',
+          transactionId: 'TX-9001',
+          txAmount: '5.00',
+          currency: 'USD',
+        },
+      };
+      assert.equal(classifyWaafiPayWebhookEvent(approved, JSON.stringify(approved)).classification, 'APPROVED');
+
+      const missingTx = {
+        responseCode: '2001',
+        errorCode: '0',
+        params: { state: 'APPROVED', referenceId: 'EVC-1M-BAD', txAmount: '5.00', currency: 'USD' },
+      };
+      assert.equal(classifyWaafiPayWebhookEvent(missingTx, JSON.stringify(missingTx)).classification, 'MALFORMED');
+
+      const reversed = { eventType: 'PAYMENT_REVERSAL', params: { state: 'REVERSED', referenceId: 'EVC-1M-REV' } };
+      assert.equal(classifyWaafiPayWebhookEvent(reversed, JSON.stringify(reversed)).classification, 'REVERSED');
+    });
+
+    it('executes mocked transaction inquiry and reversal with strict response checks', async () => {
+      const cfg = resolveWaafiPayConfig(TEST_SANDBOX_ENV) as WaafiPayConfigValid;
+      const inquiryOk = await executeWaafiPayTransactionInquiry({
+        config: cfg,
+        input: { referenceId: 'EVC-1M-INQ1', expectedAmountUsd: 5 },
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              responseCode: '2001',
+              errorCode: '0',
+              params: {
+                state: 'APPROVED',
+                referenceId: 'EVC-1M-INQ1',
+                transactionId: 'TX-INQ-1',
+                txAmount: '5.00',
+                currency: 'USD',
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      });
+      assert.equal(inquiryOk.ok, true);
+      if (inquiryOk.ok) {
+        assert.equal(inquiryOk.isApproved, true);
+        assert.equal(inquiryOk.status, 'APPROVED');
+      }
+
+      const revOk = await executeWaafiPayReversal({
+        config: cfg,
+        input: { transactionId: 'TX-INQ-1', description: 'Customer duplicate payment' },
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              responseCode: '2001',
+              errorCode: '0',
+              params: { state: 'REVERSED', transactionId: 'TX-INQ-1' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      });
+      assert.equal(revOk.ok, true);
+      if (revOk.ok) {
+        assert.equal(revOk.confirmed, true);
+      }
+
+      const revUnconfirmed = await executeWaafiPayReversal({
+        config: cfg,
+        input: { transactionId: 'TX-INQ-1', description: 'Test failure' },
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              responseCode: '2001',
+              errorCode: '5001',
+              params: { state: 'FAILED' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      });
+      assert.equal(revUnconfirmed.ok, true);
+      if (revUnconfirmed.ok) {
+        assert.equal(revUnconfirmed.confirmed, false);
       }
     });
   });
