@@ -428,6 +428,47 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ai_conversations (
+      id VARCHAR(100) PRIMARY KEY,
+      channel VARCHAR(24) NOT NULL,
+      external_user_hash VARCHAR(128) NOT NULL,
+      customer_phone_masked VARCHAR(40) NOT NULL DEFAULT '',
+      pass_code VARCHAR(80) NOT NULL DEFAULT '',
+      order_reference_id VARCHAR(100) NOT NULL DEFAULT '',
+      language VARCHAR(8) NOT NULL DEFAULT 'so',
+      active_specialist VARCHAR(32) NOT NULL DEFAULT 'support',
+      handoff_status VARCHAR(32) NOT NULL DEFAULT 'AI_ACTIVE',
+      handoff_reason VARCHAR(512) NOT NULL DEFAULT '',
+      service_request_id VARCHAR(100) NOT NULL DEFAULT '',
+      last_message_at VARCHAR(64) NOT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL,
+      UNIQUE KEY uniq_ai_conv_channel_user (channel, external_user_hash),
+      INDEX idx_ai_conv_status (handoff_status),
+      INDEX idx_ai_conv_last_msg (last_message_at),
+      INDEX idx_ai_conv_pass (pass_code)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ai_messages (
+      id VARCHAR(100) PRIMARY KEY,
+      conversation_id VARCHAR(100) NOT NULL,
+      direction VARCHAR(16) NOT NULL,
+      sender_role VARCHAR(16) NOT NULL,
+      specialist VARCHAR(32) NOT NULL DEFAULT '',
+      language VARCHAR(8) NOT NULL DEFAULT 'so',
+      body TEXT NOT NULL,
+      external_message_id VARCHAR(160) NULL,
+      grounded_sources_json TEXT NULL,
+      handoff_triggered TINYINT NOT NULL DEFAULT 0,
+      created_at VARCHAR(64) NOT NULL,
+      UNIQUE KEY uniq_ai_msg_ext_id (external_message_id),
+      INDEX idx_ai_msg_conv_created (conversation_id, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   const [cols] = await pool.query<RowDataPacket[]>(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_orders' AND COLUMN_NAME = 'profile_snapshot'`
   );
@@ -679,6 +720,44 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
 
     CREATE INDEX IF NOT EXISTS idx_workout_logs_pass ON workout_logs(pass_code);
     CREATE INDEX IF NOT EXISTS idx_workout_logs_pass_day ON workout_logs(pass_code, day_num);
+
+    CREATE TABLE IF NOT EXISTS ai_conversations (
+      id TEXT PRIMARY KEY,
+      channel TEXT NOT NULL,
+      external_user_hash TEXT NOT NULL,
+      customer_phone_masked TEXT NOT NULL DEFAULT '',
+      pass_code TEXT NOT NULL DEFAULT '',
+      order_reference_id TEXT NOT NULL DEFAULT '',
+      language TEXT NOT NULL DEFAULT 'so',
+      active_specialist TEXT NOT NULL DEFAULT 'support',
+      handoff_status TEXT NOT NULL DEFAULT 'AI_ACTIVE',
+      handoff_reason TEXT NOT NULL DEFAULT '',
+      service_request_id TEXT NOT NULL DEFAULT '',
+      last_message_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(channel, external_user_hash)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ai_conv_status ON ai_conversations(handoff_status);
+    CREATE INDEX IF NOT EXISTS idx_ai_conv_last_msg ON ai_conversations(last_message_at);
+    CREATE INDEX IF NOT EXISTS idx_ai_conv_pass ON ai_conversations(pass_code);
+
+    CREATE TABLE IF NOT EXISTS ai_messages (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL,
+      direction TEXT NOT NULL,
+      sender_role TEXT NOT NULL,
+      specialist TEXT NOT NULL DEFAULT '',
+      language TEXT NOT NULL DEFAULT 'so',
+      body TEXT NOT NULL,
+      external_message_id TEXT UNIQUE,
+      grounded_sources_json TEXT,
+      handoff_triggered INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ai_msg_conv_created ON ai_messages(conversation_id, created_at);
 
     CREATE INDEX IF NOT EXISTS idx_visitor_sessions_last_active ON visitor_sessions(last_active_at);
     CREATE INDEX IF NOT EXISTS idx_visitor_sessions_highest_step ON visitor_sessions(highest_step);
@@ -1976,3 +2055,255 @@ export async function updatePaymentWebhookEventStatus(
     [processingStatus, processedAt, eventId],
   );
 }
+
+// ---------------------------------------------------------------------------
+// AI Assistant Conversations & Messages (Additive, Non-Destructive Helpers)
+// ---------------------------------------------------------------------------
+
+export type AiConversationChannel = 'web' | 'whatsapp';
+export type AiHandoffStatus = 'AI_ACTIVE' | 'HUMAN_REQUESTED' | 'HUMAN_HANDOFF' | 'RESOLVED';
+
+export interface AiConversationRow {
+  id: string;
+  channel: AiConversationChannel;
+  external_user_hash: string;
+  customer_phone_masked: string;
+  pass_code: string;
+  order_reference_id: string;
+  language: 'so' | 'en';
+  active_specialist: 'nutrition' | 'fitness' | 'support' | 'sales';
+  handoff_status: AiHandoffStatus;
+  handoff_reason: string;
+  service_request_id: string;
+  last_message_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AiMessageRow {
+  id: string;
+  conversation_id: string;
+  direction: 'inbound' | 'outbound';
+  sender_role: 'customer' | 'ai' | 'admin' | 'system';
+  specialist: string;
+  language: 'so' | 'en';
+  body: string;
+  external_message_id: string | null;
+  grounded_sources_json: string | null;
+  handoff_triggered: number;
+  created_at: string;
+}
+
+export async function ensureAiConversation(
+  runner: DbRunner,
+  input: {
+    id: string;
+    channel: AiConversationChannel;
+    externalUserHash: string;
+    customerPhoneMasked?: string;
+    passCode?: string;
+    orderReferenceId?: string;
+    language?: 'so' | 'en';
+    activeSpecialist?: 'nutrition' | 'fitness' | 'support' | 'sales';
+  },
+): Promise<AiConversationRow> {
+  const existing = await runner.get<AiConversationRow>(
+    'SELECT * FROM ai_conversations WHERE channel = ? AND external_user_hash = ? LIMIT 1',
+    [input.channel, input.externalUserHash],
+  );
+  if (existing) {
+    return existing;
+  }
+
+  const now = new Date().toISOString();
+  const sql =
+    runner.dialect === 'mysql'
+      ? `INSERT IGNORE INTO ai_conversations (
+           id, channel, external_user_hash, customer_phone_masked, pass_code,
+           order_reference_id, language, active_specialist, handoff_status,
+           handoff_reason, service_request_id, last_message_at, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'AI_ACTIVE', '', '', ?, ?, ?)`
+      : `INSERT OR IGNORE INTO ai_conversations (
+           id, channel, external_user_hash, customer_phone_masked, pass_code,
+           order_reference_id, language, active_specialist, handoff_status,
+           handoff_reason, service_request_id, last_message_at, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'AI_ACTIVE', '', '', ?, ?, ?)`;
+
+  await runner.run(sql, [
+    input.id,
+    input.channel,
+    input.externalUserHash,
+    input.customerPhoneMasked || '',
+    input.passCode || '',
+    input.orderReferenceId || '',
+    input.language || 'so',
+    input.activeSpecialist || 'support',
+    now,
+    now,
+    now,
+  ]);
+
+  const created = await runner.get<AiConversationRow>(
+    'SELECT * FROM ai_conversations WHERE channel = ? AND external_user_hash = ? LIMIT 1',
+    [input.channel, input.externalUserHash],
+  );
+  if (!created) {
+    throw new Error('Failed to create or load AI conversation record.');
+  }
+  return created;
+}
+
+export async function recordAiMessageIfAbsent(
+  runner: DbRunner,
+  input: {
+    id: string;
+    conversationId: string;
+    direction: 'inbound' | 'outbound';
+    senderRole: 'customer' | 'ai' | 'admin' | 'system';
+    specialist?: string;
+    language?: 'so' | 'en';
+    body: string;
+    externalMessageId?: string | null;
+    groundedSources?: string[];
+    handoffTriggered?: boolean;
+  },
+): Promise<{ inserted: boolean; createdAt: string }> {
+  const now = new Date().toISOString();
+  const extId = input.externalMessageId ? String(input.externalMessageId).slice(0, 160) : null;
+  const sourcesJson =
+    input.groundedSources && input.groundedSources.length > 0
+      ? JSON.stringify(input.groundedSources.slice(0, 16))
+      : null;
+
+  const sql =
+    runner.dialect === 'mysql'
+      ? `INSERT IGNORE INTO ai_messages (
+           id, conversation_id, direction, sender_role, specialist, language,
+           body, external_message_id, grounded_sources_json, handoff_triggered, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      : `INSERT OR IGNORE INTO ai_messages (
+           id, conversation_id, direction, sender_role, specialist, language,
+           body, external_message_id, grounded_sources_json, handoff_triggered, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+  const result = await runner.run(sql, [
+    input.id,
+    input.conversationId,
+    input.direction,
+    input.senderRole,
+    input.specialist || '',
+    input.language || 'so',
+    input.body,
+    extId,
+    sourcesJson,
+    input.handoffTriggered ? 1 : 0,
+    now,
+  ]);
+
+  const inserted = Number(result.changes) > 0;
+  if (inserted) {
+    await runner.run(
+      'UPDATE ai_conversations SET last_message_at = ?, updated_at = ? WHERE id = ?',
+      [now, now, input.conversationId],
+    );
+  }
+  return { inserted, createdAt: now };
+}
+
+export async function listAiMessagesForConversation(
+  runner: DbRunner,
+  conversationId: string,
+  limit = 20,
+): Promise<AiMessageRow[]> {
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 20)));
+  const rows = await runner.all<AiMessageRow>(
+    `SELECT * FROM ai_messages
+     WHERE conversation_id = ?
+     ORDER BY created_at DESC
+     LIMIT ?`,
+    [conversationId, safeLimit],
+  );
+  return rows.reverse();
+}
+
+export async function updateAiConversationState(
+  runner: DbRunner,
+  conversationId: string,
+  patch: {
+    language?: 'so' | 'en';
+    activeSpecialist?: 'nutrition' | 'fitness' | 'support' | 'sales';
+    handoffStatus?: AiHandoffStatus;
+    handoffReason?: string;
+    serviceRequestId?: string;
+    passCode?: string;
+    orderReferenceId?: string;
+  },
+): Promise<void> {
+  const sets: string[] = [];
+  const params: unknown[] = [];
+
+  if (patch.language) {
+    sets.push('language = ?');
+    params.push(patch.language);
+  }
+  if (patch.activeSpecialist) {
+    sets.push('active_specialist = ?');
+    params.push(patch.activeSpecialist);
+  }
+  if (patch.handoffStatus) {
+    sets.push('handoff_status = ?');
+    params.push(patch.handoffStatus);
+  }
+  if (patch.handoffReason !== undefined) {
+    sets.push('handoff_reason = ?');
+    params.push(patch.handoffReason.slice(0, 500));
+  }
+  if (patch.serviceRequestId !== undefined) {
+    sets.push('service_request_id = ?');
+    params.push(patch.serviceRequestId.slice(0, 100));
+  }
+  if (patch.passCode !== undefined) {
+    sets.push('pass_code = ?');
+    params.push(patch.passCode.slice(0, 80));
+  }
+  if (patch.orderReferenceId !== undefined) {
+    sets.push('order_reference_id = ?');
+    params.push(patch.orderReferenceId.slice(0, 100));
+  }
+  if (sets.length === 0) return;
+  sets.push('updated_at = ?');
+  params.push(new Date().toISOString());
+  params.push(conversationId);
+
+  await runner.run(`UPDATE ai_conversations SET ${sets.join(', ')} WHERE id = ?`, params);
+}
+
+export async function listAiConversationsForAdmin(
+  runner: DbRunner,
+  filters?: { channel?: AiConversationChannel; handoffStatus?: AiHandoffStatus; limit?: number },
+): Promise<Array<AiConversationRow & { message_count: number }>> {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+
+  if (filters?.channel) {
+    clauses.push('c.channel = ?');
+    params.push(filters.channel);
+  }
+  if (filters?.handoffStatus) {
+    clauses.push('c.handoff_status = ?');
+    params.push(filters.handoffStatus);
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(Number(filters?.limit) || 50)));
+  params.push(safeLimit);
+
+  return runner.all<AiConversationRow & { message_count: number }>(
+    `SELECT c.*, (SELECT COUNT(*) FROM ai_messages m WHERE m.conversation_id = c.id) AS message_count
+     FROM ai_conversations c
+     ${where}
+     ORDER BY c.last_message_at DESC
+     LIMIT ?`,
+    params,
+  );
+}
+

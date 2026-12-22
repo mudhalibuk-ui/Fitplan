@@ -11,15 +11,37 @@ import { GoogleGenAI, Type } from '@google/genai';
 import QRCode from 'qrcode';
 import {
   createFitPlanDb,
+  ensureAiConversation,
   inspectWaafiPayDatabaseSchema,
   insertPaymentWebhookEventIfAbsent,
+  listAiConversationsForAdmin,
+  listAiMessagesForConversation,
+  recordAiMessageIfAbsent,
   runWaafiPayDatabaseMigration,
+  updateAiConversationState,
   updatePaymentWebhookEventStatus,
   WAAFIPAY_PAYMENT_ORDER_COLUMNS,
   WAAFIPAY_WEBHOOK_EVENTS_TABLE,
+  type AiConversationChannel,
+  type AiHandoffStatus,
   type DbRunner,
   type FitPlanDb,
 } from './db';
+import {
+  ASSISTANT_SPECIALISTS,
+  DEFAULT_ASSISTANT_MODEL,
+  runFitPlanAssistantTurn,
+  type AssistantBusinessConfig,
+  type AssistantVerifiedCustomerContext,
+} from './server/assistant';
+import {
+  describeWhatsAppConfig,
+  extractWhatsAppInboundMessages,
+  resolveWhatsAppConfig,
+  sendWhatsAppTextMessage,
+  verifyMetaWebhookChallenge,
+  verifyMetaWebhookSignature,
+} from './server/whatsapp';
 import {
   resolveWaafiPayConfig,
   describeWaafiPayConfig,
@@ -233,6 +255,10 @@ export async function createFitPlanApp(options?: {
   waafiPayFetchImpl?: typeof globalThis.fetch;
   /** Optional dependency injection strictly for isolated unit/integration tests simulating MySQL/SQLite. */
   dbOverride?: FitPlanDb;
+  /** Optional dependency injection strictly for isolated unit/integration tests using mocked Gemini interactions client. */
+  assistantAiClientOverride?: GoogleGenAI | null;
+  /** Optional dependency injection strictly for isolated unit/integration tests using mocked Meta Graph API fetch. */
+  whatsAppFetchImpl?: typeof globalThis.fetch;
 }) {
   if (options?.dataDir) {
     process.env.FITPLAN_DATA_DIR = options.dataDir;
@@ -275,7 +301,10 @@ export async function createFitPlanApp(options?: {
       limit: '256kb',
       verify: (req, _res, buf) => {
         const rawUrl = String((req as Request).originalUrl || (req as Request).url || '');
-        if (rawUrl.startsWith('/api/payments/waafipay/webhook')) {
+        if (
+          rawUrl.startsWith('/api/payments/waafipay/webhook') ||
+          rawUrl.startsWith('/api/webhooks/whatsapp')
+        ) {
           (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
         }
       },
@@ -6648,6 +6677,741 @@ Rules:
     } catch (err: any) {
       console.error('Admin backup restore error:', err);
       res.status(500).json({ success: false, message: 'Soo celinta kaydka way fashilantay.' });
+    }
+  });
+
+  // ===========================================================================
+  // AI ASSISTANT (4 Specialists) & META WHATSAPP CLOUD API (Strictly Additive)
+  // ===========================================================================
+
+  const assistantAiClient: GoogleGenAI | null =
+    options?.assistantAiClientOverride !== undefined ? options.assistantAiClientOverride : ai;
+
+  const ASSISTANT_HASH_PEPPER = String(
+    options?.tokenSecret || process.env.FITPLAN_TOKEN_SECRET || process.env.ADMIN_PASSCODE || '',
+  ).trim();
+
+  async function getAssistantBusinessConfig(): Promise<AssistantBusinessConfig> {
+    const receiverNumber = await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'));
+    const edahabNumber = await getSetting('edahab_number', '0650000101');
+    const premierWalletNumber = await getSetting('premier_wallet_number', '0630000101');
+    const merchantName = await getSetting('manual_merchant_name', 'FitPlan Somalia');
+    const supportPhone = await getSetting('support_phone', receiverNumber);
+    const supportHours = await getSetting('support_hours', 'Sabti – Khamiis · 08:00 AM – 09:00 PM');
+    const waafiCfg = resolveWaafiPayConfig(process.env);
+    const waafiTestMode = resolveWaafiPayTestMode(waafiCfg, process.env);
+    return {
+      receiverNumber,
+      edahabNumber,
+      premierWalletNumber,
+      merchantName,
+      supportPhone,
+      supportHours,
+      evcApiConfigured: waafiCfg.configured,
+      evcTestOnly: Boolean(waafiTestMode.active),
+      tiers: PLAN_TIERS_SERVER,
+    };
+  }
+
+  async function buildVerifiedCustomerContextFromRequest(
+    req: Request,
+    candidatePassCode: unknown,
+    candidateOrderRef: unknown,
+  ): Promise<AssistantVerifiedCustomerContext> {
+    const cleanPassCode = sanitizeText(candidatePassCode, 80).toUpperCase();
+    const cleanOrderRef = sanitizeText(candidateOrderRef, 100).toUpperCase();
+
+    if (cleanPassCode) {
+      const passToken = extractPassTokenFromRequest(req);
+      const auth = await verifyPassAccessToken(cleanPassCode, passToken);
+      if (auth.valid) {
+        const pass = await db.get<PlanPassRow>(
+          'SELECT * FROM plan_passes WHERE pass_code = ? LIMIT 1',
+          [cleanPassCode],
+        );
+        if (pass) {
+          let adultMetrics: AssistantVerifiedCustomerContext['adultMetrics'] = null;
+          try {
+            const parsedProfile = JSON.parse(String(pass.profile_json || '{}')) as Record<string, unknown>;
+            const calc = calculateAdultMetrics({
+              dob: parsedProfile.dob as string | undefined,
+              birthYear: parsedProfile.birthYear as number | undefined,
+              allowLegacyBirthYear: true,
+              gender: parsedProfile.gender as string | undefined,
+              weightKg: parsedProfile.weightKg as number | undefined,
+              heightCm: parsedProfile.heightCm as number | undefined,
+              activityLevel: parsedProfile.activityLevel as string | undefined,
+              goal: (parsedProfile.goal || pass.goal) as string | undefined,
+            });
+            adultMetrics = {
+              bmr: calc.bmr,
+              tdee: calc.tdee,
+              bmi: calc.bmi,
+              targetCalories: calc.targetCalories,
+              targetProteinG: calc.proteinGrams,
+              targetCarbsG: calc.carbGrams,
+              targetFatG: calc.fatGrams,
+            };
+          } catch {
+            adultMetrics = null;
+          }
+
+          const recentLogs = await db.all<{
+            exercise_name: string;
+            sets_done: number;
+            reps_done: string;
+            status: string;
+            created_at: string;
+          }>(
+            `SELECT exercise_name, sets_done, reps_done, status, created_at
+             FROM workout_logs
+             WHERE pass_code = ?
+             ORDER BY created_at DESC
+             LIMIT 5`,
+            [pass.pass_code],
+          );
+
+          const linkedOrder = pass.order_reference_id
+            ? await db.get<PaymentOrderRow>(
+                'SELECT reference_id, plan_id, amount_usd, status, payment_method FROM payment_orders WHERE reference_id = ? LIMIT 1',
+                [pass.order_reference_id],
+              )
+            : null;
+
+          const expiresMs = Date.parse(pass.expires_at);
+          const remainingDays = Number.isFinite(expiresMs)
+            ? Math.max(0, Math.ceil((expiresMs - Date.now()) / (24 * 60 * 60 * 1000)))
+            : 0;
+
+          return {
+            authenticated: true,
+            customerName: pass.customer_name || 'Macmiil',
+            passCode: pass.pass_code,
+            planId: pass.plan_id,
+            remainingDays,
+            expiresAt: pass.expires_at,
+            goal: pass.goal,
+            adultMetrics,
+            recentWorkouts: recentLogs.map((w) => ({
+              exerciseName: w.exercise_name,
+              setsDone: Number(w.sets_done) || 0,
+              repsDone: w.reps_done || '',
+              status: w.status || '',
+              createdAt: w.created_at || '',
+            })),
+            latestOrder: linkedOrder
+              ? {
+                  referenceId: linkedOrder.reference_id,
+                  planId: linkedOrder.plan_id,
+                  amountUsd: Number(linkedOrder.amount_usd) || 0,
+                  status: linkedOrder.status,
+                  paymentMethod: linkedOrder.payment_method,
+                }
+              : null,
+          };
+        }
+      }
+    }
+
+    if (cleanOrderRef) {
+      const orderToken = extractOrderTokenFromRequest(req);
+      const auth = await verifyOrderAccessToken(cleanOrderRef, orderToken);
+      if (auth.valid) {
+        const order = await db.get<PaymentOrderRow>(
+          'SELECT reference_id, plan_id, amount_usd, status, payment_method, customer_name FROM payment_orders WHERE reference_id = ? LIMIT 1',
+          [cleanOrderRef],
+        );
+        if (order) {
+          return {
+            authenticated: true,
+            customerName: order.customer_name || 'Macmiil',
+            latestOrder: {
+              referenceId: order.reference_id,
+              planId: order.plan_id,
+              amountUsd: Number(order.amount_usd) || 0,
+              status: order.status,
+              paymentMethod: order.payment_method,
+            },
+          };
+        }
+      }
+    }
+
+    return { authenticated: false };
+  }
+
+  async function createHumanHandoffServiceRequest(input: {
+    conversationId: string;
+    channel: AiConversationChannel;
+    customerName?: string;
+    passCode?: string;
+    orderReferenceId?: string;
+    reason: string;
+    phoneMasked?: string;
+  }): Promise<string> {
+    const now = new Date().toISOString();
+    const requestId = `sr_${crypto.randomBytes(8).toString('hex')}`;
+    const safeReason = sanitizeText(input.reason, 480) || 'Codsiga caawinta bini-aadamka (AI Handoff)';
+    const sourceLabel = input.channel === 'whatsapp' ? 'whatsapp_ai' : 'web_ai';
+    const displayName =
+      sanitizeText(input.customerName, 100) ||
+      (input.phoneMasked ? `WhatsApp ${input.phoneMasked}` : 'Macmiil AI');
+
+    await db.upsertServiceRequest({
+      id: requestId,
+      customer_name: displayName,
+      pass_code: sanitizeText(input.passCode, 80),
+      order_reference_id: sanitizeText(input.orderReferenceId, 100),
+      reason: safeReason,
+      remaining_days: 0,
+      status: 'NEW',
+      source: sourceLabel,
+      whatsapp_launched_at: input.channel === 'whatsapp' ? now : '',
+      internal_notes: `AI Conversation ID: ${input.conversationId}`,
+      resolution_notes: '',
+      assigned_admin: '',
+      resolved_at: '',
+      created_at: now,
+      updated_at: now,
+    });
+
+    await updateAiConversationState(db, input.conversationId, {
+      handoffStatus: 'HUMAN_REQUESTED',
+      handoffReason: safeReason,
+      serviceRequestId: requestId,
+    });
+
+    return requestId;
+  }
+
+  // Public safe status endpoint (ZERO secrets, tokens, or private phone numbers)
+  app.get('/api/assistant/status', (_req, res) => {
+    const waConfig = resolveWhatsAppConfig(process.env);
+    res.json({
+      success: true,
+      aiConfigured: Boolean(assistantAiClient),
+      model: String(process.env.AI_ASSISTANT_MODEL || DEFAULT_ASSISTANT_MODEL).trim() || DEFAULT_ASSISTANT_MODEL,
+      defaultLanguage: 'so',
+      supportedLanguages: ['so', 'en'],
+      specialists: ASSISTANT_SPECIALISTS,
+      whatsapp: describeWhatsAppConfig(waConfig),
+      tiers: PLAN_TIERS_SERVER,
+    });
+  });
+
+  // Web AI Assistant chat endpoint (4 specialists, Somali default, grounded & rate-limited)
+  app.post('/api/assistant/chat', rateLimitMiddleware('ai-chat', 25, 60_000), async (req, res) => {
+    try {
+      const message = String(req.body?.message ?? '').replace(/\0/g, '').trim();
+      if (!message || message.length > 2000) {
+        return res.status(400).json({
+          success: false,
+          message: 'Fadlan qor fariin sax ah (1 ilaa 2000 xaraf).',
+        });
+      }
+
+      const rawSessionId = sanitizeText(req.body?.sessionId, 120);
+      const userKey = rawSessionId || `ip:${getClientIp(req)}`;
+      const externalUserHash = sha256Hex(`web:${ASSISTANT_HASH_PEPPER}:${userKey}`);
+
+      const customerContext = await buildVerifiedCustomerContextFromRequest(
+        req,
+        req.body?.passCode,
+        req.body?.orderReferenceId,
+      );
+
+      const conversation = await ensureAiConversation(db, {
+        id: `aic_${crypto.randomBytes(8).toString('hex')}`,
+        channel: 'web',
+        externalUserHash,
+        passCode: customerContext.authenticated ? customerContext.passCode || '' : '',
+        orderReferenceId:
+          customerContext.authenticated ? customerContext.latestOrder?.referenceId || '' : '',
+        language: req.body?.language === 'en' ? 'en' : 'so',
+      });
+
+      if (customerContext.authenticated) {
+        await updateAiConversationState(db, conversation.id, {
+          passCode: customerContext.passCode || conversation.pass_code || '',
+          orderReferenceId:
+            customerContext.latestOrder?.referenceId || conversation.order_reference_id || '',
+        });
+      }
+
+      const priorRows = await listAiMessagesForConversation(db, conversation.id, 8);
+      const history = priorRows
+        .filter((m) => m.sender_role === 'customer' || m.sender_role === 'ai' || m.sender_role === 'admin')
+        .map((m) => ({
+          role: m.sender_role === 'customer' ? ('user' as const) : ('assistant' as const),
+          text: m.body,
+        }));
+
+      await recordAiMessageIfAbsent(db, {
+        id: `aim_${crypto.randomBytes(8).toString('hex')}`,
+        conversationId: conversation.id,
+        direction: 'inbound',
+        senderRole: 'customer',
+        language: req.body?.language === 'en' ? 'en' : 'so',
+        body: message,
+      });
+
+      // If human agent has actively taken over, do not overwrite with automated AI replies
+      if (conversation.handoff_status === 'HUMAN_HANDOFF') {
+        const handoffNotice =
+          conversation.language === 'en'
+            ? 'A FitPlan human support agent has taken over this conversation. Your message has been recorded for our team.'
+            : 'Qof ka tirsan kooxda taageerada FitPlan ayaa la wareegay wada-hadalkan. Fariintaada waa loo keydiyay kooxda.';
+        return res.json({
+          success: true,
+          conversationId: conversation.id,
+          handoffStatus: conversation.handoff_status,
+          handoffActive: true,
+          language: conversation.language,
+          specialist: conversation.active_specialist,
+          reply: handoffNotice,
+        });
+      }
+
+      const biz = await getAssistantBusinessConfig();
+      const result = await runFitPlanAssistantTurn({
+        aiClient: assistantAiClient,
+        message,
+        language: req.body?.language,
+        specialist: req.body?.specialist,
+        history,
+        businessConfig: biz,
+        customerContext,
+      });
+
+      await updateAiConversationState(db, conversation.id, {
+        language: result.language,
+        activeSpecialist: result.specialist,
+      });
+
+      let serviceRequestId = conversation.service_request_id || '';
+      if (result.handoffSuggested && conversation.handoff_status === 'AI_ACTIVE') {
+        serviceRequestId = await createHumanHandoffServiceRequest({
+          conversationId: conversation.id,
+          channel: 'web',
+          customerName: customerContext.customerName,
+          passCode: customerContext.passCode,
+          orderReferenceId: customerContext.latestOrder?.referenceId,
+          reason: result.handoffReason || message.slice(0, 240),
+        });
+      }
+
+      if (!result.ok) {
+        const httpStatus = result.errorCode === 'ai_not_configured' ? 503 : 502;
+        return res.status(httpStatus).json({
+          success: false,
+          errorCode: result.errorCode,
+          conversationId: conversation.id,
+          language: result.language,
+          specialist: result.specialist,
+          handoffSuggested: result.handoffSuggested,
+          serviceRequestId: serviceRequestId || undefined,
+          verifiedFacts: result.verifiedFacts,
+          message: result.message,
+        });
+      }
+
+      await recordAiMessageIfAbsent(db, {
+        id: `aim_${crypto.randomBytes(8).toString('hex')}`,
+        conversationId: conversation.id,
+        direction: 'outbound',
+        senderRole: 'ai',
+        specialist: result.specialist,
+        language: result.language,
+        body: result.reply,
+        groundedSources: result.groundedSources,
+        handoffTriggered: result.handoffSuggested,
+      });
+
+      return res.json({
+        success: true,
+        conversationId: conversation.id,
+        language: result.language,
+        specialist: result.specialist,
+        reply: result.reply,
+        handoffSuggested: result.handoffSuggested,
+        handoffStatus: result.handoffSuggested ? 'HUMAN_REQUESTED' : conversation.handoff_status,
+        serviceRequestId: serviceRequestId || undefined,
+        medicalSafetyNotice: result.medicalSafetyNotice,
+        groundedSources: result.groundedSources,
+        verifiedFacts: result.verifiedFacts,
+      });
+    } catch (err) {
+      console.error('AI assistant chat error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({
+        success: false,
+        message: 'Cilad ayaa ku dhacday kaaliyaha AI. Fadlan mar kale isku day.',
+      });
+    }
+  });
+
+  // Explicit human support escalation endpoint (creates linked service_requests record)
+  app.post('/api/assistant/handoff', rateLimitMiddleware('ai-handoff', 10, 60_000), async (req, res) => {
+    try {
+      const reason = sanitizeText(req.body?.reason, 480);
+      if (!reason) {
+        return res.status(400).json({
+          success: false,
+          message: 'Fadlan qor sababta aad ugu baahan tahay caawinta kooxda taageerada.',
+        });
+      }
+      const rawSessionId = sanitizeText(req.body?.sessionId, 120);
+      const userKey = rawSessionId || `ip:${getClientIp(req)}`;
+      const externalUserHash = sha256Hex(`web:${ASSISTANT_HASH_PEPPER}:${userKey}`);
+
+      const customerContext = await buildVerifiedCustomerContextFromRequest(
+        req,
+        req.body?.passCode,
+        req.body?.orderReferenceId,
+      );
+
+      const conversation = await ensureAiConversation(db, {
+        id: `aic_${crypto.randomBytes(8).toString('hex')}`,
+        channel: 'web',
+        externalUserHash,
+        passCode: customerContext.authenticated ? customerContext.passCode || '' : '',
+        orderReferenceId:
+          customerContext.authenticated ? customerContext.latestOrder?.referenceId || '' : '',
+        language: req.body?.language === 'en' ? 'en' : 'so',
+      });
+
+      const requestId = await createHumanHandoffServiceRequest({
+        conversationId: conversation.id,
+        channel: 'web',
+        customerName: customerContext.customerName || sanitizeText(req.body?.customerName, 80),
+        passCode: customerContext.passCode,
+        orderReferenceId: customerContext.latestOrder?.referenceId,
+        reason,
+      });
+
+      await recordAiMessageIfAbsent(db, {
+        id: `aim_${crypto.randomBytes(8).toString('hex')}`,
+        conversationId: conversation.id,
+        direction: 'inbound',
+        senderRole: 'system',
+        specialist: 'support',
+        language: req.body?.language === 'en' ? 'en' : 'so',
+        body: `Human support requested: ${reason}`,
+        handoffTriggered: true,
+      });
+
+      return res.json({
+        success: true,
+        conversationId: conversation.id,
+        requestId,
+        handoffStatus: 'HUMAN_REQUESTED',
+      });
+    } catch (err) {
+      console.error('AI assistant handoff error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({
+        success: false,
+        message: 'Gudbinta codsiga caawinta bini-aadamka way fashilantay.',
+      });
+    }
+  });
+
+  // Meta WhatsApp Cloud API GET webhook verification challenge
+  app.get('/api/webhooks/whatsapp', (req, res) => {
+    const waConfig = resolveWhatsAppConfig(process.env);
+    const expectedVerifyToken = String(
+      waConfig.configured ? waConfig.verifyToken : process.env.WHATSAPP_VERIFY_TOKEN || '',
+    ).trim();
+
+    const check = verifyMetaWebhookChallenge({
+      mode: req.query?.['hub.mode'],
+      verifyToken: req.query?.['hub.verify_token'],
+      challenge: req.query?.['hub.challenge'],
+      expectedVerifyToken,
+    });
+
+    if (!check.ok) {
+      return res.status(check.status).json({
+        success: false,
+        reasonCode: check.reasonCode,
+      });
+    }
+
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    return res.status(200).send(check.challenge);
+  });
+
+  // Meta WhatsApp Cloud API POST webhook (HMAC-SHA256 raw-body verified + idempotent wamid dedupe)
+  app.post('/api/webhooks/whatsapp', rateLimitMiddleware('wa-webhook', 120, 60_000), async (req, res) => {
+    const waConfig = resolveWhatsAppConfig(process.env);
+    if (!waConfig.configured) {
+      return res.status(503).json({
+        success: false,
+        reasonCode: waConfig.reasonCode,
+        message: 'Meta WhatsApp Cloud API is not configured on this server.',
+      });
+    }
+
+    const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+    const sigHeader = String(req.headers['x-hub-signature-256'] || '');
+    const sigCheck = verifyMetaWebhookSignature({
+      rawBody,
+      signatureHeader: sigHeader,
+      appSecret: waConfig.appSecret,
+    });
+    if (!sigCheck.valid) {
+      return res.status(401).json({
+        success: false,
+        reasonCode: sigCheck.reasonCode,
+        message: 'Invalid WhatsApp webhook signature.',
+      });
+    }
+
+    const inboundMessages = extractWhatsAppInboundMessages(req.body, ASSISTANT_HASH_PEPPER);
+    if (inboundMessages.length === 0) {
+      // Delivery receipts, read statuses, reactions, or empty envelopes are acknowledged safely
+      return res.status(200).json({ received: true, processed: 0, duplicates: 0, replied: 0 });
+    }
+
+    const biz = await getAssistantBusinessConfig();
+    let processed = 0;
+    let duplicates = 0;
+    let replied = 0;
+    let handoffs = 0;
+
+    for (const msg of inboundMessages) {
+      const conversation = await ensureAiConversation(db, {
+        id: `aic_${crypto.randomBytes(8).toString('hex')}`,
+        channel: 'whatsapp',
+        externalUserHash: msg.userHash,
+        customerPhoneMasked: msg.maskedFrom,
+        language: 'so',
+      });
+
+      const recorded = await recordAiMessageIfAbsent(db, {
+        id: `aim_${crypto.randomBytes(8).toString('hex')}`,
+        conversationId: conversation.id,
+        direction: 'inbound',
+        senderRole: 'customer',
+        language: conversation.language,
+        body: msg.text,
+        externalMessageId: msg.messageId,
+      });
+
+      if (!recorded.inserted) {
+        duplicates++;
+        continue;
+      }
+      processed++;
+
+      // Skip automatic AI reply if a human agent has actively taken over this conversation
+      if (conversation.handoff_status === 'HUMAN_HANDOFF') {
+        continue;
+      }
+
+      const priorRows = await listAiMessagesForConversation(db, conversation.id, 8);
+      const history = priorRows
+        .filter((m) => m.external_message_id !== msg.messageId)
+        .filter((m) => m.sender_role === 'customer' || m.sender_role === 'ai' || m.sender_role === 'admin')
+        .map((m) => ({
+          role: m.sender_role === 'customer' ? ('user' as const) : ('assistant' as const),
+          text: m.body,
+        }));
+
+      // WhatsApp webhook does not carry verified pass tokens, so never expose private customer orders/passes
+      const result = await runFitPlanAssistantTurn({
+        aiClient: assistantAiClient,
+        message: msg.text,
+        history,
+        businessConfig: biz,
+        customerContext: { authenticated: false },
+      });
+
+      await updateAiConversationState(db, conversation.id, {
+        language: result.language,
+        activeSpecialist: result.specialist,
+      });
+
+      if (result.handoffSuggested && conversation.handoff_status === 'AI_ACTIVE') {
+        await createHumanHandoffServiceRequest({
+          conversationId: conversation.id,
+          channel: 'whatsapp',
+          customerName: msg.profileName,
+          phoneMasked: msg.maskedFrom,
+          reason: result.handoffReason || msg.text.slice(0, 240),
+        });
+        handoffs++;
+      }
+
+      const outboundText = result.ok
+        ? result.reply
+        : result.language === 'en'
+          ? 'Our automated assistant is temporarily unavailable. Please reply "human" to speak with our FitPlan support team.'
+          : 'Kaaliyaha AI si ku-meel-gaar ah ayuu u maqan yahay. Fadlan soo qor "qof bini-aadam" haddii aad u baahan tahay caawinta kooxda FitPlan.';
+
+      const sendResult = await sendWhatsAppTextMessage({
+        config: waConfig,
+        to: msg.from,
+        body: outboundText,
+        fetchImpl: options?.whatsAppFetchImpl,
+      });
+
+      if (sendResult.ok) {
+        replied++;
+        await recordAiMessageIfAbsent(db, {
+          id: `aim_${crypto.randomBytes(8).toString('hex')}`,
+          conversationId: conversation.id,
+          direction: 'outbound',
+          senderRole: result.ok ? 'ai' : 'system',
+          specialist: result.specialist,
+          language: result.language,
+          body: outboundText,
+          externalMessageId: sendResult.messageId || null,
+          groundedSources: result.ok ? result.groundedSources : undefined,
+          handoffTriggered: result.handoffSuggested,
+        });
+      } else {
+        console.error('WhatsApp outbound send failed:', sendResult.outcome, sendResult.safeError);
+      }
+    }
+
+    return res.status(200).json({ received: true, processed, duplicates, replied, handoffs });
+  });
+
+  // Admin: list AI conversations (web + WhatsApp)
+  app.get('/api/admin/assistant/conversations', requireAdmin, async (req, res) => {
+    try {
+      const rawChannel = String(req.query?.channel || '').trim().toLowerCase();
+      const rawStatus = String(req.query?.status || '').trim().toUpperCase();
+      const validChannel =
+        rawChannel === 'web' || rawChannel === 'whatsapp'
+          ? (rawChannel as AiConversationChannel)
+          : undefined;
+      const validStatus =
+        rawStatus === 'AI_ACTIVE' ||
+        rawStatus === 'HUMAN_REQUESTED' ||
+        rawStatus === 'HUMAN_HANDOFF' ||
+        rawStatus === 'RESOLVED'
+          ? (rawStatus as AiHandoffStatus)
+          : undefined;
+
+      const conversations = await listAiConversationsForAdmin(db, {
+        channel: validChannel,
+        handoffStatus: validStatus,
+        limit: Number(req.query?.limit) || 50,
+      });
+
+      return res.json({ success: true, conversations });
+    } catch (err) {
+      console.error('Admin list assistant conversations error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Soo kicinta wada-hadallada AI way fashilantay.' });
+    }
+  });
+
+  // Admin: read transcript for one AI conversation
+  app.get('/api/admin/assistant/conversations/:id/messages', requireAdmin, async (req, res) => {
+    try {
+      const conversationId = sanitizeText(req.params.id, 100);
+      const conversation = await db.get(
+        'SELECT * FROM ai_conversations WHERE id = ? LIMIT 1',
+        [conversationId],
+      );
+      if (!conversation) {
+        return res.status(404).json({ success: false, message: 'Wada-hadalkan lama helin.' });
+      }
+      const messages = await listAiMessagesForConversation(db, conversationId, Number(req.query?.limit) || 50);
+      return res.json({ success: true, conversation, messages });
+    } catch (err) {
+      console.error('Admin get assistant messages error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Soo kicinta fariimaha way fashilantay.' });
+    }
+  });
+
+  // Admin: send a human agent reply (takes over conversation as HUMAN_HANDOFF)
+  app.post('/api/admin/assistant/conversations/:id/reply', requireAdmin, async (req, res) => {
+    try {
+      const conversationId = sanitizeText(req.params.id, 100);
+      const body = String(req.body?.message ?? '').replace(/\0/g, '').trim().slice(0, 2000);
+      if (!body) {
+        return res.status(400).json({ success: false, message: 'Fadlan qor fariinta jawaabta.' });
+      }
+      const conversation = await db.get<{
+        id: string;
+        channel: AiConversationChannel;
+        language: 'so' | 'en';
+      }>('SELECT id, channel, language FROM ai_conversations WHERE id = ? LIMIT 1', [conversationId]);
+      if (!conversation) {
+        return res.status(404).json({ success: false, message: 'Wada-hadalkan lama helin.' });
+      }
+
+      let whatsappSent = false;
+      let whatsappNote = '';
+      if (conversation.channel === 'whatsapp' && typeof req.body?.recipientPhone === 'string' && req.body.recipientPhone.trim()) {
+        const waConfig = resolveWhatsAppConfig(process.env);
+        if (waConfig.configured) {
+          const sendRes = await sendWhatsAppTextMessage({
+            config: waConfig,
+            to: req.body.recipientPhone.trim(),
+            body,
+            fetchImpl: options?.whatsAppFetchImpl,
+          });
+          whatsappSent = sendRes.ok;
+          if (!sendRes.ok) whatsappNote = sendRes.outcome;
+        } else {
+          whatsappNote = waConfig.reasonCode;
+        }
+      }
+
+      await updateAiConversationState(db, conversationId, {
+        handoffStatus: 'HUMAN_HANDOFF',
+      });
+
+      const msgId = `aim_${crypto.randomBytes(8).toString('hex')}`;
+      await recordAiMessageIfAbsent(db, {
+        id: msgId,
+        conversationId,
+        direction: 'outbound',
+        senderRole: 'admin',
+        specialist: 'support',
+        language: conversation.language,
+        body,
+      });
+
+      return res.json({
+        success: true,
+        messageId: msgId,
+        handoffStatus: 'HUMAN_HANDOFF',
+        whatsappSent,
+        whatsappNote: whatsappNote || undefined,
+      });
+    } catch (err) {
+      console.error('Admin reply assistant conversation error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Dirista jawaabta maamulka way fashilantay.' });
+    }
+  });
+
+  // Admin: update conversation handoff status
+  app.post('/api/admin/assistant/conversations/:id/status', requireAdmin, async (req, res) => {
+    try {
+      const conversationId = sanitizeText(req.params.id, 100);
+      const nextStatus = String(req.body?.status || '').trim().toUpperCase();
+      if (
+        nextStatus !== 'AI_ACTIVE' &&
+        nextStatus !== 'HUMAN_REQUESTED' &&
+        nextStatus !== 'HUMAN_HANDOFF' &&
+        nextStatus !== 'RESOLVED'
+      ) {
+        return res.status(400).json({ success: false, message: 'Xaalad aan sax ahayn.' });
+      }
+      const exists = await db.get('SELECT id FROM ai_conversations WHERE id = ? LIMIT 1', [conversationId]);
+      if (!exists) {
+        return res.status(404).json({ success: false, message: 'Wada-hadalkan lama helin.' });
+      }
+      await updateAiConversationState(db, conversationId, {
+        handoffStatus: nextStatus as AiHandoffStatus,
+      });
+      return res.json({ success: true, conversationId, handoffStatus: nextStatus });
+    } catch (err) {
+      console.error('Admin update assistant status error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Cusboonaysiinta xaaladda way fashilantay.' });
     }
   });
 
