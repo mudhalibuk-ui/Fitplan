@@ -156,6 +156,26 @@
     .fp-no-scrollbar::-webkit-scrollbar {
       display: none;
     }
+    .fp-demo-readonly {
+      user-select: none;
+      -webkit-user-select: none;
+      -moz-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    .fp-demo-readonly img {
+      pointer-events: none;
+      -webkit-user-drag: none;
+    }
+    .fp-demo-watermark {
+      background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='320' height='180'><text x='160' y='96' text-anchor='middle' transform='rotate(-22 160 90)' fill='%230F1E2E' fill-opacity='0.075' font-family='Plus Jakarta Sans,sans-serif' font-size='14' font-weight='800' letter-spacing='1.8'>DEMO · LAMA DAGSAN KARO</text></svg>");
+      background-repeat: repeat;
+    }
+    @media print {
+      .fp-demo-section,
+      .fp-demo-readonly {
+        display: none !important;
+      }
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col items-center py-2.5 px-2 sm:py-9 sm:px-5 transition-colors duration-200">
@@ -290,6 +310,8 @@
       homeSlide: 0,
       homeMobileMenuOpen: false,
       homeFaqOpen: 0,
+      isDemoReadOnly: false,
+      demoTrackers: {},
       refCode: '',
       isCalculatingPlan: false,
       step: 0,
@@ -312,6 +334,9 @@
       dailyActivity: 'moderate',
       sleepHours: '7-8h',
       currentWater: 'medium',
+      activitySubStep: 1,
+      workoutLocSubStep: 1,
+      scheduleSubStep: 1,
       goal: '',
       hadPriorPlan: 'no',
       priorPlanOutcome: 'none',
@@ -384,7 +409,7 @@
     function updateHeaderInstallVisibility() {
       const btn = document.getElementById('btnHeaderInstallApp');
       if (!btn) return;
-      if (pwaBridgeState.isInstalled) {
+      if (pwaBridgeState.isInstalled || (state && state.isDemoReadOnly)) {
         btn.classList.add('hidden');
       } else {
         btn.classList.remove('hidden');
@@ -453,9 +478,15 @@
           : 'Google Fit waa la xiray, laakiin xog hurdo ah laguma helin maalmahan — si gacan ah u calaamadee.';
         render();
       } else if ((ev.data && (ev.data.type === 'FITPLAN_FOOD_CATALOG_SAVED' || ev.data.type === 'FITPLAN_FOOD_CATALOG_HYDRATED')) && ev.data.saved) {
+        if (state && state.isDemoReadOnly) return;
         try {
           localStorage.setItem('fitplan_food_catalog_v1', JSON.stringify(ev.data.saved));
         } catch (_e) {}
+        // IMPORTANT: Once the Book is prepared/paid, its static meal & workout plan
+        // NEVER changes due to dynamic meal swaps made inside the App.
+        if (state && state.isPaid && state.frozenBookPlan) {
+          return;
+        }
         state.foodCatalogPlan = ev.data.saved;
         if (ev.data.saved.frequency && [2, 3, 4, 5, 6].includes(Number(ev.data.saved.frequency))) {
           state.mealsPerDay = Number(ev.data.saved.frequency);
@@ -465,14 +496,20 @@
           const modeLbl = ev.data.saved.selectionMode === 'automatic' ? 'Otomaatig' : 'Doorashadayda';
           const totalKcal = Math.round((snap && snap.dailyTotals && snap.dailyTotals.kcal) || (ev.data.saved.totals && ev.data.saved.totals.kcal) || 0);
           showFoodCatalogToast(
-            `✓ Qorshahaaga cuntada (${modeLbl} · ${ev.data.saved.frequency || 3} waqti · ${totalKcal} kcal) waa lagu xiray App-ka & PDF-ka!`
+            `✓ Qorshahaaga cuntada (${modeLbl} · ${ev.data.saved.frequency || 3} waqti · ${totalKcal} kcal) waa lagu xiray!`
           );
         }
         if (typeof render === 'function') render();
       } else if (ev.data && ev.data.type === 'FITPLAN_TRACKER_SYNCED') {
+        if (state && state.isDemoReadOnly) return;
         if (typeof render === 'function') render();
       } else if (ev.data && ev.data.type === 'FITPLAN_OPEN_BOOK_TAB') {
         const nextMode = ev.data.mode;
+        if (state && state.isDemoReadOnly) {
+          state.bookViewMode = (nextMode === 'today' || nextMode === 'full') ? nextMode : 'full';
+          if (typeof render === 'function') render();
+          return;
+        }
         if (nextMode === 'today' || nextMode === 'full' || nextMode === 'tools') {
           state.bookViewMode = nextMode;
         }
@@ -484,6 +521,7 @@
     });
 
     function getSavedFoodCatalogState() {
+      if (state && state.isDemoReadOnly) return null;
       if (state && state.foodCatalogPlan && state.foodCatalogPlan.resolvedPlanSnapshot) {
         return state.foodCatalogPlan;
       }
@@ -805,6 +843,9 @@
     }
 
     function loadAllDayTrackers() {
+      if (state && state.isDemoReadOnly) {
+        return state.demoTrackers && typeof state.demoTrackers === 'object' ? state.demoTrackers : {};
+      }
       try {
         const raw = localStorage.getItem(FITPLAN_TRACKER_STORAGE_KEY);
         if (!raw) return {};
@@ -816,6 +857,10 @@
     }
 
     function saveAllDayTrackers(allData) {
+      if (state && state.isDemoReadOnly) {
+        state.demoTrackers = allData && typeof allData === 'object' ? allData : {};
+        return;
+      }
       try {
         localStorage.setItem(FITPLAN_TRACKER_STORAGE_KEY, JSON.stringify(allData || {}));
       } catch (_e) {}
@@ -824,6 +869,7 @@
     let _trackerSyncTimer = null;
 
     function scheduleTrackerServerSync() {
+      if (state && state.isDemoReadOnly) return;
       if (!state.passInfo || !state.passInfo.passCode) return;
       if (_trackerSyncTimer) clearTimeout(_trackerSyncTimer);
       _trackerSyncTimer = setTimeout(async () => {
@@ -1060,9 +1106,434 @@
       }
     };
 
+    let __lastPostedBookPlanSig = '';
+
+    function postFrozenBookPlanToParent(plan) {
+      if (!plan || !Array.isArray(plan.mealRows) || !plan.mealRows.length) return;
+      try {
+        if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
+          const sig = `${plan.frozenAt || ''}:${plan.totalDays || 0}:${plan.startDate || ''}:${state.isDemoReadOnly ? 'demo' : 'live'}`;
+          if (sig === __lastPostedBookPlanSig) return;
+          __lastPostedBookPlanSig = sig;
+          window.parent.postMessage(
+            {
+              type: 'FITPLAN_BOOK_PLAN_READY',
+              isDemoReadOnly: Boolean(state.isDemoReadOnly),
+              bookPlanSnapshot: plan
+            },
+            window.location.origin
+          );
+        }
+      } catch (_e) {}
+    }
+
+    function isValidFrozenBookPlan(plan, expectedTotalDays) {
+      if (!plan || typeof plan !== 'object') return false;
+      if (!Array.isArray(plan.mealRows) || !plan.mealRows.length) return false;
+      if (!Array.isArray(plan.workoutRows) || !plan.workoutRows.length) return false;
+      if (!plan.metrics || !(Number(plan.metrics.targetCalories) > 0)) return false;
+      if (expectedTotalDays && plan.mealRows.length < expectedTotalDays) return false;
+      return true;
+    }
+
+    function getBookBaselineMeals(mealKey) {
+      const ids = Array.isArray(state[mealKey]) ? state[mealKey] : [];
+      let pool = mealDatabase[mealKey] || [];
+      if (mealKey === 'dinner' && isHeavyDinnerBlocked()) {
+        pool = pool.filter(item => !item.isHeavy);
+      }
+      const matched = pool.filter(item => ids.includes(item.id));
+      if (matched.length > 0) return matched;
+      return pool.length > 0 ? [pool[0]] : [{ id: '1', plateType: 'rice_chicken', title: 'Cunto Soomaali dheellitiran', desc: 'Jadwalka cuntada maalinlaha ah' }];
+    }
+
+    function compactMealStatsForFreeze(st) {
+      if (!st) {
+        return { pGrams: 0, cGrams: 0, fGrams: 0, fiberGrams: 0, kcalApprox: 0, breakdownLines: [], ingredientRows: [] };
+      }
+      return {
+        found: Boolean(st.found !== false),
+        status: st.status || 'estimated_reference',
+        dataQualityStatus: st.dataQualityStatus || 'estimated',
+        cookedWeightMeasured: false,
+        mainGrams: Math.round(Number(st.mainGrams) || 0),
+        totalCookedWeightG: Math.round(Number(st.totalCookedWeightG || st.totalEstimatedIngredientWeightG || st.mainGrams) || 0),
+        totalEstimatedIngredientWeightG: Math.round(Number(st.totalEstimatedIngredientWeightG || st.totalCookedWeightG || st.mainGrams) || 0),
+        addedOilGrams: Math.round((Number(st.addedOilGrams) || 0) * 10) / 10,
+        pGrams: Math.round((Number(st.pGrams) || 0) * 10) / 10,
+        cGrams: Math.round((Number(st.cGrams) || 0) * 10) / 10,
+        fGrams: Math.round((Number(st.fGrams) || 0) * 10) / 10,
+        fiberGrams: Math.round((Number(st.fiberGrams) || 0) * 10) / 10,
+        kcalApprox: Math.round(Number(st.kcalApprox) || 0),
+        portionGuide: st.portionGuide || '',
+        cookingMethod: st.cookingMethod || '',
+        oilAssumption: st.oilAssumption || '',
+        sourceSummary: st.sourceSummary || 'FitPlan Book (Static Baseline)',
+        ingredientRows: Array.isArray(st.ingredientRows) ? st.ingredientRows : [],
+        breakdownLines: Array.isArray(st.breakdownLines) ? st.breakdownLines : []
+      };
+    }
+
+    function parseDurationCodeMinutes(durCode) {
+      return { '20-30m': 25, '45m': 45, '1h': 60, '1.5-2h': 90 }[durCode] || 45;
+    }
+
+    function buildExerciseItemsFromBookSteps(stepsArr) {
+      if (!Array.isArray(stepsArr)) return [];
+      return stepsArr.map((stepRaw, idx) => {
+        const cleaned = String(stepRaw || '').replace(/^\d+\)\s*/, '').trim();
+        const colonIdx = cleaned.indexOf(':');
+        const name = colonIdx > 0 ? cleaned.slice(0, colonIdx).trim() : cleaned;
+        const details = colonIdx > 0 ? cleaned.slice(colonIdx + 1).trim() : '';
+        const srMatch = details.match(/^(\d+)\s*[×xX]\s*(.+)$/);
+        const sets = srMatch ? Math.max(1, Math.min(8, Number(srMatch[1]) || 3)) : 1;
+        const reps = srMatch ? srMatch[2].trim() : (details || '10–12');
+        const info = typeof parseExerciseStepInfo === 'function' ? parseExerciseStepInfo(stepRaw) : null;
+        return {
+          id: `book_ex_${idx + 1}`,
+          name: name || (info && info.title) || cleaned,
+          sets,
+          reps: reps || (info && info.reps) || '10–12',
+          restSec: sets > 1 ? 60 : 30,
+          poseKey: (info && info.poseKey) || 'squat'
+        };
+      });
+    }
+
+    function buildFrozenBookPlanSnapshot() {
+      const activePlan = getSelectedPlanInfo();
+      const totalDays = Math.max(1, Number(activePlan.totalDays) || 90);
+      const metrics = calculateScienceMetrics();
+      const bPool = getBookBaselineMeals('breakfast');
+      const lPool = getBookBaselineMeals('lunch');
+      const dPool = getBookBaselineMeals('dinner');
+      const sPool = getBookBaselineMeals('snacks');
+      const drPool = getBookBaselineMeals('drinks');
+
+      const durName = { '20-30m': '20–30 daqiiqo', '45m': '45 daqiiqo', '1h': '1 saac', '1.5-2h': '1.5–2 saac' }[state.duration] || '45 daqiiqo';
+      const durMinDefault = parseDurationCodeMinutes(state.duration);
+      const daysPerWeekNum = Number(state.daysPerWeek || 5);
+      const timeWin = getWorkoutTimeWindow(state.workoutTimeSlot, state.duration);
+      const timeRangeOnly = timeWin.rangeStr;
+      const primaryDrinkShort = getPrimaryDrinkShortLabel();
+
+      const workoutsByPhase = {
+        1: buildCustomWorkouts(1),
+        2: buildCustomWorkouts(2),
+        3: buildCustomWorkouts(3)
+      };
+
+      const mealRows = [];
+      const workoutRows = [];
+      let activeWorkoutCounter = 0;
+
+      const snackExtras = (metrics.hasSnacks && Array.isArray(sPool))
+        ? sPool.slice(0, 1).map((sn, idx) => ({
+            id: String(sn.id || `sn_${idx + 1}`),
+            plateType: sn.plateType || 'snack',
+            title: sn.title || 'Snack fudud',
+            englishName: sn.desc || ''
+          }))
+        : [];
+      const drinkExtras = Array.isArray(drPool)
+        ? drPool.slice(0, 2).map((dr, idx) => ({
+            id: String(dr.id || `dr_${idx + 1}`),
+            plateType: dr.plateType || 'drink',
+            title: dr.title || 'Cabitaan',
+            englishName: dr.desc || ''
+          }))
+        : [];
+
+      for (let day = 1; day <= totalDays; day++) {
+        const dayInfo = getScheduleDayInfo(day);
+        const bMeal = bPool[(day - 1) % bPool.length];
+        const lMeal = lPool[(day + 1) % lPool.length];
+        const dMeal = dPool[(day + 2) % dPool.length];
+
+        const bGrams = compactMealStatsForFreeze(getMealGramBreakdown(bMeal, metrics, 'breakfast', primaryDrinkShort));
+        const lGrams = compactMealStatsForFreeze(getMealGramBreakdown(lMeal, metrics, 'lunch', primaryDrinkShort));
+        const dGrams = compactMealStatsForFreeze(getMealGramBreakdown(dMeal, metrics, 'dinner', primaryDrinkShort));
+
+        const dayTotalKcal = Math.round(bGrams.kcalApprox + lGrams.kcalApprox + dGrams.kcalApprox);
+        const dayTotalP = Math.round((bGrams.pGrams + lGrams.pGrams + dGrams.pGrams) * 10) / 10;
+        const dayTotalC = Math.round((bGrams.cGrams + lGrams.cGrams + dGrams.cGrams) * 10) / 10;
+        const dayTotalF = Math.round((bGrams.fGrams + lGrams.fGrams + dGrams.fGrams) * 10) / 10;
+        const dayTotalFiber = Math.round((bGrams.fiberGrams + lGrams.fiberGrams + dGrams.fiberGrams) * 10) / 10;
+
+        mealRows.push({
+          day,
+          weekdayName: dayInfo.weekdayName,
+          shortDate: dayInfo.shortDate,
+          dateLabel: dayInfo.formattedDate,
+          isFridayHoliday: Boolean(dayInfo.isFriday),
+          breakfast: {
+            id: String(bMeal.id || 'b1'),
+            plateType: bMeal.plateType || 'canjeero_eggs',
+            title: bMeal.title || 'Quraac',
+            englishName: bMeal.desc || '',
+            timeRange: '07:30 – 08:30 AM',
+            stats: bGrams
+          },
+          lunch: {
+            id: String(lMeal.id || 'l1'),
+            plateType: lMeal.plateType || 'rice_chicken',
+            title: lMeal.title || 'Qado',
+            englishName: lMeal.desc || '',
+            timeRange: '01:00 – 02:00 PM',
+            stats: lGrams
+          },
+          dinner: {
+            id: String(dMeal.id || 'd1'),
+            plateType: dMeal.plateType || 'light_chicken',
+            title: dMeal.title || 'Casho',
+            englishName: dMeal.desc || '',
+            timeRange: '07:00 – 08:30 PM',
+            stats: dGrams
+          },
+          snacks: snackExtras,
+          drinks: drinkExtras,
+          sides: [],
+          dayTotalKcal,
+          dayTotalP,
+          dayTotalC,
+          dayTotalF,
+          dayTotalFiber
+        });
+
+        const isFridayHoliday = Boolean(dayInfo.isFriday);
+        const posInCycle = (day - 1) % 7;
+        const isScheduledWorkout = !isFridayHoliday && (posInCycle < Math.min(6, daysPerWeekNum));
+
+        if (isFridayHoliday) {
+          workoutRows.push({
+            day,
+            weekdayName: dayInfo.weekdayName,
+            shortDate: dayInfo.shortDate,
+            dateLabel: dayInfo.formattedDate,
+            isFridayHoliday: true,
+            isRecovery: false,
+            sessionName: 'Fasax buuxa',
+            timeRangeText: 'Jimco Fasax',
+            durationLabel: 'Nasasho',
+            timeSlot: '—',
+            durationMin: 0,
+            focusNote: 'Nasasho buuxda • Biyo badan & cunto caafimaad leh',
+            exerciseSteps: ['Nasasho buuxda', 'Biyo badan & cunto caafimaad leh'],
+            safetyNote: '',
+            photoKey: 'rest',
+            exercises: []
+          });
+        } else if (!isScheduledWorkout) {
+          const recSteps = ['1) Socod tartiib ah: 15 daqiiqo', '2) Kala-bixin fudud: 5 daqiiqo'];
+          workoutRows.push({
+            day,
+            weekdayName: dayInfo.weekdayName,
+            shortDate: dayInfo.shortDate,
+            dateLabel: dayInfo.formattedDate,
+            isFridayHoliday: false,
+            isRecovery: true,
+            sessionName: 'Active Recovery',
+            timeRangeText: '15–20 daqiiqo',
+            durationLabel: 'Socod fudud',
+            timeSlot: '15–20 daqiiqo',
+            durationMin: 20,
+            focusNote: '1) Socod tartiib ah: 15 daqiiqo • 2) Kala-bixin fudud: 5 daqiiqo',
+            exerciseSteps: recSteps,
+            safetyNote: '',
+            photoKey: 'recovery',
+            exercises: buildExerciseItemsFromBookSteps(recSteps)
+          });
+        } else {
+          const phaseNum = day <= 30 ? 1 : (day <= 60 ? 2 : 3);
+          const phasePool = workoutsByPhase[phaseNum] || workoutsByPhase[1];
+          const wObj = phasePool[activeWorkoutCounter % phasePool.length];
+          activeWorkoutCounter++;
+          const parsedWorkout = splitWorkoutDetails(wObj.details);
+          const photoKey = wObj.photoUrl === WORKOUT_PHOTOS.legs ? 'legs'
+            : (wObj.photoUrl === WORKOUT_PHOTOS.burn ? 'burn' : 'core');
+          workoutRows.push({
+            day,
+            weekdayName: dayInfo.weekdayName,
+            shortDate: dayInfo.shortDate,
+            dateLabel: dayInfo.formattedDate,
+            isFridayHoliday: false,
+            isRecovery: false,
+            sessionName: wObj.sessionTitle,
+            timeRangeText: timeRangeOnly,
+            durationLabel: durName,
+            timeSlot: `${timeRangeOnly} • ${durName}`,
+            durationMin: durMinDefault,
+            focusNote: wObj.details,
+            exerciseSteps: parsedWorkout.steps,
+            safetyNote: parsedWorkout.tag,
+            photoKey,
+            exercises: buildExerciseItemsFromBookSteps(parsedWorkout.steps)
+          });
+        }
+      }
+
+      return {
+        version: 1,
+        frozenAt: new Date().toISOString(),
+        totalDays,
+        startDate: state.startDate || new Date().toISOString().split('T')[0],
+        metrics: {
+          targetCalories: Math.round(Number(metrics.targetCalories) || 2000),
+          foodCaloriesTarget: Math.round(Number(metrics.foodCaloriesTarget || metrics.targetCalories) || 2000),
+          proteinGrams: Math.round(Number(metrics.proteinGrams) || 120),
+          carbsGrams: Math.round(Number(metrics.carbGrams) || 200),
+          fatGrams: Math.round(Number(metrics.fatGrams) || 60),
+          fiberGrams: Math.round(Number(metrics.fiberGrams) || 28),
+          waterTargetMl: Math.round((Number(metrics.waterLitersNum) || 2.5) * 1000),
+          waterTargetGlasses: Math.max(8, Number(metrics.waterGlasses) || 10),
+          waterLiters: metrics.waterLiters || '2.5L',
+          bmi: Number(metrics.bmi) || 0,
+          goal: state.goal || 'loss',
+          location: state.location || 'home',
+          duration: state.duration || '45m',
+          daysPerWeek: daysPerWeekNum,
+          workoutTimeSlot: state.workoutTimeSlot || 'morning',
+          totalDays,
+          startDate: state.startDate || new Date().toISOString().split('T')[0],
+          hasSnacks: Boolean(metrics.hasSnacks),
+          suppCalories: Math.round(Number(metrics.suppCalories) || 0),
+          suppTotalGrams: Math.round(Number(metrics.suppTotalGrams) || 0)
+        },
+        mealRows,
+        workoutRows
+      };
+    }
+
+    function ensureFrozenBookPlanSnapshot() {
+      const totalDays = getSelectedPlanInfo().totalDays;
+      if (isValidFrozenBookPlan(state.frozenBookPlan, totalDays)) {
+        postFrozenBookPlanToParent(state.frozenBookPlan);
+        return state.frozenBookPlan;
+      }
+      if (!state.isDemoReadOnly) {
+        try {
+          const existingSaved = loadSavedBookSnapshot();
+          if (existingSaved && isValidFrozenBookPlan(existingSaved.bookPlanSnapshot, totalDays)) {
+            state.frozenBookPlan = existingSaved.bookPlanSnapshot;
+            postFrozenBookPlanToParent(state.frozenBookPlan);
+            return state.frozenBookPlan;
+          }
+        } catch (_e) {}
+      }
+      const freshPlan = buildFrozenBookPlanSnapshot();
+      state.frozenBookPlan = freshPlan;
+      if (state.isPaid && !state.isDemoReadOnly) {
+        persistUnlockedBook();
+      } else {
+        postFrozenBookPlanToParent(freshPlan);
+      }
+      return freshPlan;
+    }
+
+    function hydrateFrozenMealRowForBook(raw) {
+      const bStats = raw.breakfast.stats || {};
+      const lStats = raw.lunch.stats || {};
+      const dStats = raw.dinner.stats || {};
+      const bMeal = {
+        id: raw.breakfast.id,
+        plateType: raw.breakfast.plateType || 'canjeero_eggs',
+        title: raw.breakfast.title,
+        desc: raw.breakfast.englishName || ''
+      };
+      const lMeal = {
+        id: raw.lunch.id,
+        plateType: raw.lunch.plateType || 'rice_chicken',
+        title: raw.lunch.title,
+        desc: raw.lunch.englishName || ''
+      };
+      const dMeal = {
+        id: raw.dinner.id,
+        plateType: raw.dinner.plateType || 'light_chicken',
+        title: raw.dinner.title,
+        desc: raw.dinner.englishName || ''
+      };
+      return {
+        day: raw.day,
+        weekdayName: raw.weekdayName,
+        shortDate: raw.shortDate,
+        dateLabel: raw.dateLabel,
+        isFridayHoliday: Boolean(raw.isFridayHoliday),
+        isCatalogSynced: false,
+        selectionMode: 'book_static',
+        frequency: (Array.isArray(raw.snacks) && raw.snacks.length > 0) ? 4 : 3,
+        daySlots: null,
+        breakfastMeal: bMeal,
+        breakfastPhoto: REAL_FOOD_PHOTOS[bMeal.plateType] || REAL_FOOD_PHOTOS.canjeero_eggs,
+        breakfastStats: bStats,
+        breakfastText: `${(bStats.breakdownLines || []).join(' • ')} • ${formatMacroLine(bStats)}`,
+        breakfastTime: raw.breakfast.timeRange || '07:30 – 08:30 AM',
+        lunchMeal: lMeal,
+        lunchPhoto: REAL_FOOD_PHOTOS[lMeal.plateType] || REAL_FOOD_PHOTOS.rice_chicken,
+        lunchStats: lStats,
+        lunchText: `${(lStats.breakdownLines || []).join(' • ')} • ${formatMacroLine(lStats)}`,
+        lunchTime: raw.lunch.timeRange || '01:00 – 02:00 PM',
+        dinnerMeal: dMeal,
+        dinnerPhoto: REAL_FOOD_PHOTOS[dMeal.plateType] || REAL_FOOD_PHOTOS.light_chicken,
+        dinnerStats: dStats,
+        dinnerText: `${(dStats.breakdownLines || []).join(' • ')} • ${formatMacroLine(dStats)}`,
+        dinnerTime: raw.dinner.timeRange || '07:00 – 08:30 PM',
+        extraSnacks: Array.isArray(raw.snacks) ? raw.snacks : [],
+        extraDrinks: Array.isArray(raw.drinks) ? raw.drinks : [],
+        extraSides: Array.isArray(raw.sides) ? raw.sides : [],
+        snackStatsSum: { kcalApprox: 0, pGrams: 0, cGrams: 0, fGrams: 0, fiberGrams: 0 },
+        extrasStatsSum: { kcalApprox: 0, pGrams: 0, cGrams: 0, fGrams: 0, fiberGrams: 0 },
+        dayTotalKcal: raw.dayTotalKcal,
+        dayTotalP: raw.dayTotalP,
+        dayTotalC: raw.dayTotalC,
+        dayTotalF: raw.dayTotalF,
+        dayTotalFiber: raw.dayTotalFiber
+      };
+    }
+
+    function hydrateFrozenWorkoutRowForBook(raw) {
+      const pUrl = raw.isFridayHoliday
+        ? WORKOUT_PHOTOS.rest
+        : (raw.isRecovery
+          ? WORKOUT_PHOTOS.recovery
+          : (WORKOUT_PHOTOS[raw.photoKey] || WORKOUT_PHOTOS.core));
+      return {
+        day: raw.day,
+        weekdayName: raw.weekdayName,
+        shortDate: raw.shortDate,
+        dateLabel: raw.dateLabel,
+        isFridayHoliday: Boolean(raw.isFridayHoliday),
+        photoUrl: pUrl,
+        sessionName: raw.sessionName,
+        timeRangeText: raw.timeRangeText,
+        durationLabel: raw.durationLabel,
+        timeSlot: raw.timeSlot,
+        focusNote: raw.focusNote,
+        exerciseSteps: Array.isArray(raw.exerciseSteps) ? raw.exerciseSteps : [],
+        safetyNote: raw.safetyNote || ''
+      };
+    }
+
     function persistUnlockedBook() {
+      if (state.isDemoReadOnly) return;
       if (!state.isPaid) return;
       try {
+        const totalDays = getSelectedPlanInfo().totalDays;
+        let existingFrozen = null;
+        try {
+          const prevRaw = localStorage.getItem(FITPLAN_BOOK_STORAGE_KEY);
+          if (prevRaw) {
+            const prevObj = JSON.parse(prevRaw);
+            if (prevObj && isValidFrozenBookPlan(prevObj.bookPlanSnapshot, totalDays)) {
+              existingFrozen = prevObj.bookPlanSnapshot;
+            }
+          }
+        } catch (_e2) {}
+
+        // Freeze ONCE when the Book is prepared; NEVER overwrite an existing frozen Book plan.
+        const frozenPlan = existingFrozen
+          || (isValidFrozenBookPlan(state.frozenBookPlan, totalDays) ? state.frozenBookPlan : buildFrozenBookPlanSnapshot());
+        state.frozenBookPlan = frozenPlan;
+
         const payload = {
           version: 1,
           selectedPlan: state.selectedPlan || '3m',
@@ -1071,9 +1542,11 @@
           orderToken: state.orderToken || '',
           passInfo: state.passInfo || null,
           profile: buildProfileSnapshot(),
+          bookPlanSnapshot: frozenPlan,
           savedAt: new Date().toISOString()
         };
         localStorage.setItem(FITPLAN_BOOK_STORAGE_KEY, JSON.stringify(payload));
+        postFrozenBookPlanToParent(frozenPlan);
       } catch (_e) {}
     }
 
@@ -1152,6 +1625,9 @@
       state.step = steps.length - 1;
       state.bookViewMode = 'today';
       state.selectedBookDay = getTodayBookDayIndex(getSelectedPlanInfo().totalDays);
+      state.frozenBookPlan = isValidFrozenBookPlan(savedObj.bookPlanSnapshot, getSelectedPlanInfo().totalDays)
+        ? savedObj.bookPlanSnapshot
+        : null;
       persistUnlockedBook();
       return true;
     }
@@ -3256,6 +3732,11 @@
     }
 
     function getSelectedMeals(mealKey) {
+      // Once the Book is prepared/paid, it ALWAYS reads its own static onboarding baseline
+      // and NEVER pulls dynamic meal edits made inside the App.
+      if (state && state.isPaid) {
+        return getBookBaselineMeals(mealKey);
+      }
       const snap = getActiveSyncedCatalogSnapshot();
       if (snap && snap.pools && Object.prototype.hasOwnProperty.call(snap.pools, mealKey)) {
         const list = Array.isArray(snap.pools[mealKey]) ? snap.pools[mealKey] : [];
@@ -3270,14 +3751,7 @@
         return [];
       }
 
-      const ids = Array.isArray(state[mealKey]) ? state[mealKey] : [];
-      let pool = mealDatabase[mealKey] || [];
-      if (mealKey === 'dinner' && isHeavyDinnerBlocked()) {
-        pool = pool.filter(item => !item.isHeavy);
-      }
-      const matched = pool.filter(item => ids.includes(item.id));
-      if (matched.length > 0) return matched;
-      return pool.length > 0 ? [pool[0]] : [{ id: '1', plateType: 'rice_chicken', title: 'Cunto Soomaali dheellitiran', desc: 'Jadwalka cuntada maalinlaha ah' }];
+      return getBookBaselineMeals(mealKey);
     }
 
     function buildCustomWorkouts(phaseNum = 1) {
@@ -4430,74 +4904,116 @@
         }
       },
       {
-        tag: () => isPregnantUser()
-          ? 'Dhaqdhaqaaqa, Nasashada & Biyaha Uurka • 3/11'
-          : (isBreastfeedingUser() ? 'Hawlaha, Hurdada & Biyaha Nuujinta • 3/11' : 'Shaqada, Hurdada & Biyaha • 3/11'),
-        title: () => isPregnantUser()
-          ? 'Dhaqdhaqaaqaaga maalinlaha ah, hurdada & biyaha uurka'
-          : (isBreastfeedingUser() ? 'Hawlaha maalinlaha ah, hurdada & biyaha aad cabto' : 'Dhaqdhaqaaqaaga shaqo, hurdada habeenkii & biyaha aad cabto'),
-        sub: () => isPregnantUser()
-          ? 'Hurdada fiican iyo biyaha badani waxay hoos u dhigaan bararka lugaha, calool-istaagga, iyo daalka uurka.'
-          : (isBreastfeedingUser()
-            ? 'Soo-toosidda habeenkii & nuujintu waxay u baahan yihiin biyo badan iyo nasasho si jirku dib ugu soo kabto.'
-            : 'Hurdada iyo biyuhu waxay si toos ah u saameeyaan gubashada baruurta, gaajada, iyo soo kabashada murqaha.'),
-        render: () => `
-          <div class="mb-5">
-            <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
-              1. Dhaqdhaqaaqa Shaqada Maalintii (NEAT)
-            </div>
-            <div class="space-y-2">
-              ${renderSingleOption('dailyActivity', 'sedentary', '1', 'Fadhi Badan (Xafiis / Baabuur / Guriga)', 'Dhaqdhaqaaq kooban maalinta inteeda badan', state.dailyActivity === 'sedentary', false)}
-              ${renderSingleOption('dailyActivity', 'light', '2', 'Dhaqdhaqaaq Fudud (Hawl Guri / Socod Yar)', 'Socod dhexdhexaad ah qayb ka mid ah maalinta', state.dailyActivity === 'light', false)}
-              ${renderSingleOption('dailyActivity', 'moderate', '3', 'Dhaqdhaqaaq Joogto Ah (Shaqo Socod Leh)', 'Socod badan iyo hawl maalmeed firfircoon', state.dailyActivity === 'moderate', false)}
-              ${renderSingleOption('dailyActivity', 'heavy', '4', isPregnantUser() || isBreastfeedingUser() ? 'Hawl Badan Oo Joogto Ah' : 'Shaqo Culus / Muruq / Garoon Maalinle Ah', isPregnantUser() || isBreastfeedingUser() ? 'Tamar bixin badan (Waa muhiim inaad nasato)' : 'Tamar bixinta ugu badan maalintii', state.dailyActivity === 'heavy', false)}
-            </div>
-          </div>
-
-          <div class="pt-4 border-t border-offWhite/15 mb-5">
-            <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
-              2. Imisa Saac Ayaad Seexataa Habeenkii?
-            </div>
-            <div class="grid grid-cols-3 gap-2">
-              ${[
-                { id: '<6h', title: '< 6 Saac', sub: 'Hurdo yar' },
-                { id: '6-7h', title: '6 – 7 Saac', sub: 'Dhexdhexaad' },
-                { id: '7-8h', title: '7 – 8+ Saac', sub: 'Buuxda' }
-              ].map(opt => `
-                <button type="button" data-field="sleepHours" data-val="${opt.id}" data-auto="0"
-                  class="single-opt-btn p-3 rounded-xl border-2 text-center transition ${state.sleepHours === opt.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
-                  <div class="text-xs font-extrabold">${opt.title}</div>
-                  <div class="text-[10px] text-offWhite/65 mt-0.5">${opt.sub}</div>
-                </button>
+        tag: () => {
+          const sub = Math.max(1, Math.min(3, Number(state.activitySubStep) || 1));
+          const base = isPregnantUser()
+            ? (sub === 1 ? 'Dhaqdhaqaaqa Uurka' : (sub === 2 ? 'Hurdada Uurka' : 'Biyaha Uurka'))
+            : (isBreastfeedingUser()
+              ? (sub === 1 ? 'Hawlaha Nuujinta' : (sub === 2 ? 'Hurdada Hooyada' : 'Biyaha Nuujinta'))
+              : (sub === 1 ? 'Dhaqdhaqaaqa Shaqo' : (sub === 2 ? 'Hurdada Habeenkii' : 'Biyaha Maalintii')));
+          return `${base} • 3/11 (${sub}/3)`;
+        },
+        title: () => {
+          const sub = Math.max(1, Math.min(3, Number(state.activitySubStep) || 1));
+          if (sub === 1) {
+            return isPregnantUser()
+              ? 'Sidee yahay dhaqdhaqaaqaaga maalinlaha ah?'
+              : 'Dhaqdhaqaaqaaga shaqada maalintii (NEAT)';
+          }
+          if (sub === 2) {
+            return 'Imisa saac ayaad seexataa habeenkii?';
+          }
+          return 'Biyo intee le’eg ayaad hadda cabtaa maalintii?';
+        },
+        sub: () => {
+          const sub = Math.max(1, Math.min(3, Number(state.activitySubStep) || 1));
+          if (sub === 1) {
+            return isPregnantUser()
+              ? 'Dooro heerka dhaqdhaqaaqaaga maalinlaha ah si aan u qiyaasno tamartaada.'
+              : 'Kani wuxuu naga caawiyaa inaan si sax ah u xisaabinno tamarta aad gubto maalintii.';
+          }
+          if (sub === 2) {
+            return isBreastfeedingUser()
+              ? 'Soo-toosidda habeenkii & nuujintu waxay u baahan yihiin nasasho si jirku dib ugu soo kabto.'
+              : 'Hurdadu waxay si toos ah u saameysaa gubashada baruurta, gaajada, iyo soo kabashada murqaha.';
+          }
+          return isPregnantUser()
+            ? 'Biyaha badani waxay hoos u dhigaan bararka lugaha, calool-istaagga, iyo daalka uurka.'
+            : 'Cabidda biyaha saxda ah waxay kordhisaa tamarta waxayna caawisaa natiijadaada.';
+        },
+        render: () => {
+          const sub = Math.max(1, Math.min(3, Number(state.activitySubStep) || 1));
+          const subProgressHtml = `
+            <div class="mb-5 flex items-center gap-2">
+              ${[1, 2, 3].map(n => `
+                <div class="h-1.5 flex-1 rounded-full transition-all ${n <= sub ? 'bg-emeraldBrand' : 'bg-offWhite/15'}"></div>
               `).join('')}
+              <span class="text-[11px] font-bold text-offWhite/70 shrink-0 ml-1">${sub} / 3</span>
             </div>
-          </div>
+          `;
 
-          <div class="pt-4 border-t border-offWhite/15 mb-4">
-            <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
-              3. Biyo Intee Le’eg Ayaad Hadda Cabtaa Maalintii?
+          const questionHtml = sub === 1 ? `
+            <div class="mb-5">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2.5">
+                1. Dhaqdhaqaaqa Shaqada Maalintii (NEAT)
+              </div>
+              <div class="space-y-2.5">
+                ${renderSingleOption('dailyActivity', 'sedentary', '1', 'Fadhi Badan (Xafiis / Baabuur / Guriga)', 'Dhaqdhaqaaq kooban maalinta inteeda badan', state.dailyActivity === 'sedentary', false)}
+                ${renderSingleOption('dailyActivity', 'light', '2', 'Dhaqdhaqaaq Fudud (Hawl Guri / Socod Yar)', 'Socod dhexdhexaad ah qayb ka mid ah maalinta', state.dailyActivity === 'light', false)}
+                ${renderSingleOption('dailyActivity', 'moderate', '3', 'Dhaqdhaqaaq Joogto Ah (Shaqo Socod Leh)', 'Socod badan iyo hawl maalmeed firfircoon', state.dailyActivity === 'moderate', false)}
+                ${renderSingleOption('dailyActivity', 'heavy', '4', isPregnantUser() || isBreastfeedingUser() ? 'Hawl Badan Oo Joogto Ah' : 'Shaqo Culus / Muruq / Garoon Maalinle Ah', isPregnantUser() || isBreastfeedingUser() ? 'Tamar bixin badan (Waa muhiim inaad nasato)' : 'Tamar bixinta ugu badan maalintii', state.dailyActivity === 'heavy', false)}
+              </div>
             </div>
-            <div class="grid grid-cols-3 gap-2">
-              ${[
-                { id: 'low', title: '1 – 3 Koob', sub: '(< 1 Litir)' },
-                { id: 'medium', title: '4 – 6 Koob', sub: '(~1.5 Litir)' },
-                { id: 'high', title: '7+ Koob', sub: '(2+ Litir)' }
-              ].map(opt => `
-                <button type="button" data-field="currentWater" data-val="${opt.id}" data-auto="0"
-                  class="single-opt-btn p-3 rounded-xl border-2 text-center transition ${state.currentWater === opt.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
-                  <div class="text-xs font-extrabold">${opt.title}</div>
-                  <div class="text-[10px] text-offWhite/65 mt-0.5">${opt.sub}</div>
-                </button>
-              `).join('')}
+          ` : (sub === 2 ? `
+            <div class="mb-5">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2.5">
+                2. Imisa Saac Ayaad Seexataa Habeenkii?
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                ${[
+                  { id: '<6h', title: '< 6 Saac', sub: 'Hurdo yar' },
+                  { id: '6-7h', title: '6 – 7 Saac', sub: 'Dhexdhexaad' },
+                  { id: '7-8h', title: '7 – 8+ Saac', sub: 'Buuxda' }
+                ].map(opt => `
+                  <button type="button" data-field="sleepHours" data-val="${opt.id}" data-auto="0"
+                    class="single-opt-btn p-4 rounded-xl border-2 text-center transition ${state.sleepHours === opt.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75 hover:border-offWhite/35'}">
+                    <div class="text-sm font-extrabold">${opt.title}</div>
+                    <div class="text-xs text-offWhite/65 mt-1">${opt.sub}</div>
+                  </button>
+                `).join('')}
+              </div>
             </div>
-          </div>
+          ` : `
+            <div class="mb-5">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2.5">
+                3. Biyo Intee Le’eg Ayaad Hadda Cabtaa Maalintii?
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                ${[
+                  { id: 'low', title: '1 – 3 Koob', sub: '(< 1 Litir)' },
+                  { id: 'medium', title: '4 – 6 Koob', sub: '(~1.5 Litir)' },
+                  { id: 'high', title: '7+ Koob', sub: '(2+ Litir)' }
+                ].map(opt => `
+                  <button type="button" data-field="currentWater" data-val="${opt.id}" data-auto="0"
+                    class="single-opt-btn p-4 rounded-xl border-2 text-center transition ${state.currentWater === opt.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75 hover:border-offWhite/35'}">
+                    <div class="text-sm font-extrabold">${opt.title}</div>
+                    <div class="text-xs text-offWhite/65 mt-1">${opt.sub}</div>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          `);
 
-          <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
-          <div class="flex gap-3">
-            <button type="button" id="btnBack" class="w-1/3 py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
-            <button type="button" id="btnNextActivityPrior" class="w-2/3 py-3.5 px-5 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold transition">Sii wad →</button>
-          </div>
-        `
+          return `
+            ${subProgressHtml}
+            ${questionHtml}
+            <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
+            <div class="flex gap-3">
+              <button type="button" id="btnBack" class="w-1/3 py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
+              <button type="button" id="btnNextActivityPrior" class="w-2/3 py-3.5 px-5 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold transition">Sii wad →</button>
+            </div>
+          `;
+        }
       },
       {
         tag: () => isPregnantUser()
@@ -4568,18 +5084,41 @@
         }
       },
       {
-        tag: () => isPregnantUser()
-          ? 'Goobta & Badbaadada Uurka • 5/11'
-          : (isBreastfeedingUser() ? 'Goobta & Soo-Kabashada Dhalmada • 5/11' : 'Goobta & Caqabadaha Caafimaadka • 5/11'),
-        title: () => isPregnantUser()
-          ? 'Intee ku dhaqdhaqaaqdaa, xaalad gaar ahina ma jirtaa?'
-          : (isBreastfeedingUser() ? 'Intee ku jimicsataa, xanuun ama soo-kabasho dhalmo ma jirtaa?' : 'Intee ku jimicsataa, caqabad caafimaadna ma jirtaa?'),
-        sub: () => isPregnantUser()
-          ? 'Waxaan kaa fogaynaynaa jimicsiga caloosha/dhabarka lagu jiifsado ama boodboodka. La tasho dhakhtarkaaga haddii xanuun jiro.'
-          : (isBreastfeedingUser()
-            ? 'Waxaan kaa saarnay crunches & boodboodka dhaawaca caloosha jilicsan/qalliinka; waxaad helaysaa Core Repair & Body Toning.'
-            : 'Waxaan ku habaynaynaa jimicsiga qalabka aad haysato, waxaanan ka saaraynaa wixii culays saara jilbaha, dhabarka, ama wadnaha.'),
+        tag: () => {
+          const sub = Math.max(1, Math.min(2, Number(state.workoutLocSubStep) || 1));
+          const base = isPregnantUser()
+            ? (sub === 1 ? 'Goobta Dhaqdhaqaaqa Uurka' : 'Badbaadada Uurka')
+            : (isBreastfeedingUser()
+              ? (sub === 1 ? 'Goobta Jimicsiga Hooyada' : 'Soo-Kabashada Dhalmada')
+              : (sub === 1 ? 'Goobta Jimicsiga' : 'Caqabadaha Caafimaadka'));
+          return `${base} • 5/11 (${sub}/2)`;
+        },
+        title: () => {
+          const sub = Math.max(1, Math.min(2, Number(state.workoutLocSubStep) || 1));
+          if (sub === 1) {
+            return isPregnantUser()
+              ? 'Intee ku dhaqdhaqaaqdaa?'
+              : 'Intee ku jimicsataa?';
+          }
+          return isPregnantUser()
+            ? 'Xaalad gaar ahina ma jirtaa?'
+            : (isBreastfeedingUser() ? 'Xanuun ama soo-kabasho dhalmo ma jirtaa?' : 'Caqabad caafimaad ma jirtaa?');
+        },
+        sub: () => {
+          const sub = Math.max(1, Math.min(2, Number(state.workoutLocSubStep) || 1));
+          if (sub === 1) {
+            return isPregnantUser()
+              ? 'Waxaan kuu habaynaynaa dhaqdhaqaaq ammaan ah oo ku habboon goobta aad doorato.'
+              : 'Waxaan ku habaynaynaa jimicsiga qalabka iyo goobta aad haysato.';
+          }
+          return isPregnantUser()
+            ? 'Waxaan kaa fogaynaynaa jimicsiga caloosha/dhabarka lagu jiifsado ama boodboodka. La tasho dhakhtarkaaga haddii xanuun jiro.'
+            : (isBreastfeedingUser()
+              ? 'Waxaan kaa saarnay crunches & boodboodka dhaawaca caloosha jilicsan/qalliinka; waxaad helaysaa Core Repair & Body Toning.'
+              : 'Waxaan ka saaraynaa wixii culays saara jilbaha, dhabarka, ama wadnaha.');
+        },
         render: () => {
+          const sub = Math.max(1, Math.min(2, Number(state.workoutLocSubStep) || 1));
           const isPreg = isPregnantUser();
           const isBf = isBreastfeedingUser();
           const barrierItems = isPreg ? [
@@ -4598,9 +5137,19 @@
             { id: 'back_pain', title: 'Dhabar xanuun (Back Pain)', desc: 'Xoojinaya murqaha taageera dhabarka iyadoo taxaddar la samaynayo' },
             { id: 'heart_condition', title: 'Wadno xanuun / Neeftuur', desc: 'Jimicsi aad u deggan (Low-intensity) oo la-tashi dhakhtar leh' }
           ]);
-          return `
+
+          const subProgressHtml = `
+            <div class="mb-5 flex items-center gap-2">
+              ${[1, 2].map(n => `
+                <div class="h-1.5 flex-1 rounded-full transition-all ${n <= sub ? 'bg-emeraldBrand' : 'bg-offWhite/15'}"></div>
+              `).join('')}
+              <span class="text-[11px] font-bold text-offWhite/70 shrink-0 ml-1">${sub} / 2</span>
+            </div>
+          `;
+
+          const questionHtml = sub === 1 ? `
             <div class="mb-5">
-              <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">1. Goobta Jimicsiga</div>
+              <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2.5">1. Goobta Jimicsiga</div>
               ${isPreg ? `
                 <div class="grid grid-cols-1 gap-2.5">
                   ${renderSingleOption('location', 'home', '1', 'Guriga 100% (Prenatal Home)', 'Jimicsi ammaan ah oo guriga ah (Cat-Cow, Wall Push-ups, Kegel)', state.location === 'home', false)}
@@ -4622,9 +5171,9 @@
                 </div>
               `)}
             </div>
-
-            <div class="pt-4 border-t border-offWhite/15 mb-4">
-              <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">2. ${isPreg ? 'Xaaladda Uurka & Caafimaadka (Dooro wixii jira)' : (isBf ? 'Xaaladda Dhalmada & Caafimaadka (Dooro wixii jira)' : 'Caqabadaha Caafimaadka (Dooro wixii jira)')}</div>
+          ` : `
+            <div class="mb-5">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2.5">2. ${isPreg ? 'Xaaladda Uurka & Caafimaadka (Dooro wixii jira)' : (isBf ? 'Xaaladda Dhalmada & Caafimaadka (Dooro wixii jira)' : 'Caqabadaha Caafimaadka (Dooro wixii jira)')}</div>
               <div class="space-y-2.5">
                 ${barrierItems.map(item => {
                   const checked = state.barriers.includes(item.id);
@@ -4652,7 +5201,11 @@
                 </div>
               ` : ''}
             </div>
+          `;
 
+          return `
+            ${subProgressHtml}
+            ${questionHtml}
             <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
             <div class="flex gap-3">
               <button type="button" id="btnBack" class="w-1/3 py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
@@ -4662,94 +5215,142 @@
         }
       },
       {
-        tag: () => isPregnantUser()
-          ? 'Jadwalka & Waqtiga Dhaqdhaqaaqa Uurka • 6/11'
-          : (isBreastfeedingUser() ? 'Jadwalka Hooyada Nuujinaysa • 6/11' : 'Jadwalka & Waqtiga Jimicsiga • 6/11'),
-        title: () => isPregnantUser()
-          ? 'Muddada fudud, maalmaha toddobaadka & saacadda'
-          : (isBreastfeedingUser() ? 'Muddada kooban ee hooyada ku habboon & maalmaha' : 'Muddada, maalmaha toddobaadka, taariikhda & saacadda jimicsiga'),
-        sub: () => isPregnantUser()
-          ? 'Hooyada uurka leh waxaa ugu habboon 20–45 daqiiqo oo deggan (adigoo hadli kara). Jimcaha waa maalin nasasho buuxda.'
-          : (isBreastfeedingUser()
-            ? '20–45 daqiiqo oo joogto ah ayaad ku soo celin kartaa caloosha & jirka adigoon ku daalin caanuhuna aysan yaraan.'
-            : 'Jimcaha waa maalin fasax/nasasho ah, tababarkuna wuxuu u sii hormarayaa bil kasta si jirkaagu u dhismo.'),
+        tag: () => {
+          const sub = Math.max(1, Math.min(4, Number(state.scheduleSubStep) || 1));
+          const labels = [
+            'Muddada Jimicsiga',
+            'Maalmaha Toddobaadkii',
+            'Taariikhda Bilowga',
+            'Saacadda Jimicsiga'
+          ];
+          return `${labels[sub - 1]} • 6/11 (${sub}/4)`;
+        },
+        title: () => {
+          const sub = Math.max(1, Math.min(4, Number(state.scheduleSubStep) || 1));
+          if (sub === 1) {
+            return isPregnantUser()
+              ? 'Muddada dhaqdhaqaaqa maalintii'
+              : (isBreastfeedingUser() ? 'Muddada jimicsiga ee ku habboon hooyada' : 'Intee daqiiqo ayaad jimicsan kartaa maalintii?');
+          }
+          if (sub === 2) {
+            return 'Imisa maalmood ayaad jimicsanaysaa toddobaadkii?';
+          }
+          if (sub === 3) {
+            return 'Goorma ayaad billaabeysaa qorshahaaga?';
+          }
+          return 'Waqti noocee ah ayaad jeceshahay inaad jimicsato?';
+        },
+        sub: () => {
+          const sub = Math.max(1, Math.min(4, Number(state.scheduleSubStep) || 1));
+          if (sub === 1) {
+            return isPregnantUser()
+              ? 'Hooyada uurka leh waxaa ugu habboon 20–45 daqiiqo oo deggan (adigoo hadli kara).'
+              : (isBreastfeedingUser()
+                ? '20–45 daqiiqo oo joogto ah ayaad ku soo celin kartaa caloosha & jirka adigoon ku daalin.'
+                : 'Dooro muddada aad si joogto ah u awooddo maalin kasta ee tababarka.');
+          }
+          if (sub === 2) {
+            return 'Jimcaha waa maalin fasax/nasasho buuxda ah, maalmaha kalena waxaa loo qaybinayaa tababar & nasasho.';
+          }
+          if (sub === 3) {
+            return 'Dooro taariikhda Maalinta 1aad si aan jadwalkaaga maalinlaha ah uga billowno maalintaas.';
+          }
+          return 'Waxaan saacaddan ku xiraynaa jadwalka buuggaaga iyo xusuusinta (alarm-ka) jimicsiga.';
+        },
         render: () => {
+          const sub = Math.max(1, Math.min(4, Number(state.scheduleSubStep) || 1));
           const isPreg = isPregnantUser();
           const isBf = isBreastfeedingUser();
-          return `
-          <div class="space-y-4 mb-4">
-            <div>
-              <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">1. Muddada Maalintii</div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+
+          const subProgressHtml = `
+            <div class="mb-5 flex items-center gap-2">
+              ${[1, 2, 3, 4].map(n => `
+                <div class="h-1.5 flex-1 rounded-full transition-all ${n <= sub ? 'bg-emeraldBrand' : 'bg-offWhite/15'}"></div>
+              `).join('')}
+              <span class="text-[11px] font-bold text-offWhite/70 shrink-0 ml-1">${sub} / 4</span>
+            </div>
+          `;
+
+          const questionHtml = sub === 1 ? `
+            <div class="mb-5">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2.5">1. Muddada Maalintii</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 ${renderSingleOption('duration', '20-30m', '1', '20 – 30 Daqiiqo', isPreg ? 'Ugu habboon uurka (Deggan)' : (isBf ? 'Ugu habboon hooyada & ilmaha' : 'Degdeg & kooban'), state.duration === '20-30m', false)}
                 ${renderSingleOption('duration', '45m', '2', '45 Daqiiqo', isPreg || isBf ? 'Dhexdhexaad & nasasho leh' : 'Dhexdhexaad & dheellitiran', state.duration === '45m', false)}
                 ${isPreg ? '' : renderSingleOption('duration', '1h', '3', '1 Saac (60m)', isBf ? 'Haddii waqti & tamar buuxda hayso' : 'Tababar buuxa', state.duration === '1h', false)}
                 ${isPreg || isBf ? '' : renderSingleOption('duration', '1.5-2h', '4', '1.5 – 2 Saac', 'Ciyaaryahan / Sare', state.duration === '1.5-2h', false)}
               </div>
             </div>
-
-            <div>
-              <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">2. Maalmaha Toddobaadkii (Jimce = Fasax)</div>
-              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          ` : (sub === 2 ? `
+            <div class="mb-5">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2.5">2. Maalmaha Toddobaadkii (Jimce = Fasax)</div>
+              <div class="grid grid-cols-2 gap-2.5">
                 ${(isPreg
                   ? [
-                      { id: '3', title: '3 Maalmood' },
-                      { id: '4', title: '4 Maalmood' },
-                      { id: '5', title: '5 Maalmood (Socod)' }
+                      { id: '3', title: '3 Maalmood', sub: 'Deggan & nasasho badan' },
+                      { id: '4', title: '4 Maalmood', sub: 'Dheellitiran' },
+                      { id: '5', title: '5 Maalmood (Socod)', sub: 'Socod maalinle ah' }
                     ]
                   : (isBf
                     ? [
-                        { id: '3', title: '3 Maalmood' },
-                        { id: '4', title: '4 Maalmood' },
-                        { id: '5', title: '5 Maalmood' }
+                        { id: '3', title: '3 Maalmood', sub: 'Bilow fudud' },
+                        { id: '4', title: '4 Maalmood', sub: 'Dheellitiran' },
+                        { id: '5', title: '5 Maalmood', sub: 'Firfircoon' }
                       ]
                     : [
-                        { id: '3', title: '3 Maalmood' },
-                        { id: '4', title: '4 Maalmood' },
-                        { id: '5', title: '5 Maalmood' },
-                        { id: '6', title: '6 Maalmood' }
+                        { id: '3', title: '3 Maalmood', sub: 'Bilow / mashquul' },
+                        { id: '4', title: '4 Maalmood', sub: 'Dheellitiran' },
+                        { id: '5', title: '5 Maalmood', sub: 'Natiijo degdeg ah' },
+                        { id: '6', title: '6 Maalmood', sub: 'Heer sare' }
                       ])
                 ).map(d => `
                   <button type="button" data-field="daysPerWeek" data-val="${d.id}" data-auto="0"
-                    class="single-opt-btn p-2.5 rounded-xl border-2 text-xs font-extrabold text-center transition ${state.daysPerWeek === d.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
-                    ${d.title}
+                    class="single-opt-btn p-4 rounded-xl border-2 text-center transition ${state.daysPerWeek === d.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75 hover:border-offWhite/35'}">
+                    <div class="text-sm font-extrabold">${d.title}</div>
+                    <div class="text-[11px] text-offWhite/65 mt-1">${d.sub}</div>
                   </button>
                 `).join('')}
               </div>
             </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label for="startDateInput" class="block text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-1.5">3. Taariikhda Bilowga (Maalinta 1)</label>
-                <div class="flex items-center bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-3 py-1">
-                  <input type="date" id="startDateInput" value="${escapeAttr(state.startDate)}"
-                    class="w-full bg-transparent text-offWhite text-sm font-bold py-2.5 outline-none" />
-                </div>
+          ` : (sub === 3 ? `
+            <div class="mb-5">
+              <label for="startDateInput" class="block text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2.5">3. Taariikhda Bilowga (Maalinta 1)</label>
+              <div class="flex items-center bg-navy border-2 border-offWhite/15 focus-within:border-emeraldBrand rounded-2xl px-4 py-2">
+                <input type="date" id="startDateInput" value="${escapeAttr(state.startDate)}"
+                  class="w-full bg-transparent text-offWhite text-base font-bold py-2.5 outline-none" />
               </div>
-              <div>
-                <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-1.5">4. Saacadda Jimicsiga</div>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  ${[
-                    { id: 'morning', label: `Subax (${getWorkoutTimeWindow('morning', state.duration || '45m').rangeStr})` },
-                    { id: 'afternoon', label: `Galab (${getWorkoutTimeWindow('afternoon', state.duration || '45m').rangeStr})` },
-                    { id: 'evening', label: `Fiid (${getWorkoutTimeWindow('evening', state.duration || '45m').rangeStr})` }
-                  ].map(t => `
-                    <button type="button" data-field="workoutTimeSlot" data-val="${t.id}" data-auto="0"
-                      class="single-opt-btn py-2.5 px-3 rounded-xl border-2 text-xs font-bold text-left sm:text-center transition leading-snug ${state.workoutTimeSlot === t.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75'}">
-                      ${t.label}
-                    </button>
-                  `).join('')}
-                </div>
+              <p class="text-[11px] text-offWhite/60 mt-2">
+                Maalinta 1aad ee buuggaaga iyo app-kaaga waxay ka billaabanaysaa taariikhdan.
+              </p>
+            </div>
+          ` : `
+            <div class="mb-5">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2.5">4. Saacadda Jimicsiga</div>
+              <div class="grid grid-cols-1 gap-2.5">
+                ${[
+                  { id: 'morning', title: 'Subax', range: getWorkoutTimeWindow('morning', state.duration || '45m').rangeStr },
+                  { id: 'afternoon', title: 'Galab', range: getWorkoutTimeWindow('afternoon', state.duration || '45m').rangeStr },
+                  { id: 'evening', title: 'Fiid', range: getWorkoutTimeWindow('evening', state.duration || '45m').rangeStr }
+                ].map(t => `
+                  <button type="button" data-field="workoutTimeSlot" data-val="${t.id}" data-auto="0"
+                    class="single-opt-btn py-3.5 px-4 rounded-xl border-2 text-left transition flex items-center justify-between gap-2 ${state.workoutTimeSlot === t.id ? 'bg-emeraldBrand/20 border-emeraldBrand text-offWhite' : 'bg-navy border-offWhite/15 text-offWhite/75 hover:border-offWhite/35'}">
+                    <span class="text-sm font-extrabold">${t.title}</span>
+                    <span class="text-xs font-bold text-offWhite/70">${t.range}</span>
+                  </button>
+                `).join('')}
               </div>
             </div>
-          </div>
+          `));
 
-          <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
-          <div class="flex gap-3">
-            <button type="button" id="btnBack" class="w-1/3 py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
-            <button type="button" id="btnValidateScheduleSetup" class="w-2/3 py-3.5 px-5 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold transition">Sii wad →</button>
-          </div>
-        `;
+          return `
+            ${subProgressHtml}
+            ${questionHtml}
+            <div id="errorBanner" class="hidden mb-4 p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs sm:text-sm"></div>
+            <div class="flex gap-3">
+              <button type="button" id="btnBack" class="w-1/3 py-3.5 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold">← Dib</button>
+              <button type="button" id="btnValidateScheduleSetup" class="w-2/3 py-3.5 px-5 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold transition">Sii wad →</button>
+            </div>
+          `;
         }
       },
       {
@@ -5106,6 +5707,13 @@
       const startInfo = getScheduleDayInfo(startDay);
       const endInfo = getScheduleDayInfo(endDay);
       const dateRangeShort = `${startInfo.shortDate} – ${endInfo.shortDate}`;
+
+      // Serve the exact frozen static Book plan whenever the Book is prepared/paid.
+      if (state && state.isPaid && isValidFrozenBookPlan(state.frozenBookPlan, endDay)) {
+        const slicedMeals = state.frozenBookPlan.mealRows.slice(startDay - 1, endDay).map(hydrateFrozenMealRowForBook);
+        const slicedWorkouts = state.frozenBookPlan.workoutRows.slice(startDay - 1, endDay).map(hydrateFrozenWorkoutRowForBook);
+        return { startDay, endDay, dateRangeShort, mealRows: slicedMeals, workoutRows: slicedWorkouts };
+      }
 
       const durName = { '20-30m': '20–30 daqiiqo', '45m': '45 daqiiqo', '1h': '1 saac', '1.5-2h': '1.5–2 saac' }[state.duration] || '45 daqiiqo';
       const daysPerWeekNum = Number(state.daysPerWeek || 5);
@@ -6913,6 +7521,10 @@
     }
 
     function triggerDirectBookDownload(htmlContent) {
+      if (state && state.isDemoReadOnly) {
+        showStatusNotice('Tani waa nuqul demo ah oo akhris kaliya ah — lama dagsan karo, lamana daabici karo.', true);
+        return;
+      }
       try {
         const activePlan = getSelectedPlanInfo();
         const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
@@ -6938,6 +7550,10 @@
     }
 
     function openPrintableBookWindow(htmlContent) {
+      if (state && state.isDemoReadOnly) {
+        showStatusNotice('Tani waa nuqul demo ah oo akhris kaliya ah — lama dagsan karo, lamana daabici karo.', true);
+        return;
+      }
       try {
         const printWin = window.open('', '_blank');
         if (printWin && printWin.document) {
@@ -6972,6 +7588,9 @@
 
     function renderPlanAndPaywall() {
       const activePlan = getSelectedPlanInfo();
+      if (state.isPaid) {
+        ensureFrozenBookPlanSnapshot();
+      }
       const m = calculateScienceMetrics();
       const bPool = getSelectedMeals('breakfast');
       const lPool = getSelectedMeals('lunch');
@@ -7043,13 +7662,16 @@
         </div>
       ` : ''));
 
-      const day1MealB = bPool[0];
-      const day1MealL = lPool[0];
-      const day1MealD = dPool[0];
+      const frozenDay1 = (state.isPaid && isValidFrozenBookPlan(state.frozenBookPlan, 1))
+        ? state.frozenBookPlan.mealRows[0]
+        : null;
+      const day1MealB = frozenDay1 ? frozenDay1.breakfast : bPool[0];
+      const day1MealL = frozenDay1 ? frozenDay1.lunch : lPool[0];
+      const day1MealD = frozenDay1 ? frozenDay1.dinner : dPool[0];
       const primaryDrinkShort = getPrimaryDrinkShortLabel();
-      const d1BStats = getMealGramBreakdown(day1MealB, m, 'breakfast', primaryDrinkShort);
-      const d1LStats = getMealGramBreakdown(day1MealL, m, 'lunch', primaryDrinkShort);
-      const d1DStats = getMealGramBreakdown(day1MealD, m, 'dinner', primaryDrinkShort);
+      const d1BStats = frozenDay1 ? frozenDay1.breakfast.stats : getMealGramBreakdown(day1MealB, m, 'breakfast', primaryDrinkShort);
+      const d1LStats = frozenDay1 ? frozenDay1.lunch.stats : getMealGramBreakdown(day1MealL, m, 'lunch', primaryDrinkShort);
+      const d1DStats = frozenDay1 ? frozenDay1.dinner.stats : getMealGramBreakdown(day1MealD, m, 'dinner', primaryDrinkShort);
       const dailyInfoWebHtml = renderDailyInfoSummaryHtml(m, d1BStats, d1LStats, d1DStats, drPool, locName, durName, timeWindow.rangeStr, 'web');
 
       if (!state.isPaid) {
@@ -8414,14 +9036,19 @@
         </div>
       `;
 
-      const activeTab = (state.bookViewMode === 'full' || state.bookViewMode === 'tools') ? state.bookViewMode : 'today';
+      const isDemoReadOnly = Boolean(state.isDemoReadOnly);
+      const activeTab = isDemoReadOnly
+        ? (state.bookViewMode === 'today' ? 'today' : 'full')
+        : ((state.bookViewMode === 'full' || state.bookViewMode === 'tools') ? state.bookViewMode : 'today');
 
       return `
+        ${isDemoReadOnly ? `<div class="fp-demo-readonly relative">` : ''}
+        ${isDemoReadOnly ? `<div aria-hidden="true" class="fp-demo-watermark pointer-events-none absolute inset-0 z-30 rounded-2xl"></div>` : ''}
         ${heartNoticeHtml}
         ${femaleNoticeHtml}
 
         <div class="no-print mb-4 sticky top-1.5 z-20">
-          <div class="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-white/95 backdrop-blur border border-slate-200 shadow-md">
+          <div class="grid ${isDemoReadOnly ? 'grid-cols-2' : 'grid-cols-3'} gap-1 p-1 rounded-2xl bg-white/95 backdrop-blur border border-slate-200 shadow-md">
             <button type="button" data-book-mode="today"
               class="book-mode-btn min-h-[42px] py-2 px-2 rounded-xl font-extrabold text-[11px] sm:text-xs transition truncate ${
                 activeTab === 'today'
@@ -8438,6 +9065,7 @@
               }">
               📖 Buugga (${activePlan.totalDays}m)
             </button>
+            ${isDemoReadOnly ? '' : `
             <button type="button" data-book-mode="tools"
               class="book-mode-btn min-h-[42px] py-2 px-2 rounded-xl font-extrabold text-[11px] sm:text-xs transition truncate ${
                 activeTab === 'tools'
@@ -8446,16 +9074,27 @@
               }">
               📄 PDF &amp; QR
             </button>
+            `}
           </div>
         </div>
 
         ${activeTab === 'today' ? todayAppViewHtml : (activeTab === 'tools' ? toolsTabHtml : `
           <div class="no-print mb-4 flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-white border border-slate-200 shadow-xs">
-            <span class="text-xs font-extrabold text-[#13202E]">Buugga Buuxa (${activePlan.totalDays} Maalmood)</span>
-            <div class="flex items-center gap-2">
-              <button type="button" id="btnDownloadPdf" class="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#F59E0B] text-[#13202E] font-extrabold text-xs">⬇ Soo Degso PDF</button>
-              <button type="button" id="btnPrintPdf" class="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#13202E] text-white font-extrabold text-xs">🖨 Save PDF</button>
-            </div>
+            <span class="text-xs font-extrabold text-[#13202E]">
+              ${isDemoReadOnly
+                ? `Buugga Demo (${activePlan.totalDays} Maalmood) — Akhris Kaliya`
+                : `Buugga Buuxa (${activePlan.totalDays} Maalmood)`}
+            </span>
+            ${isDemoReadOnly ? `
+              <span class="text-[11px] font-bold text-[#B45309]">
+                Lama dagsan karo · Lama koobiyeyn karo · Lama daabici karo
+              </span>
+            ` : `
+              <div class="flex items-center gap-2">
+                <button type="button" id="btnDownloadPdf" class="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#F59E0B] text-[#13202E] font-extrabold text-xs">⬇ Soo Degso PDF</button>
+                <button type="button" id="btnPrintPdf" class="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#13202E] text-white font-extrabold text-xs">🖨 Save PDF</button>
+              </div>
+            `}
           </div>
           <div id="pdfStatusNotice" class="hidden mb-4"></div>
 
@@ -8511,6 +9150,7 @@
             ${m.isBreastfeeding ? `<p class="text-[#059669] font-semibold">• <strong>Nuujinta &amp; Caloosha (${escapeHtmlText(m.postpartumStageLabel)}):</strong> Ha samayn Crunches/Sit-ups ama gaajo daran (Crash Diet); cab 1 koob biyo nuujin kasta, qaado ${m.proteinGrams}g Borotiin maqaarka &amp; murqaha ah, una <strong>la tasho dhakhtarkaaga</strong> (${escapeHtmlText(m.birthRecoveryLabel)}).</p>` : ''}
           </div>
         `)}
+        ${isDemoReadOnly ? `</div>` : ''}
       `;
     }
 
@@ -8518,7 +9158,25 @@
       const btnBack = document.getElementById('btnBack');
       if (btnBack) {
         btnBack.addEventListener('click', () => {
-          if (state.step > 0) {
+          if (state.step === 2 && (Number(state.activitySubStep) || 1) > 1) {
+            state.activitySubStep = (Number(state.activitySubStep) || 2) - 1;
+          } else if (state.step === 3) {
+            state.step = 2;
+            state.activitySubStep = 3;
+          } else if (state.step === 4 && (Number(state.workoutLocSubStep) || 1) > 1) {
+            state.workoutLocSubStep = (Number(state.workoutLocSubStep) || 2) - 1;
+          } else if (state.step === 5) {
+            const schSub = Number(state.scheduleSubStep) || 1;
+            if (schSub > 1) {
+              state.scheduleSubStep = schSub - 1;
+            } else {
+              state.step = 4;
+              state.workoutLocSubStep = 2;
+            }
+          } else if (state.step === 6) {
+            state.step = 5;
+            state.scheduleSubStep = 4;
+          } else if (state.step > 0) {
             state.step--;
           }
           render();
@@ -8652,6 +9310,7 @@
           state.weight = weightVal;
           state.targetWeight = targetVal;
           hideInlineError();
+          state.activitySubStep = 1;
           state.step++;
           render();
         });
@@ -8682,12 +9341,25 @@
       const btnNextActivityPrior = document.getElementById('btnNextActivityPrior');
       if (btnNextActivityPrior) {
         btnNextActivityPrior.addEventListener('click', () => {
-          if (!state.dailyActivity) {
-            showInlineError('Fadlan dooro heerka dhaqdhaqaaqaaga maalinlaha ah.');
+          const sub = Math.max(1, Math.min(3, Number(state.activitySubStep) || 1));
+          if (sub === 1) {
+            if (!state.dailyActivity) {
+              showInlineError('Fadlan dooro heerka dhaqdhaqaaqaaga maalinlaha ah.');
+              return;
+            }
+            hideInlineError();
+            state.activitySubStep = 2;
+            render();
             return;
           }
-          if (!state.sleepHours) {
-            showInlineError('Fadlan dooro inta saacadood ee aad seexato habeenkii.');
+          if (sub === 2) {
+            if (!state.sleepHours) {
+              showInlineError('Fadlan dooro inta saacadood ee aad seexato habeenkii.');
+              return;
+            }
+            hideInlineError();
+            state.activitySubStep = 3;
+            render();
             return;
           }
           if (!state.currentWater) {
@@ -8695,6 +9367,7 @@
             return;
           }
           hideInlineError();
+          state.activitySubStep = 1;
           state.step++;
           render();
         });
@@ -8775,6 +9448,49 @@
               state.supplements = (state.supplements || []).filter(id => allowedSuppIds.includes(id));
             }
           }
+          if (state.step === 2 && field === 'dailyActivity') {
+            state.activitySubStep = 2;
+            render();
+            return;
+          }
+          if (state.step === 2 && field === 'sleepHours') {
+            state.activitySubStep = 3;
+            render();
+            return;
+          }
+          if (state.step === 2 && field === 'currentWater') {
+            state.activitySubStep = 1;
+            state.step++;
+            render();
+            return;
+          }
+          if (state.step === 3 && field === 'goal') {
+            state.workoutLocSubStep = 1;
+            if (auto) state.step++;
+            render();
+            return;
+          }
+          if (state.step === 4 && field === 'location') {
+            state.workoutLocSubStep = 2;
+            render();
+            return;
+          }
+          if (state.step === 5 && field === 'duration') {
+            state.scheduleSubStep = 2;
+            render();
+            return;
+          }
+          if (state.step === 5 && field === 'daysPerWeek') {
+            state.scheduleSubStep = 3;
+            render();
+            return;
+          }
+          if (state.step === 5 && field === 'workoutTimeSlot') {
+            state.scheduleSubStep = 1;
+            state.step++;
+            render();
+            return;
+          }
           if (auto) state.step++;
           render();
         });
@@ -8816,8 +9532,15 @@
       const btnNextLocationBarriers = document.getElementById('btnNextLocationBarriers');
       if (btnNextLocationBarriers) {
         btnNextLocationBarriers.addEventListener('click', () => {
-          if (!state.location) {
-            showInlineError('Fadlan dooro goobta aad ku jimicsanayso (Guriga, Garoonka, Gym, ama Isku-dhaf).');
+          const sub = Math.max(1, Math.min(2, Number(state.workoutLocSubStep) || 1));
+          if (sub === 1) {
+            if (!state.location) {
+              showInlineError('Fadlan dooro goobta aad ku jimicsanayso (Guriga, Garoonka, Gym, ama Isku-dhaf).');
+              return;
+            }
+            hideInlineError();
+            state.workoutLocSubStep = 2;
+            render();
             return;
           }
           if (state.barriers.length === 0) {
@@ -8825,29 +9548,62 @@
             return;
           }
           hideInlineError();
+          state.workoutLocSubStep = 1;
+          state.scheduleSubStep = 1;
           state.step++;
           render();
+        });
+      }
+
+      const startDateInputEl = document.getElementById('startDateInput');
+      if (startDateInputEl) {
+        startDateInputEl.addEventListener('change', () => {
+          if (startDateInputEl.value) state.startDate = startDateInputEl.value;
         });
       }
 
       const btnValidateScheduleSetup = document.getElementById('btnValidateScheduleSetup');
       if (btnValidateScheduleSetup) {
         btnValidateScheduleSetup.addEventListener('click', () => {
-          if (!state.duration) {
-            showInlineError('Fadlan dooro muddada jimicsiga maalintii.');
+          const sub = Math.max(1, Math.min(4, Number(state.scheduleSubStep) || 1));
+          if (sub === 1) {
+            if (!state.duration) {
+              showInlineError('Fadlan dooro muddada jimicsiga maalintii.');
+              return;
+            }
+            hideInlineError();
+            state.scheduleSubStep = 2;
+            render();
             return;
           }
-          if (!state.daysPerWeek) {
-            showInlineError('Fadlan dooro inta maalin ee aad jimicsanayso toddobaadkii.');
+          if (sub === 2) {
+            if (!state.daysPerWeek) {
+              showInlineError('Fadlan dooro inta maalin ee aad jimicsanayso toddobaadkii.');
+              return;
+            }
+            hideInlineError();
+            state.scheduleSubStep = 3;
+            render();
             return;
           }
-          const dateVal = (document.getElementById('startDateInput') || {}).value;
-          if (!dateVal) {
-            showInlineError('Fadlan dooro taariikhda aad billaabeyso.');
+          if (sub === 3) {
+            const dateVal = (document.getElementById('startDateInput') || {}).value;
+            if (!dateVal) {
+              showInlineError('Fadlan dooro taariikhda aad billaabeyso.');
+              return;
+            }
+            state.startDate = dateVal;
+            hideInlineError();
+            state.scheduleSubStep = 4;
+            render();
             return;
           }
-          state.startDate = dateVal;
+          if (!state.workoutTimeSlot) {
+            showInlineError('Fadlan dooro saacadda aad jimicsanayso.');
+            return;
+          }
           hideInlineError();
+          state.scheduleSubStep = 1;
           state.step++;
           render();
         });
@@ -9236,6 +9992,10 @@
       }
 
       async function handleStandAloneBookDownload(layoutOverride, triggerBtn) {
+        if (state && state.isDemoReadOnly) {
+          showStatusNotice('Tani waa nuqul demo ah oo akhris kaliya ah — lama dagsan karo, lamana daabici karo.', true);
+          return;
+        }
         const activePlan = getSelectedPlanInfo();
         const m = calculateScienceMetrics();
         const bPool = getSelectedMeals('breakfast');
@@ -9288,6 +10048,10 @@
       const btnPrintPdf = document.getElementById('btnPrintPdf');
       if (btnPrintPdf) {
         btnPrintPdf.addEventListener('click', () => {
+          if (state && state.isDemoReadOnly) {
+            showStatusNotice('Tani waa nuqul demo ah oo akhris kaliya ah — lama dagsan karo, lamana daabici karo.', true);
+            return;
+          }
           const activePlan = getSelectedPlanInfo();
           const m = calculateScienceMetrics();
           const bPool = getSelectedMeals('breakfast');
@@ -9324,6 +10088,7 @@
       document.querySelectorAll('.book-mode-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           const mode = btn.getAttribute('data-book-mode');
+          if (state && state.isDemoReadOnly && mode === 'tools') return;
           if (mode === 'today' || mode === 'full' || mode === 'tools') {
             state.bookViewMode = mode;
             render();
@@ -9780,6 +10545,16 @@
       });
 
       mountHomeCarouselEvents();
+
+      if (state && state.isDemoReadOnly) {
+        document.querySelectorAll('.fp-demo-readonly').forEach(el => {
+          ['contextmenu', 'copy', 'cut', 'dragstart', 'selectstart'].forEach(evtName => {
+            el.addEventListener(evtName, (ev) => {
+              ev.preventDefault();
+            });
+          });
+        });
+      }
 
       const onboardWrap = document.getElementById('onboardingTouchZone');
       if (onboardWrap) {
@@ -10421,7 +11196,7 @@
                 Fit<span class="text-emeraldBrand">Plan</span>
               </a>
 
-              <nav aria-label="Primary Navigation" class="hidden md:flex items-center gap-7 text-xs sm:text-sm font-semibold text-offWhite/75">
+              <nav aria-label="Primary Navigation" class="hidden md:flex items-center gap-6 text-xs sm:text-sm font-semibold text-offWhite/75">
                 <a href="#sec-slides" class="hover:text-emeraldBrand transition whitespace-nowrap shrink-0">Tusaalaha</a>
                 <a href="#sec-preview" class="hover:text-emeraldBrand transition whitespace-nowrap shrink-0">Gudaha Buugga</a>
                 <a href="#sec-how" class="hover:text-emeraldBrand transition whitespace-nowrap shrink-0">Sida Uu Shaqeeyo</a>
@@ -10493,7 +11268,7 @@
                 <button type="button" class="home-start-onboard-btn min-h-[48px] px-6 py-3 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-sm sm:text-base transition shadow-lg shadow-emeraldBrand/20 whitespace-nowrap">
                   Diyaari Qorshahayga →
                 </button>
-                <a href="#sec-pricing" class="min-h-[46px] px-5 py-2.5 rounded-xl bg-navyLight border border-offWhite/18 hover:border-amberBrand text-offWhite font-bold text-xs sm:text-sm flex items-center justify-center transition whitespace-nowrap">
+                <a href="#sec-pricing" class="min-h-[46px] px-5 py-2.5 rounded-xl bg-navyLight border border-offWhite/20 hover:border-emeraldBrand/60 text-offWhite font-bold text-xs sm:text-sm flex items-center justify-center transition whitespace-nowrap">
                   Eeg Qiimaha ($5–$15)
                 </a>
               </div>
@@ -10999,7 +11774,7 @@
       const isPaidBookReader = Boolean(state.isPaid && state.step >= steps.length - 1);
       applyReaderTheme(isPaidBookReader, false);
 
-      if (state.isPaid) {
+      if (state.isPaid && !state.isDemoReadOnly) {
         persistUnlockedBook();
         warmLocalBookImageCache();
       }
@@ -11023,7 +11798,7 @@
       if (stepBadgeEl) {
         stepBadgeEl.textContent =
           isPaidBookReader
-            ? `Buugga · ${activePlan.label}`
+            ? (state.isDemoReadOnly ? `Buugga Demo · ${activePlan.label}` : `Buugga · ${activePlan.label}`)
             : (state.step < totalSteps ? `Tallaabada ${state.step + 1} / ${totalSteps}` : `Qorshaha ${activePlan.label}`);
       }
       if (progressBarEl) progressBarEl.style.width = `${percent}%`;
@@ -11397,6 +12172,10 @@
     const btnHeaderHomeEl = document.getElementById('btnHeaderHome');
     if (btnHeaderHomeEl) {
       btnHeaderHomeEl.addEventListener('click', () => {
+        if (state && state.isDemoReadOnly) {
+          try { window.parent.postMessage({ type: 'FITPLAN_EXIT_DEMO_TO_HOME' }, window.location.origin); } catch (_e) {}
+          return;
+        }
         state.showHome = true;
         state.showOnboarding = false;
         state.isCalculatingPlan = false;
@@ -11407,6 +12186,7 @@
     const brandWordmarkBtnEl = document.getElementById('brandWordmarkBtn');
     if (brandWordmarkBtnEl) {
       brandWordmarkBtnEl.addEventListener('click', () => {
+        if (state && state.isDemoReadOnly) return;
         if (!state.isPaid) {
           state.showHome = true;
           state.showOnboarding = false;
@@ -11464,6 +12244,67 @@
         state.showOnboarding = false;
         try { sessionStorage.removeItem('fitplan_manual_restart'); } catch (_e) {}
         restoreFromPassCodeParam(passParam, passTokenParam);
+        return;
+      }
+
+      const demoParam = params.get('demo') === '1';
+      if (demoParam) {
+        const start = new Date();
+        start.setHours(12, 0, 0, 0);
+        start.setDate(start.getDate() - 13);
+        const startIso = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
+        state.fullName = 'Axmed Maxamed (Demo)';
+        state.gender = 'rag';
+        state.femaleStatus = 'none';
+        state.dob = '1998-05-12';
+        state.dobDay = '12';
+        state.dobMonth = '05';
+        state.dobYear = '1998';
+        state.birthYear = '1998';
+        state.weight = '82';
+        state.targetWeight = '74';
+        state.height = '176';
+        state.dailyActivity = 'moderate';
+        state.sleepHours = '7-8h';
+        state.currentWater = 'medium';
+        state.goal = 'loss';
+        state.location = 'home';
+        state.barriers = [];
+        state.duration = '45m';
+        state.daysPerWeek = '4';
+        state.workoutTimeSlot = 'morning';
+        state.dinnerPreference = 'light';
+        state.avoid = 'Sonkor cad iyo cabitaannada macaan';
+        state.startDate = startIso;
+        state.selectedPlan = '3m';
+        state.isPaid = true;
+        state.passInfo = null;
+        state.isDemoReadOnly = true;
+        state.demoTrackers = {
+          '14': {
+            breakfast: true,
+            lunch: true,
+            dinner: false,
+            snacks: true,
+            workout: false,
+            sleep: true,
+            sleepHours: 7.5,
+            sleepSource: 'manual',
+            waterGlasses: 6,
+            exerciseDone: [true, false, false, false],
+          },
+        };
+        state.showHome = false;
+        state.showOnboarding = false;
+        state.step = Math.max(0, steps.length - 1);
+        state.bookViewMode = 'full';
+        const headerHomeBtn = document.getElementById('btnHeaderHome');
+        if (headerHomeBtn) headerHomeBtn.classList.add('hidden');
+        const btnTopAdmin = document.getElementById('btnTopAdmin');
+        if (btnTopAdmin) btnTopAdmin.classList.add('hidden');
+        const btnInstallHeader = document.getElementById('btnHeaderInstallApp');
+        if (btnInstallHeader) btnInstallHeader.classList.add('hidden');
+        render();
         return;
       }
 

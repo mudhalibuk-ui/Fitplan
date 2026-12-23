@@ -34,6 +34,9 @@ interface SmartWorkoutViewProps {
   onToggleConcerningSymptoms: (val: boolean) => void;
   onUpdateTracker: (updater: (prev: ExtendedDayTrackerEntry) => ExtendedDayTrackerEntry) => void;
   onOpen3DViewer: () => void;
+  isFromBook?: boolean;
+  bookTimeRange?: string;
+  bookSafetyNote?: string;
 }
 
 export function SmartWorkoutView({
@@ -49,6 +52,9 @@ export function SmartWorkoutView({
   onToggleConcerningSymptoms,
   onUpdateTracker,
   onOpen3DViewer,
+  isFromBook = false,
+  bookTimeRange = '',
+  bookSafetyNote = '',
 }: SmartWorkoutViewProps) {
   const so = lang === 'so';
   const [timerRunning, setTimerRunning] = useState(false);
@@ -170,14 +176,22 @@ export function SmartWorkoutView({
             : `Day ${todayDayNum} · ${adaptedWorkout.adjustedDurationMin} min`
         }
         title={so ? sessionTitleSo : sessionTitleEn}
-        subtitle={so ? adaptedWorkout.intensityLabelSo : adaptedWorkout.intensityLabelEn}
+        subtitle={
+          bookSafetyNote
+            ? `${so ? adaptedWorkout.intensityLabelSo : adaptedWorkout.intensityLabelEn} · ${bookSafetyNote}`
+            : (so ? adaptedWorkout.intensityLabelSo : adaptedWorkout.intensityLabelEn)
+        }
         metaLine={
-          <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex flex-wrap items-center gap-1.5">
             <Lock className="w-3.5 h-3.5 text-[#34D399]" />
             <span>
-              {so
-                ? 'FitPlan ayaa doorta oo habeeya jimicsiyada si badbaado leh'
-                : 'FitPlan controls and adapts your exercises safely'}
+              {isFromBook
+                ? so
+                  ? `Qorshaha Buugga${bookTimeRange ? ` · ${bookTimeRange}` : ''} — App-ku wuxuu kuu duubaa horumarkaaga`
+                  : `From Book${bookTimeRange ? ` · ${bookTimeRange}` : ''} — App logs your activity dynamically`
+                : so
+                  ? 'FitPlan ayaa doorta oo habeeya jimicsiyada si badbaado leh'
+                  : 'FitPlan controls and adapts your exercises safely'}
             </span>
           </span>
         }

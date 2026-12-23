@@ -19,12 +19,17 @@ import {
 import { CustomerAppShell } from './components/customer/CustomerAppShell';
 import {
   buildClassicIframeSrc,
+  deriveNutritionTargetsFromBook,
+  getTodayDayIndex,
+  loadAllTrackers,
   loadSavedBook,
   resolveInitialClassicMode,
+  saveAllTrackers,
   type ClassicViewMode,
   type EntryLocationParams,
 } from './lib/customerStore';
 import { buildSyncedMealPlanFromCatalog } from './lib/fitplanDomain';
+import type { BookPlanSnapshot } from './lib/bookPlanTypes';
 import type { Workout3DModalPayload } from './components/workout3d/types';
 import {
   getCurrentGoogleFitUser,
@@ -180,6 +185,7 @@ export default function App() {
     return resolveInitialClassicMode(p, Boolean(loadSavedBook()));
   });
   const [openedClassicFromSmartApp, setOpenedClassicFromSmartApp] = useState<boolean>(false);
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
   const [externalCatalogRevision, setExternalCatalogRevision] = useState<number>(0);
   const [adminToken, setAdminToken] = useState<string>('');
   const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
@@ -189,6 +195,14 @@ export default function App() {
     startIsoDate?: string;
     endIsoDate?: string;
   } | null>(null);
+  const [googleSleepState, setGoogleSleepState] = useState<{
+    connected: boolean;
+    email: string;
+  }>(() => ({
+    connected: Boolean(getInMemoryGoogleFitToken()),
+    email: getCurrentGoogleFitUser()?.email || '',
+  }));
+  const [demoBookPlanSnapshot, setDemoBookPlanSnapshot] = useState<BookPlanSnapshot | null>(null);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const pendingPdfTriggerRef = useRef<boolean>(false);
@@ -196,6 +210,8 @@ export default function App() {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const pwaRef = useRef({ isInstallable, isInstalled, isIOS, install });
   pwaRef.current = { isInstallable, isInstalled, isIOS, install };
+  const isDemoModeRef = useRef<boolean>(isDemoMode);
+  isDemoModeRef.current = isDemoMode;
 
   const postGoogleSleepStateToIframe = () => {
     const win = iframeRef.current?.contentWindow;
@@ -237,8 +253,8 @@ export default function App() {
       },
       window.location.origin
     );
-    // Hydrate saved catalog snapshot from localStorage (supports offline reload & legacy saved records)
-    try {
+    // Hydrate saved catalog snapshot from localStorage (skip in read-only demo mode)
+    if (!isDemoModeRef.current) try {
       const rawCatalog = localStorage.getItem(FOOD_CATALOG_STORAGE_KEY);
       if (rawCatalog) {
         const parsed = JSON.parse(rawCatalog) as SavedFoodCatalogState;
@@ -316,6 +332,7 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = subscribeGoogleFitAuth(
       (signedInUser, _token) => {
+        setGoogleSleepState({ connected: true, email: signedInUser.email || '' });
         const win = iframeRef.current?.contentWindow;
         if (win) {
           win.postMessage(
@@ -329,6 +346,7 @@ export default function App() {
         }
       },
       () => {
+        setGoogleSleepState({ connected: false, email: '' });
         const win = iframeRef.current?.contentWindow;
         if (win) {
           win.postMessage(
@@ -388,8 +406,23 @@ export default function App() {
           endIsoDate: typeof ev.data.endIsoDate === 'string' ? ev.data.endIsoDate : undefined,
         });
       } else if (ev.data && ev.data.type === 'FITPLAN_OPEN_FOOD_CATALOG') {
+        if (isDemoModeRef.current) return;
         const p = (ev.data.payload || {}) as FoodCatalogInitialPayload;
         setFoodCatalogPayload({ ...p, lockPrescribedGrams: true });
+      } else if (ev.data && ev.data.type === 'FITPLAN_EXIT_DEMO_TO_HOME') {
+        setIsDemoMode(false);
+        setDemoBookPlanSnapshot(null);
+        setOpenedClassicFromSmartApp(false);
+        pendingBookTabRef.current = null;
+        pendingPdfTriggerRef.current = false;
+        setClassicMode('home');
+      } else if (ev.data && ev.data.type === 'FITPLAN_BOOK_PLAN_READY' && ev.data.bookPlanSnapshot) {
+        if (ev.data.isDemoReadOnly || isDemoModeRef.current) {
+          // Keep Demo Book snapshot strictly in-memory; never persist to localStorage.
+          setDemoBookPlanSnapshot(ev.data.bookPlanSnapshot as BookPlanSnapshot);
+        } else {
+          setExternalCatalogRevision((r) => r + 1);
+        }
       }
     };
 
@@ -406,11 +439,38 @@ export default function App() {
   const showingSubView = showAdmin || checkinCode !== null;
   const showingClassicIframe = !showingSubView && classicMode !== 'none';
   const iframeSrc =
-    classicMode !== 'none'
-      ? buildClassicIframeSrc(classicMode, entryParams)
-      : '/assets/aistudio/gemini-code-1796374329003_5455ff16.html';
+    isDemoMode && classicMode === 'book'
+      ? '/assets/aistudio/gemini-code-1796374329003_5455ff16.html?demo=1'
+      : classicMode !== 'none'
+        ? buildClassicIframeSrc(classicMode, entryParams)
+        : '/assets/aistudio/gemini-code-1796374329003_5455ff16.html';
 
   const handleOpenClassicView = (mode: Exclude<ClassicViewMode, 'none'>) => {
+    if (isDemoMode) {
+      if (mode === 'home') {
+        setIsDemoMode(false);
+        setOpenedClassicFromSmartApp(false);
+        pendingBookTabRef.current = null;
+        pendingPdfTriggerRef.current = false;
+        setClassicMode('home');
+        return;
+      }
+      if (mode === 'onboarding') {
+        setIsDemoMode(false);
+        setOpenedClassicFromSmartApp(false);
+        pendingBookTabRef.current = null;
+        pendingPdfTriggerRef.current = false;
+        setClassicMode('onboarding');
+        return;
+      }
+      // In demo mode, never open downloadable PDF view; always open read-only Demo Book
+      pendingBookTabRef.current = 'full';
+      pendingPdfTriggerRef.current = false;
+      setOpenedClassicFromSmartApp(true);
+      setClassicMode('book');
+      return;
+    }
+
     if (mode === 'pdf') {
       pendingBookTabRef.current = 'tools';
       pendingPdfTriggerRef.current = true;
@@ -493,15 +553,18 @@ export default function App() {
       {!showingSubView && !showingClassicIframe && (
         <ViewErrorBoundary onReset={() => setClassicMode('book')}>
           <CustomerAppShell
+            key={isDemoMode ? 'demo' : 'live'}
+            isDemoMode={isDemoMode}
+            onBackToHome={() => {
+              setIsDemoMode(false);
+              setOpenedClassicFromSmartApp(false);
+              pendingBookTabRef.current = null;
+              pendingPdfTriggerRef.current = false;
+              setClassicMode('home');
+            }}
             externalCatalogRevision={externalCatalogRevision}
-            onCatalogStateSaved={(saved) => {
-              const win = iframeRef.current?.contentWindow;
-              if (win) {
-                win.postMessage(
-                  { type: 'FITPLAN_FOOD_CATALOG_SAVED', saved },
-                  window.location.origin,
-                );
-              }
+            onCatalogStateSaved={() => {
+              // Dynamic App meal changes stay inside the App and NEVER mutate the static Book.
             }}
             onTrackersUpdated={() => {
               const win = iframeRef.current?.contentWindow;
@@ -530,6 +593,15 @@ export default function App() {
               window.history.pushState(null, '', '#admin');
               setShowAdmin(true);
             }}
+            onOpenGoogleSleep={(opts) => {
+              setGoogleSleepModalRange({
+                startIsoDate: opts?.startIsoDate,
+                endIsoDate: opts?.endIsoDate,
+              });
+            }}
+            googleSleepConnected={googleSleepState.connected}
+            googleSleepEmail={googleSleepState.email}
+            demoBookPlanSnapshot={demoBookPlanSnapshot}
           />
         </ViewErrorBoundary>
       )}
@@ -537,8 +609,42 @@ export default function App() {
       {/* Existing Original FitPlan Home, Onboarding Questions, Payment ($5/$10/$15), and Untouched Book/PDF Iframe */}
       {showingClassicIframe && (
         <div className="w-full h-[100dvh] flex flex-col bg-[#0F1E2E]">
-          <div className="shrink-0 h-11 px-3 sm:px-4 bg-[#0F2438] border-b border-slate-700/80 flex items-center justify-between gap-3 text-white">
-            {openedClassicFromSmartApp || classicMode === 'book' || classicMode === 'pdf' ? (
+          <div className="shrink-0 h-11 px-3 sm:px-4 bg-[#0F2438] border-b border-slate-700/80 flex items-center justify-between gap-2 sm:gap-3 text-white">
+            {isDemoMode && classicMode === 'book' ? (
+              <>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsDemoMode(false);
+                      setOpenedClassicFromSmartApp(false);
+                      pendingBookTabRef.current = null;
+                      pendingPdfTriggerRef.current = false;
+                      setClassicMode('home');
+                    }}
+                    className="min-h-[34px] px-2.5 sm:px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Ku noqo Bogga Hore</span>
+                    <span className="sm:hidden">Bogga Hore</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClassicMode('none');
+                      setOpenedClassicFromSmartApp(false);
+                    }}
+                    className="min-h-[34px] px-2.5 sm:px-3 py-1 rounded-lg bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>App Demo</span>
+                  </button>
+                </div>
+                <span className="text-[11px] sm:text-xs font-semibold text-emerald-300 truncate">
+                  Buugga Demo — Akhris Kaliya (Lama Dagsan Karo)
+                </span>
+              </>
+            ) : openedClassicFromSmartApp || classicMode === 'book' || classicMode === 'pdf' ? (
               <>
                 <button
                   type="button"
@@ -572,12 +678,21 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    setClassicMode('none');
-                    setExternalCatalogRevision((r) => r + 1);
+                    if (loadSavedBook()) {
+                      setIsDemoMode(false);
+                      setClassicMode('none');
+                      setExternalCatalogRevision((r) => r + 1);
+                    } else {
+                      setIsDemoMode(true);
+                      setOpenedClassicFromSmartApp(false);
+                      setClassicMode('none');
+                    }
                   }}
-                  className="min-h-[34px] px-3 py-1 rounded-lg bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
                 >
-                  <span>App-ka Maalinlaha ah</span>
+                  <span>
+                    {loadSavedBook() ? 'App-kaaga' : 'App Demo (Tusaale)'}
+                  </span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </>
@@ -702,6 +817,98 @@ export default function App() {
             endIsoDate={googleSleepModalRange.endIsoDate}
             onClose={() => setGoogleSleepModalRange(null)}
             onSynced={({ result, email }) => {
+              setGoogleSleepState({ connected: true, email });
+              if (!isDemoModeRef.current && Object.keys(result.sleepByDate || {}).length > 0) {
+                const savedBook = loadSavedBook();
+                const targets = deriveNutritionTargetsFromBook(savedBook);
+                const startIso = savedBook?.profile?.startDate || '';
+                const all = loadAllTrackers();
+                const nowIso = new Date().toISOString();
+                let changed = false;
+
+                if (startIso && /^\d{4}-\d{2}-\d{2}$/.test(startIso)) {
+                  const [sy, sm, sd] = startIso.split('-').map(Number);
+                  const startMs = new Date(sy, (sm || 1) - 1, sd || 1, 12, 0, 0).getTime();
+                  for (const [dateKey, rawHrs] of Object.entries(result.sleepByDate)) {
+                    const hrs = Number(rawHrs);
+                    if (!Number.isFinite(hrs) || hrs <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) continue;
+                    const [dy, dm, dd] = dateKey.split('-').map(Number);
+                    const dateMs = new Date(dy, (dm || 1) - 1, dd || 1, 12, 0, 0).getTime();
+                    const dayNum = Math.round((dateMs - startMs) / 86400000) + 1;
+                    if (dayNum < 1 || dayNum > (targets.totalDays || 180)) continue;
+                    const key = String(dayNum);
+                    const prev = all[key] || {};
+                    const clampedHrs = Math.min(24, Math.round(hrs * 10) / 10);
+                    all[key] = {
+                      ...prev,
+                      dateIso: dateKey,
+                      sleep: true,
+                      sleepHours: clampedHrs,
+                      sleepSource: 'google_fit',
+                      dailyCheckin: {
+                        dateIso: dateKey,
+                        mealsChecked: prev.dailyCheckin?.mealsChecked ?? Boolean(prev.breakfast || prev.lunch || prev.dinner),
+                        waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
+                        waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
+                        workoutStatus: prev.dailyCheckin?.workoutStatus ?? (prev.workout ? 'completed' : 'pending'),
+                        energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+                        fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+                        sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+                        recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+                        sleepHours: clampedHrs,
+                        sleepQuality: prev.dailyCheckin?.sleepQuality ?? (clampedHrs >= 7 ? 'good' : clampedHrs >= 5.5 ? 'fair' : 'poor'),
+                        weightKg: prev.dailyCheckin?.weightKg ?? null,
+                        note: prev.dailyCheckin?.note ?? '',
+                        updatedAt: nowIso,
+                      },
+                      updatedAt: nowIso,
+                      pendingSync: true,
+                    };
+                    changed = true;
+                  }
+                } else {
+                  const latestDate = Object.keys(result.sleepByDate).sort().pop();
+                  const hrs = latestDate ? Number(result.sleepByDate[latestDate]) : 0;
+                  if (latestDate && Number.isFinite(hrs) && hrs > 0) {
+                    const dayNum = getTodayDayIndex(undefined, targets.totalDays);
+                    const key = String(dayNum);
+                    const prev = all[key] || {};
+                    const clampedHrs = Math.min(24, Math.round(hrs * 10) / 10);
+                    all[key] = {
+                      ...prev,
+                      dateIso: latestDate,
+                      sleep: true,
+                      sleepHours: clampedHrs,
+                      sleepSource: 'google_fit',
+                      dailyCheckin: {
+                        dateIso: latestDate,
+                        mealsChecked: prev.dailyCheckin?.mealsChecked ?? Boolean(prev.breakfast || prev.lunch || prev.dinner),
+                        waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
+                        waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
+                        workoutStatus: prev.dailyCheckin?.workoutStatus ?? (prev.workout ? 'completed' : 'pending'),
+                        energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+                        fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+                        sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+                        recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+                        sleepHours: clampedHrs,
+                        sleepQuality: prev.dailyCheckin?.sleepQuality ?? (clampedHrs >= 7 ? 'good' : clampedHrs >= 5.5 ? 'fair' : 'poor'),
+                        weightKg: prev.dailyCheckin?.weightKg ?? null,
+                        note: prev.dailyCheckin?.note ?? '',
+                        updatedAt: nowIso,
+                      },
+                      updatedAt: nowIso,
+                      pendingSync: true,
+                    };
+                    changed = true;
+                  }
+                }
+
+                if (changed) {
+                  saveAllTrackers(all);
+                  setExternalCatalogRevision((r) => r + 1);
+                }
+              }
+
               const win = iframeRef.current?.contentWindow;
               if (win) {
                 win.postMessage(
@@ -716,6 +923,7 @@ export default function App() {
               }
             }}
             onSignedOut={() => {
+              setGoogleSleepState({ connected: false, email: '' });
               const win = iframeRef.current?.contentWindow;
               if (win) {
                 win.postMessage(

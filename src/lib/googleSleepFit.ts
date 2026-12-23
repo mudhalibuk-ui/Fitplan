@@ -56,7 +56,8 @@ export async function signInWithGoogleForSleep(): Promise<{
   try {
     isSigningIn = true;
     provider.setCustomParameters({
-      prompt: 'select_account',
+      prompt: 'consent select_account',
+      include_granted_scopes: 'true',
     });
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
@@ -135,22 +136,73 @@ export async function fetchGoogleFitSleepData(
     headers: { Authorization: `Bearer ${accessToken}` },
   });
 
-  if (sessionsRes.status === 401 || sessionsRes.status === 403) {
-    cachedAccessToken = null;
-    throw new Error('AUTH_EXPIRED');
-  }
-  if (!sessionsRes.ok) {
-    throw new Error(`GOOGLE_FIT_HTTP_${sessionsRes.status}`);
-  }
+  const classifyGoogleFitError = async (res: Response): Promise<string> => {
+    if (res.status === 401) {
+      cachedAccessToken = null;
+      return 'AUTH_EXPIRED';
+    }
+    const errJson = (await res.json().catch(() => ({}))) as {
+      error?: {
+        status?: string;
+        message?: string;
+        errors?: Array<{ reason?: string; message?: string }>;
+        details?: Array<{ reason?: string }>;
+      };
+    };
+    const msg = String(errJson?.error?.message || '').toLowerCase();
+    const reasons = [
+      String(errJson?.error?.status || ''),
+      ...(errJson?.error?.errors || []).map((e) => String(e.reason || '')),
+      ...(errJson?.error?.details || []).map((d) => String(d.reason || '')),
+    ].join(' ').toLowerCase();
 
-  const sessionsJson = (await sessionsRes.json().catch(() => ({}))) as {
+    if (
+      res.status === 403 &&
+      (reasons.includes('service_disabled') ||
+        reasons.includes('accessnotconfigured') ||
+        msg.includes('has not been used in project') ||
+        msg.includes('fitness api') && msg.includes('disabled'))
+    ) {
+      return 'GOOGLE_FIT_API_DISABLED';
+    }
+    if (
+      res.status === 403 &&
+      (reasons.includes('insufficientpermissions') ||
+        reasons.includes('access_token_scope_insufficient') ||
+        msg.includes('insufficient authentication scopes'))
+    ) {
+      return 'GOOGLE_FIT_SCOPE_MISSING';
+    }
+    if (res.status === 403) {
+      cachedAccessToken = null;
+      return 'AUTH_EXPIRED';
+    }
+    return `GOOGLE_FIT_HTTP_${res.status}`;
+  };
+
+  let sessionsJson: {
     session?: Array<{
       id?: string;
       startTimeMillis?: string;
       endTimeMillis?: string;
       activityType?: number;
     }>;
-  };
+  } = {};
+  let fatalSessionsError: string | null = null;
+
+  if (sessionsRes.ok) {
+    sessionsJson = (await sessionsRes.json().catch(() => ({}))) as typeof sessionsJson;
+  } else {
+    const code = await classifyGoogleFitError(sessionsRes);
+    if (
+      code === 'AUTH_EXPIRED' ||
+      code === 'GOOGLE_FIT_API_DISABLED' ||
+      code === 'GOOGLE_FIT_SCOPE_MISSING'
+    ) {
+      throw new Error(code);
+    }
+    fatalSessionsError = code;
+  }
 
   const sessions = Array.isArray(sessionsJson.session) ? sessionsJson.session : [];
   const totalMillisByDate: Record<string, number> = {};
@@ -169,6 +221,7 @@ export async function fetchGoogleFitSleepData(
 
   // Also query sleep segments dataset (com.google.sleep.segment) in case the user's phone/watch
   // recorded granular sleep segments without top-level sessions (values 2=Sleep, 4=Light, 5=Deep, 6=REM).
+  let aggSucceeded = false;
   try {
     const aggRes = await fetch('https://www.googleapis.com/fitness/v1/users/me/dataset:aggregate', {
       method: 'POST',
@@ -184,6 +237,7 @@ export async function fetchGoogleFitSleepData(
     });
 
     if (aggRes.ok) {
+      aggSucceeded = true;
       const aggJson = (await aggRes.json().catch(() => ({}))) as {
         bucket?: Array<{
           dataset?: Array<{
@@ -220,9 +274,18 @@ export async function fetchGoogleFitSleepData(
       if (sessionsCount === 0 && segCount > 0) {
         sessionsCount = Object.keys(segmentMillisByDate).length;
       }
+    } else if (fatalSessionsError) {
+      const aggCode = await classifyGoogleFitError(aggRes);
+      throw new Error(aggCode);
     }
-  } catch {
-    // Ignore dataset fallback errors if sessions succeeded
+  } catch (err) {
+    if (fatalSessionsError && err instanceof Error) {
+      throw err;
+    }
+  }
+
+  if (fatalSessionsError && !aggSucceeded) {
+    throw new Error(fatalSessionsError);
   }
 
   const sleepByDate: Record<string, number> = {};

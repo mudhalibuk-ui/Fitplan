@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bell,
+  ArrowLeft,
+  BookOpen,
   CalendarCheck,
   Dumbbell,
   FileDown,
@@ -25,6 +27,7 @@ import {
   computeCustomerProgressSummary,
   computeWeeklyProgressSummary,
   evaluateDueReminders,
+  getCurrentHhmmInTimezone,
   getTodayIsoInTimezone,
   isScheduledWorkoutDayForMonIndex,
   resolveDashboardHeroContext,
@@ -39,6 +42,7 @@ import {
   type ReplaceableMealSlot,
 } from '../../lib/fitplanSmartExperience';
 import {
+  clearSentReminderKeysByPrefix,
   deriveNutritionTargetsFromBook,
   getPrescribedBaseExercises,
   getTodayDayIndex,
@@ -71,8 +75,33 @@ import { SmartMealPlanView } from './SmartMealPlanView';
 import { SmartWorkoutView } from './SmartWorkoutView';
 import { ProgressHistoryView } from './ProgressHistoryView';
 import { ProfileRemindersView } from './ProfileRemindersView';
+import {
+  buildDemoBook,
+  buildDemoCatalogState,
+  buildDemoTrackers,
+} from '../../lib/demoMockData';
+import {
+  dispatchSystemNotification,
+  playAlarmChime,
+  triggerAlarmVibration,
+} from '../../lib/alarmNotifications';
+import {
+  buildPrescribedWorkoutFromBookDay,
+  buildSyncedSnapshotFromBookDay,
+  clearAppMealOverrideInMap,
+  getOverridesForDay,
+  hasBookPlanSnapshot,
+  loadAppMealOverrides,
+  saveAppMealOverrides,
+  setAppMealOverrideInMap,
+  type AppMealOverridesMap,
+  type BookMealSlotKey,
+  type BookPlanSnapshot,
+} from '../../lib/bookPlanTypes';
 
 interface CustomerAppShellProps {
+  isDemoMode?: boolean;
+  onBackToHome?: () => void;
   externalCatalogRevision: number;
   onCatalogStateSaved: (saved: SavedFoodCatalogState) => void;
   onTrackersUpdated: () => void;
@@ -85,7 +114,12 @@ interface CustomerAppShellProps {
   onOpen3DModal: (payload: Workout3DModalPayload) => void;
   onOpenClassicView: (mode: 'home' | 'book' | 'onboarding' | 'pdf') => void;
   onOpenQrCheckin: (passCode?: string, passToken?: string) => void;
+  onOpenGoogleSleep?: (opts?: { startIsoDate?: string; endIsoDate?: string }) => void;
+  googleSleepConnected?: boolean;
+  googleSleepEmail?: string;
   onOpenAdmin: () => void;
+  /** Strictly in-memory frozen Demo Book snapshot forwarded from the read-only Book iframe. */
+  demoBookPlanSnapshot?: BookPlanSnapshot | null;
 }
 
 const NAV_ITEMS: Array<{
@@ -104,6 +138,8 @@ const NAV_ITEMS: Array<{
 ];
 
 export function CustomerAppShell({
+  isDemoMode = false,
+  onBackToHome,
   externalCatalogRevision,
   onCatalogStateSaved,
   onTrackersUpdated,
@@ -111,22 +147,36 @@ export function CustomerAppShell({
   onOpen3DModal,
   onOpenClassicView,
   onOpenQrCheckin,
+  onOpenGoogleSleep,
+  googleSleepConnected = false,
+  googleSleepEmail = '',
   onOpenAdmin,
+  demoBookPlanSnapshot = null,
 }: CustomerAppShellProps) {
   const [activeTab, setActiveTab] = useState<CustomerNavTab>('hoyga');
   const [focusSectionId, setFocusSectionId] = useState<string | undefined>(undefined);
   const [pendingSwapSlot, setPendingSwapSlot] = useState<ReplaceableMealSlot | null>(null);
-  const [lang, setLang] = useState<AppLanguage>(() => loadLanguagePreference());
-  const [book, setBook] = useState<SavedUnlockedBook | null>(() => loadSavedBook());
-  const [allTrackers, setAllTrackers] = useState<Record<string, ExtendedDayTrackerEntry>>(() => loadAllTrackers());
+  const [lang, setLang] = useState<AppLanguage>(() => (isDemoMode ? 'so' : loadLanguagePreference()));
+  const [book, setBook] = useState<SavedUnlockedBook | null>(() =>
+    isDemoMode ? buildDemoBook() : loadSavedBook(),
+  );
+  const [appMealOverrides, setAppMealOverrides] = useState<AppMealOverridesMap>(() =>
+    isDemoMode ? {} : loadAppMealOverrides(),
+  );
+  const [allTrackers, setAllTrackers] = useState<Record<string, ExtendedDayTrackerEntry>>(() =>
+    isDemoMode ? buildDemoTrackers() : loadAllTrackers(),
+  );
   const [catalogState, setCatalogState] = useState<SavedFoodCatalogState>(() =>
-    loadOrBuildCatalogState(loadSavedBook()),
+    isDemoMode ? buildDemoCatalogState() : loadOrBuildCatalogState(loadSavedBook()),
   );
   const [recentReplacements, setRecentReplacements] = useState<MealReplacementRecord[]>(() =>
-    loadMealReplacements(),
+    isDemoMode ? [] : loadMealReplacements(),
   );
   const [reminders, setReminders] = useState<CustomerReminderSettings>(() =>
-    loadReminderSettings(loadOrBuildCatalogState(loadSavedBook()).resolvedPlanSnapshot),
+    loadReminderSettings(
+      (isDemoMode ? buildDemoCatalogState() : loadOrBuildCatalogState(loadSavedBook()))
+        .resolvedPlanSnapshot,
+    ),
   );
   const [supportConfig, setSupportConfig] = useState<PublicSupportConfig | null>(null);
   const [concerningSymptoms, setConcerningSymptoms] = useState(false);
@@ -137,13 +187,14 @@ export function CustomerAppShell({
   const [hasPendingSync, setHasPendingSync] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
 
-  // Refresh catalog state when external SomaliFoodCatalogModal saves
+  // Refresh catalog state when external SomaliFoodCatalogModal saves (skipped in demo mode)
   useEffect(() => {
+    if (isDemoMode) return;
     const freshBook = loadSavedBook();
     setBook(freshBook);
     setCatalogState(loadOrBuildCatalogState(freshBook));
     setAllTrackers(loadAllTrackers());
-  }, [externalCatalogRevision]);
+  }, [externalCatalogRevision, isDemoMode]);
 
   // Fetch real public support / payment config (never fabricate WhatsApp numbers)
   useEffect(() => {
@@ -161,10 +212,19 @@ export function CustomerAppShell({
 
   const [weekOffset, setWeekOffset] = useState<number>(0);
 
-  const targets = useMemo(() => deriveNutritionTargetsFromBook(book), [book]);
+  const effectiveBook = useMemo<SavedUnlockedBook | null>(() => {
+    if (isDemoMode && demoBookPlanSnapshot && book) {
+      return { ...book, bookPlanSnapshot: demoBookPlanSnapshot };
+    }
+    return book;
+  }, [isDemoMode, demoBookPlanSnapshot, book]);
+
+  const bookPlanActive = useMemo(() => hasBookPlanSnapshot(effectiveBook), [effectiveBook]);
+
+  const targets = useMemo(() => deriveNutritionTargetsFromBook(effectiveBook), [effectiveBook]);
   const todayDayNum = useMemo(
-    () => getTodayDayIndex(book?.profile?.startDate, targets.totalDays),
-    [book?.profile?.startDate, targets.totalDays],
+    () => getTodayDayIndex(effectiveBook?.profile?.startDate, targets.totalDays),
+    [effectiveBook?.profile?.startDate, targets.totalDays],
   );
   const todayDateIso = useMemo(
     () => getTodayIsoInTimezone(reminders.timezone),
@@ -172,7 +232,29 @@ export function CustomerAppShell({
   );
   const todayTracker: ExtendedDayTrackerEntry = allTrackers[String(todayDayNum)] || {};
 
+  const bookDayMealsResolved = useMemo(() => {
+    if (!bookPlanActive) return null;
+    const dayOverrides = getOverridesForDay(appMealOverrides, todayDayNum);
+    return buildSyncedSnapshotFromBookDay(effectiveBook, todayDayNum, dayOverrides, {
+      selectionMode: catalogState.selectionMode,
+      activeMealPlanningMode:
+        catalogState.activeMealPlanningMode || toActiveMealPlanningMode(catalogState.selectionMode),
+    });
+  }, [
+    bookPlanActive,
+    effectiveBook,
+    todayDayNum,
+    appMealOverrides,
+    catalogState.selectionMode,
+    catalogState.activeMealPlanningMode,
+  ]);
+
+  const overriddenSlots = bookDayMealsResolved?.overriddenSlots || {};
+
   const snapshot: SyncedCatalogPlanSnapshot = useMemo(() => {
+    if (bookDayMealsResolved) {
+      return bookDayMealsResolved.snapshot;
+    }
     if (catalogState.resolvedPlanSnapshot && Array.isArray(catalogState.resolvedPlanSnapshot.daySlots)) {
       return catalogState.resolvedPlanSnapshot;
     }
@@ -196,12 +278,29 @@ export function CustomerAppShell({
         fatGrams: targets.fatGrams,
       },
     );
-  }, [catalogState, targets]);
+  }, [bookDayMealsResolved, catalogState, targets]);
 
-  const baseWorkout = useMemo(
-    () => getPrescribedBaseExercises(todayDayNum, book?.profile?.location, book?.profile?.goal),
-    [todayDayNum, book?.profile?.location, book?.profile?.goal],
-  );
+  const bookWorkoutResolved = useMemo(() => {
+    if (!bookPlanActive) return null;
+    return buildPrescribedWorkoutFromBookDay(effectiveBook, todayDayNum);
+  }, [bookPlanActive, effectiveBook, todayDayNum]);
+
+  const baseWorkout = useMemo(() => {
+    if (bookWorkoutResolved) return bookWorkoutResolved;
+    const fallback = getPrescribedBaseExercises(
+      todayDayNum,
+      effectiveBook?.profile?.location,
+      effectiveBook?.profile?.goal,
+    );
+    return {
+      ...fallback,
+      isFridayHoliday: false,
+      isRecovery: false,
+      timeRangeText: '',
+      safetyNote: '',
+      source: 'fallback' as const,
+    };
+  }, [bookWorkoutResolved, todayDayNum, effectiveBook?.profile?.location, effectiveBook?.profile?.goal]);
 
   const prevDayTracker = allTrackers[String(Math.max(1, todayDayNum - 1))];
   const missedPrevSession =
@@ -317,35 +416,43 @@ export function CustomerAppShell({
   }, [todayDateIso]);
   const isRestDayToday = !isScheduledWorkoutDayForMonIndex(todayMonIndex, weeklyWorkoutFreq);
 
-  const heroContext = useMemo(
-    () =>
-      resolveDashboardHeroContext({
-        todayDateIso,
-        timezone: reminders.timezone,
-        customerFullName: book?.profile?.fullName || null,
-        planStartDateIso: book?.profile?.startDate || null,
-        activePlanTotalDays: book ? targets.totalDays : null,
-        dayNumberFallback: todayDayNum,
-        mealSnapshot: snapshot,
-        todayTracker,
-        workoutLocation: book?.profile?.location || null,
-        isRestDayToday,
-        adaptedWorkout,
-        nextActivityKind: nextActivity.kind,
-      }),
-    [
+  const heroContext = useMemo(() => {
+    const base = resolveDashboardHeroContext({
       todayDateIso,
-      reminders.timezone,
-      book,
-      targets.totalDays,
-      todayDayNum,
-      snapshot,
+      timezone: reminders.timezone,
+      customerFullName: book?.profile?.fullName || null,
+      planStartDateIso: book?.profile?.startDate || null,
+      activePlanTotalDays: book ? targets.totalDays : null,
+      dayNumberFallback: todayDayNum,
+      mealSnapshot: snapshot,
       todayTracker,
+      workoutLocation: book?.profile?.location || null,
       isRestDayToday,
       adaptedWorkout,
-      nextActivity.kind,
-    ],
-  );
+      nextActivityKind: nextActivity.kind,
+    });
+    if (!isDemoMode) return base;
+    return {
+      ...base,
+      secondaryActions: base.secondaryActions.map((act) =>
+        act.id === 'pdf_book'
+          ? { ...act, labelSo: 'Buugga Demo', labelEn: 'Demo Book' }
+          : act,
+      ),
+    };
+  }, [
+    isDemoMode,
+    todayDateIso,
+    reminders.timezone,
+    book,
+    targets.totalDays,
+    todayDayNum,
+    snapshot,
+    todayTracker,
+    isRestDayToday,
+    adaptedWorkout,
+    nextActivity.kind,
+  ]);
 
   const plannedMealsPerDay = Math.max(
     1,
@@ -382,20 +489,22 @@ export function CustomerAppShell({
   // Online / Offline listeners + auto-sync without overwriting newer data
   const runServerSync = useCallback(
     async (trackersMap: Record<string, ExtendedDayTrackerEntry>) => {
-      if (!book?.passInfo?.passCode) return;
+      if (isDemoMode || !book?.passInfo?.passCode) return;
       setIsSyncing(true);
       const res = await syncTrackersWithServer(book, trackersMap);
       setAllTrackers(res.merged);
       setHasPendingSync(res.hasPending);
       setIsSyncing(false);
     },
-    [book],
+    [book, isDemoMode],
   );
 
   useEffect(() => {
     const onOnline = () => {
       setIsOnline(true);
-      void runServerSync(loadAllTrackers());
+      if (!isDemoMode) {
+        void runServerSync(loadAllTrackers());
+      }
     };
     const onOffline = () => setIsOnline(false);
     window.addEventListener('online', onOnline);
@@ -404,13 +513,13 @@ export function CustomerAppShell({
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [runServerSync]);
+  }, [runServerSync, isDemoMode]);
 
-  // Reminder evaluation loop (deduplicated per date + reminder id across page reloads)
+  // Reminder evaluation loop (uses configured timezone, 15s polling + visibilitychange, SW notifications + sound)
   useEffect(() => {
+    if (isDemoMode) return;
     const checkDue = () => {
-      const now = new Date();
-      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const hhmm = getCurrentHhmmInTimezone(reminders.timezone);
       const sentKeys = loadSentReminderKeys();
       const due = evaluateDueReminders(reminders, {
         dateIso: todayDateIso,
@@ -432,27 +541,79 @@ export function CustomerAppShell({
         const first = due[0];
         markReminderKeySent(first.dedupKey);
         setActiveNotification(first);
-        if (
-          reminders.browserNotificationsEnabled &&
-          typeof window !== 'undefined' &&
-          'Notification' in window &&
-          Notification.permission === 'granted'
-        ) {
-          try {
-            new Notification(lang === 'so' ? first.titleSo : first.titleEn, {
-              body: lang === 'so' ? first.bodySo : first.bodyEn,
-            });
-          } catch {
-            // fallback already shown in-app
-          }
+        if (reminders.soundEnabled !== false) {
+          playAlarmChime();
+          triggerAlarmVibration();
+        }
+        if (reminders.browserNotificationsEnabled) {
+          void dispatchSystemNotification({
+            title: lang === 'so' ? first.titleSo : first.titleEn,
+            body: lang === 'so' ? first.bodySo : first.bodyEn,
+            tag: first.dedupKey,
+          });
         }
       }
     };
 
     checkDue();
-    const timer = window.setInterval(checkDue, 60_000);
-    return () => window.clearInterval(timer);
-  }, [reminders, todayDateIso, todayTracker, targets.waterTargetMl, adaptedWorkout.adjustedDurationMin, lang]);
+    const timer = window.setInterval(checkDue, 15_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') checkDue();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [isDemoMode, reminders, todayDateIso, todayTracker, targets.waterTargetMl, adaptedWorkout.adjustedDurationMin, lang]);
+
+  const snoozeTimerRef = React.useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (snoozeTimerRef.current) window.clearTimeout(snoozeTimerRef.current);
+    };
+  }, []);
+
+  const handleSnoozeNotification = (notif: DueReminderNotification) => {
+    setActiveNotification(null);
+    if (snoozeTimerRef.current) window.clearTimeout(snoozeTimerRef.current);
+    snoozeTimerRef.current = window.setTimeout(() => {
+      setActiveNotification(notif);
+      if (reminders.soundEnabled !== false) {
+        playAlarmChime();
+        triggerAlarmVibration();
+      }
+      if (reminders.browserNotificationsEnabled) {
+        void dispatchSystemNotification({
+          title: lang === 'so' ? notif.titleSo : notif.titleEn,
+          body: lang === 'so' ? notif.bodySo : notif.bodyEn,
+          tag: `${notif.dedupKey}:snooze`,
+        });
+      }
+    }, 5 * 60_000);
+  };
+
+  const handleTestAlarm = async (): Promise<{ notifStatus: string; soundPlayed: boolean }> => {
+    const nowHhmm = getCurrentHhmmInTimezone(reminders.timezone);
+    const sample: DueReminderNotification = {
+      dedupKey: `test:${Date.now()}`,
+      category: 'water',
+      titleSo: 'Tijaabada Alarm-ka FitPlan',
+      bodySo: `Xusuusintaadu way shaqeynaysaa! Saacadda hadda (${reminders.timezone}): ${nowHhmm}.`,
+      titleEn: 'FitPlan Alarm Test',
+      bodyEn: `Your reminders are working! Current time (${reminders.timezone}): ${nowHhmm}.`,
+      scheduledTime: nowHhmm,
+    };
+    setActiveNotification(sample);
+    const soundPlayed = reminders.soundEnabled !== false ? playAlarmChime() : false;
+    if (reminders.soundEnabled !== false) triggerAlarmVibration();
+    const notifStatus = await dispatchSystemNotification({
+      title: lang === 'so' ? sample.titleSo : sample.titleEn,
+      body: lang === 'so' ? sample.bodySo : sample.bodyEn,
+      tag: 'fitplan-alarm-test',
+    });
+    return { notifStatus, soundPlayed };
+  };
 
   const handleUpdateTodayTracker = (
     updater: (prev: ExtendedDayTrackerEntry) => ExtendedDayTrackerEntry,
@@ -463,6 +624,7 @@ export function CustomerAppShell({
       [key]: updater(allTrackers[key] || {}),
     };
     setAllTrackers(nextMap);
+    if (isDemoMode) return;
     saveAllTrackers(nextMap);
     setHasPendingSync(Boolean(book?.passInfo?.passCode));
     onTrackersUpdated();
@@ -501,6 +663,7 @@ export function CustomerAppShell({
 
   const persistNewCatalog = (nextState: SavedFoodCatalogState) => {
     setCatalogState(nextState);
+    if (isDemoMode) return;
     saveCatalogState(nextState);
     onCatalogStateSaved(nextState);
   };
@@ -529,8 +692,19 @@ export function CustomerAppShell({
         fatGrams: targets.fatGrams,
       },
     );
-    saveBookActiveMealMode(mode);
-    setBook(loadSavedBook());
+    if (isDemoMode) {
+      setBook((prev) =>
+        prev
+          ? {
+              ...prev,
+              profile: { ...prev.profile, activeMealPlanningMode: mode },
+            }
+          : prev,
+      );
+    } else {
+      saveBookActiveMealMode(mode);
+      setBook(loadSavedBook());
+    }
     persistNewCatalog({
       ...catalogState,
       selectionMode: legacyMode,
@@ -541,10 +715,12 @@ export function CustomerAppShell({
       totals: nextSnapshot.dailyTotals,
       resolvedPlanSnapshot: nextSnapshot,
     });
-    void syncMealModeVersionWithServer(book, {
-      activeMealPlanningMode: mode,
-      snapshot: nextSnapshot,
-    });
+    if (!isDemoMode) {
+      void syncMealModeVersionWithServer(book, {
+        activeMealPlanningMode: mode,
+        snapshot: nextSnapshot,
+      });
+    }
   };
 
   const handleConfirmSwitchMode = (targetMode: ActiveMealPlanningMode) => {
@@ -575,8 +751,19 @@ export function CustomerAppShell({
 
     if (!res.ok) return;
 
-    saveBookActiveMealMode(res.activeMealPlanningMode);
-    setBook(loadSavedBook());
+    if (isDemoMode) {
+      setBook((prev) =>
+        prev
+          ? {
+              ...prev,
+              profile: { ...prev.profile, activeMealPlanningMode: res.activeMealPlanningMode },
+            }
+          : prev,
+      );
+    } else {
+      saveBookActiveMealMode(res.activeMealPlanningMode);
+      setBook(loadSavedBook());
+    }
 
     const nextHistory = [
       res.versionRecord,
@@ -598,14 +785,37 @@ export function CustomerAppShell({
       resolvedPlanSnapshot: res.updatedSnapshot,
     });
 
-    void syncMealModeVersionWithServer(book, {
-      activeMealPlanningMode: res.activeMealPlanningMode,
-      versionRecord: res.versionRecord,
-      snapshot: res.updatedSnapshot,
-    });
+    if (!isDemoMode) {
+      void syncMealModeVersionWithServer(book, {
+        activeMealPlanningMode: res.activeMealPlanningMode,
+        versionRecord: res.versionRecord,
+        snapshot: res.updatedSnapshot,
+      });
+    }
+  };
+
+  const persistAppMealOverrides = (next: AppMealOverridesMap) => {
+    setAppMealOverrides(next);
+    if (!isDemoMode) {
+      saveAppMealOverrides(next);
+    }
+  };
+
+  const handleResetMealSlotToBook = (slot: ReplaceableMealSlot) => {
+    const next = clearAppMealOverrideInMap(appMealOverrides, todayDayNum, slot as BookMealSlotKey);
+    persistAppMealOverrides(next);
   };
 
   const handleApplyMyFoodChoiceReplacement = (res: MyFoodChoiceSlotResultSuccess) => {
+    if (bookPlanActive) {
+      const nextOverrides = setAppMealOverrideInMap(
+        appMealOverrides,
+        todayDayNum,
+        res.record.slot as BookMealSlotKey,
+        res.replacedEntry,
+      );
+      persistAppMealOverrides(nextOverrides);
+    }
     const nextState: SavedFoodCatalogState = {
       ...catalogState,
       selectionMode: 'my_food_choice',
@@ -618,13 +828,31 @@ export function CustomerAppShell({
       resolvedPlanSnapshot: res.updatedSnapshot,
     };
     persistNewCatalog(nextState);
-    setRecentReplacements(saveMealReplacementRecord(res.record));
+    if (isDemoMode) {
+      setRecentReplacements((prev) => [res.record, ...prev].slice(0, 20));
+    } else {
+      setRecentReplacements(saveMealReplacementRecord(res.record));
+    }
   };
 
   const handleClearMyFoodChoiceSlot = (
     updatedSnapshot: SyncedCatalogPlanSnapshot,
     updatedSelectedItems: SavedFoodCatalogState['selectedItems'],
   ) => {
+    if (bookPlanActive) {
+      const cleared = updatedSnapshot.daySlots.find(
+        (ds, i) => ds.isEmpty && !snapshot.daySlots[i]?.isEmpty,
+      );
+      if (cleared) {
+        const nextOverrides = setAppMealOverrideInMap(
+          appMealOverrides,
+          todayDayNum,
+          cleared.slotType as BookMealSlotKey,
+          null,
+        );
+        persistAppMealOverrides(nextOverrides);
+      }
+    }
     const nextState: SavedFoodCatalogState = {
       ...catalogState,
       selectionMode: 'my_food_choice',
@@ -642,6 +870,15 @@ export function CustomerAppShell({
   const handleApplyAutomaticFeedbackReplacement = (
     res: AutomaticFeedbackReplacementSuccess,
   ) => {
+    if (bookPlanActive) {
+      const nextOverrides = setAppMealOverrideInMap(
+        appMealOverrides,
+        todayDayNum,
+        res.record.slot as BookMealSlotKey,
+        res.replacedEntry,
+      );
+      persistAppMealOverrides(nextOverrides);
+    }
     const nextState: SavedFoodCatalogState = {
       ...catalogState,
       selectionMode: 'automatic',
@@ -655,7 +892,11 @@ export function CustomerAppShell({
       resolvedPlanSnapshot: res.updatedSnapshot,
     };
     persistNewCatalog(nextState);
-    setRecentReplacements(saveMealReplacementRecord(res.record));
+    if (isDemoMode) {
+      setRecentReplacements((prev) => [res.record, ...prev].slice(0, 20));
+    } else {
+      setRecentReplacements(saveMealReplacementRecord(res.record));
+    }
   };
 
   const handleToggleMealEaten = (
@@ -741,18 +982,83 @@ export function CustomerAppShell({
 
   const handleChangeLang = (next: AppLanguage) => {
     setLang(next);
-    saveLanguagePreference(next);
+    if (!isDemoMode) saveLanguagePreference(next);
   };
 
   const handleChangeReminders = (next: CustomerReminderSettings) => {
+    const prefixesToReset: string[] = [];
+    if (!isDemoMode) {
+      if (next.timezone !== reminders.timezone) {
+        prefixesToReset.push(`${todayDateIso}:`);
+      } else {
+        for (const m of next.meals) {
+          const prev = reminders.meals.find((p) => p.id === m.id);
+          if (prev && (prev.time !== m.time || (!prev.enabled && m.enabled))) {
+            prefixesToReset.push(`${todayDateIso}:${m.id}`);
+          }
+        }
+        if (
+          next.workout.time !== reminders.workout.time ||
+          next.workout.leadMinutes !== reminders.workout.leadMinutes ||
+          (!reminders.workout.enabled && next.workout.enabled)
+        ) {
+          prefixesToReset.push(`${todayDateIso}:workout_`);
+        }
+        if (
+          next.water.intervalMinutes !== reminders.water.intervalMinutes ||
+          next.water.startTime !== reminders.water.startTime ||
+          next.water.endTime !== reminders.water.endTime ||
+          (!reminders.water.enabled && next.water.enabled)
+        ) {
+          prefixesToReset.push(`${todayDateIso}:water_`);
+        }
+      }
+      if (prefixesToReset.length > 0) {
+        clearSentReminderKeysByPrefix(prefixesToReset);
+      }
+      saveReminderSettings(next);
+    }
     setReminders(next);
-    saveReminderSettings(next);
   };
 
   const so = lang === 'so';
 
   return (
     <div className="min-h-screen bg-[#F7F8F5] text-[#0F2438] flex flex-col">
+      {/* Demo Mode Top Bar with Back to Home & Demo Book shortcut */}
+      {isDemoMode && (
+        <div className="bg-[#0F1E2E] text-white border-b border-emerald-500/30">
+          <div className="max-w-6xl mx-auto px-3 sm:px-6 min-h-[44px] py-1.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => (onBackToHome ? onBackToHome() : onOpenClassicView('home'))}
+              className="min-h-[34px] px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{so ? 'Ku noqo Bogga Hore' : 'Back to Home'}</span>
+            </button>
+            <div className="hidden sm:flex items-center gap-2 text-[11px] font-semibold text-emerald-300 truncate">
+              <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-extrabold uppercase tracking-wider text-[10px]">
+                DEMO
+              </span>
+              <span className="truncate">
+                {so
+                  ? 'Xog tusaale ah (Axmed Maxamed) · Akhris kaliya — waxba lama kaydinayo'
+                  : 'Sample data (Axmed Maxamed) · View-only — nothing is saved'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenClassicView('book')}
+              className="min-h-[34px] px-3 py-1 rounded-lg bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>{so ? 'Arag Buugga Demo' : 'View Demo Book'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Bar (3-zone contract on desktop, compact 52px on mobile) */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E2E8F0]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-8">
@@ -792,22 +1098,30 @@ export function CustomerAppShell({
           {/* Zone 3: Single primary action */}
           <button
             type="button"
-            onClick={() => onOpenClassicView('pdf')}
+            onClick={() => onOpenClassicView(isDemoMode ? 'book' : 'pdf')}
             className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
           >
-            <FileDown className="w-4 h-4" />
-            <span>{so ? 'Buugga PDF' : 'Offline PDF'}</span>
+            {isDemoMode ? <BookOpen className="w-4 h-4" /> : <FileDown className="w-4 h-4" />}
+            <span>
+              {isDemoMode
+                ? so
+                  ? 'Buugga Demo'
+                  : 'Demo Book'
+                : so
+                  ? 'Buugga PDF'
+                  : 'Offline PDF'}
+            </span>
           </button>
         </div>
       </header>
 
-      {/* In-App Due Reminder Banner (Deduplicated per day) */}
+      {/* In-App Due Reminder Banner (Deduplicated per day, with 5m Snooze) */}
       {activeNotification && (
-        <div className="bg-[#0F2438] text-white">
+        <div className="bg-[#0F2438] text-white border-b-2 border-[#10B981]">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 text-xs sm:text-sm min-w-0">
-              <Bell className="w-4 h-4 text-[#10B981] shrink-0" />
-              <div className="truncate">
+              <Bell className="w-4 h-4 text-[#10B981] shrink-0 animate-pulse" />
+              <div className="min-w-0">
                 <strong className="mr-1.5">
                   {so ? activeNotification.titleSo : activeNotification.titleEn}:
                 </strong>
@@ -816,14 +1130,23 @@ export function CustomerAppShell({
                 </span>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setActiveNotification(null)}
-              aria-label={so ? 'Xir xusuusinta' : 'Dismiss reminder'}
-              className="min-h-[36px] min-w-[36px] rounded-lg hover:bg-white/10 flex items-center justify-center shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleSnoozeNotification(activeNotification)}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold whitespace-nowrap"
+              >
+                {so ? '5 daq dib' : 'Snooze 5m'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveNotification(null)}
+                aria-label={so ? 'Xir xusuusinta' : 'Dismiss reminder'}
+                className="min-h-[36px] min-w-[36px] rounded-lg hover:bg-white/10 flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -850,7 +1173,7 @@ export function CustomerAppShell({
             onQuickWaterAdd={handleQuickWaterAdd}
             onOpenSupport={() => handleNavigate('profile', 'support-section')}
             onOpenClassicOnboarding={() => onOpenClassicView('onboarding')}
-            onExportPdf={() => onOpenClassicView('pdf')}
+            onExportPdf={() => onOpenClassicView(isDemoMode ? 'book' : 'pdf')}
           />
         )}
 
@@ -871,6 +1194,17 @@ export function CustomerAppShell({
               handleNavigate('cuntada');
             }}
             onOpenSupport={() => handleNavigate('profile', 'support-section')}
+            onOpenGoogleSleep={
+              !isDemoMode && onOpenGoogleSleep
+                ? () =>
+                    onOpenGoogleSleep({
+                      startIsoDate: book?.profile?.startDate || undefined,
+                      endIsoDate: todayDateIso,
+                    })
+                : undefined
+            }
+            googleSleepConnected={googleSleepConnected}
+            googleSleepEmail={googleSleepEmail}
           />
         )}
 
@@ -891,16 +1225,22 @@ export function CustomerAppShell({
             onApplyAutomaticFeedbackReplacement={handleApplyAutomaticFeedbackReplacement}
             onToggleMealEaten={handleToggleMealEaten}
             onChangeFrequency={handleChangeFrequency}
-            onOpenFullCatalogPrefs={() =>
+            onOpenFullCatalogPrefs={() => {
+              if (isDemoMode) {
+                return;
+              }
               onOpenFoodCatalogModal({
                 targetCalories: targets.targetCalories,
                 proteinGrams: targets.proteinGrams,
                 carbsGrams: targets.carbsGrams,
                 fatGrams: targets.fatGrams,
-              })
-            }
-            onExportPdf={() => onOpenClassicView('pdf')}
+              });
+            }}
+            onExportPdf={() => onOpenClassicView(isDemoMode ? 'book' : 'pdf')}
             onOpenClassicBook={() => onOpenClassicView('book')}
+            bookPlanActive={bookPlanActive}
+            overriddenSlots={overriddenSlots}
+            onResetSlotToBook={handleResetMealSlotToBook}
           />
         )}
 
@@ -909,7 +1249,7 @@ export function CustomerAppShell({
             lang={lang}
             todayDayNum={todayDayNum}
             todayDateIso={todayDateIso}
-            workoutLocation={book?.profile?.location || null}
+            workoutLocation={effectiveBook?.profile?.location || null}
             sessionTitleSo={baseWorkout.sessionTitleSo}
             sessionTitleEn={baseWorkout.sessionTitleEn}
             todayTracker={todayTracker}
@@ -917,6 +1257,9 @@ export function CustomerAppShell({
             concerningSymptoms={concerningSymptoms}
             onToggleConcerningSymptoms={setConcerningSymptoms}
             onUpdateTracker={handleUpdateTodayTracker}
+            isFromBook={baseWorkout.source === 'book'}
+            bookTimeRange={baseWorkout.timeRangeText}
+            bookSafetyNote={baseWorkout.safetyNote}
             onOpen3DViewer={() => {
               onOpen3DModal({
                 dayNum: todayDayNum,
@@ -979,6 +1322,7 @@ export function CustomerAppShell({
               onOpenQrCheckin(book?.passInfo?.passCode, book?.passInfo?.passToken)
             }
             onOpenAdmin={onOpenAdmin}
+            onTestAlarm={handleTestAlarm}
             focusSectionId={focusSectionId}
           />
         )}

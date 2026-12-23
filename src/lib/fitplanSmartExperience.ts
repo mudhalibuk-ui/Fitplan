@@ -1569,6 +1569,7 @@ export interface CustomerReminderSettings {
   timezone: string; // Defaults to Africa/Mogadishu
   enabled: boolean;
   browserNotificationsEnabled: boolean;
+  soundEnabled?: boolean;
   quietHours: {
     enabled: boolean;
     start: string; // HH:MM
@@ -1614,6 +1615,25 @@ export function resolveCustomerTimezone(preferred?: string): string {
     return detected;
   } catch {
     return DEFAULT_SOMALIA_TIMEZONE;
+  }
+}
+
+export function getCurrentHhmmInTimezone(timezone?: string, now: Date = new Date()): string {
+  const tz = resolveCustomerTimezone(timezone);
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(now);
+    const rawH = parts.find((p) => p.type === 'hour')?.value || '00';
+    const rawM = parts.find((p) => p.type === 'minute')?.value || '00';
+    const h = rawH === '24' ? '00' : rawH.padStart(2, '0');
+    const m = rawM.padStart(2, '0');
+    return `${h}:${m}`;
+  } catch {
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   }
 }
 
@@ -1669,6 +1689,7 @@ export function buildDefaultReminderSettings(
     timezone: resolveCustomerTimezone(timezone || DEFAULT_SOMALIA_TIMEZONE),
     enabled: true,
     browserNotificationsEnabled: false,
+    soundEnabled: true,
     quietHours: {
       enabled: true,
       start: '22:00',

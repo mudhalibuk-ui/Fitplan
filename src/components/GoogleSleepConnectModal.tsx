@@ -42,7 +42,7 @@ export function GoogleSleepConnectModal({
       const result = await fetchGoogleFitSleepData(activeToken, startIsoDate, endIsoDate);
       if (result.sessionsCount === 0 || Object.keys(result.sleepByDate).length === 0) {
         setEmptyMsg(
-          'Xog hurdo ah laguma helin koontadaada Google Fit maalmahan. Hubi in Google Fit uu diiwaangeliyey hurdadaada, ama si gacan ah u calaamadee hurdadaada maanta.'
+          'Xog hurdo ah laguma helin koontadaada Google Fit maalmahan. Hubi in Google Fit uu diiwaangeliyey hurdadaada (ama ku xir Health Connect Android), ama si gacan ah u geli saacadaha hurdadaada.'
         );
       }
       onSynced({ result, email: userEmail });
@@ -55,6 +55,21 @@ export function GoogleSleepConnectModal({
         clearInMemoryGoogleFitToken();
         setToken(null);
         setErrorMsg('Oggolaanshaha Google Fit wuu dhacay. Fadlan mar kale gal si aad u cusboonaysiiso.');
+      } else if (msg === 'GOOGLE_FIT_API_DISABLED') {
+        setErrorMsg(
+          'Google Fitness API weli lagama daarin mashruuca Google Cloud (malin-kaabe). Daar "Fitness API" Google Cloud Console ka dibna mar kale tijaabi.'
+        );
+      } else if (msg === 'GOOGLE_FIT_SCOPE_MISSING') {
+        clearInMemoryGoogleFitToken();
+        setToken(null);
+        setErrorMsg(
+          'Oggolaanshaha akhrinta hurdada (Google Fit Sleep) lama saxin. Mar kale gal oo calaamadee sanduuqa oggolaanshaha hurdada.'
+        );
+      } else if (msg.startsWith('GOOGLE_FIT_HTTP_')) {
+        const status = msg.replace('GOOGLE_FIT_HTTP_', '');
+        setErrorMsg(
+          `Google Fit API wuxuu soo celiyey cilad (HTTP ${status}). Fadlan mar kale isku day ama si gacan ah u geli hurdadaada.`
+        );
       } else {
         setErrorMsg('Xogta hurdada ee Google Fit lama soo rari karin hadda. Fadlan mar kale isku day.');
       }
@@ -75,12 +90,24 @@ export function GoogleSleepConnectModal({
       await runSync(accessToken, userEmail);
     } catch (err: unknown) {
       const errCode = (err as { code?: string })?.code || '';
+      const errMsg = err instanceof Error ? err.message : '';
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
       if (errCode === 'auth/popup-closed-by-user' || errCode === 'auth/cancelled-popup-request') {
         setErrorMsg('Daaqadda Google waa la xiray ka hor intaan la dhammayn.');
       } else if (errCode === 'auth/popup-blocked') {
         setErrorMsg('Browser-kaagu wuu celiyey daaqadda Google. Fadlan oggolow pop-ups oo mar kale taabo.');
+      } else if (errCode === 'auth/unauthorized-domain') {
+        setErrorMsg(
+          `Domain-kan (${host || 'site-kan'}) kuma jiro Firebase Authorized Domains. Ku dar "${host}" Firebase Auth Settings.`
+        );
+      } else if (errCode === 'auth/operation-not-allowed') {
+        setErrorMsg('Google Sign-In weli lagama daarin Firebase Authentication Settings.');
+      } else if (errCode === 'auth/network-request-failed') {
+        setErrorMsg('Internet-ku wuu go’ay ama Google lama gaari karin. Hubi xiriirkaaga oo mar kale isku day.');
+      } else if (errMsg === 'GOOGLE_TOKEN_MISSING') {
+        setErrorMsg('Google ma soo celin furaha oggolaanshaha (access token). Fadlan mar kale gal oo oggolow xogta hurdada.');
       } else {
-        setErrorMsg('Ku xiridda Google Fit ma suurtagalin. Fadlan mar kale isku day.');
+        setErrorMsg(`Ku xiridda Google Fit ma suurtagalin (${errCode || errMsg || 'cilad aan la aqoon'}).`);
       }
       setIsBusy(false);
     }

@@ -35,6 +35,10 @@ import {
   FOOD_CATALOG_STORAGE_KEY,
   type SavedFoodCatalogState,
 } from '../components/SomaliFoodCatalogModal';
+import {
+  hasBookPlanSnapshot,
+  type BookPlanSnapshot,
+} from './bookPlanTypes';
 
 export const BOOK_STORAGE_KEY = 'fitplan_unlocked_book_v1';
 export const TRACKER_STORAGE_KEY = 'fitplan_daily_tracker_v1';
@@ -83,6 +87,8 @@ export interface SavedUnlockedBook {
     expiresAt?: string;
   } | null;
   profile?: SavedBookProfile;
+  /** Immutable, static meal & workout plan prepared FIRST by the Book. */
+  bookPlanSnapshot?: BookPlanSnapshot;
   savedAt?: string;
 }
 
@@ -155,6 +161,24 @@ export function deriveNutritionTargetsFromBook(book: SavedUnlockedBook | null): 
   waterTargetMl: number;
   totalDays: number;
 } {
+  // Single source of truth: when the Book has prepared & frozen its static plan,
+  // read the exact nutrition & water targets directly from the Book.
+  if (hasBookPlanSnapshot(book) && book.bookPlanSnapshot.metrics?.targetCalories > 0) {
+    const bm = book.bookPlanSnapshot.metrics;
+    const totalDays = Math.max(1, Number(bm.totalDays || book.bookPlanSnapshot.totalDays) || 90);
+    const waterTargetMl = Math.max(1500, Number(bm.waterTargetMl) || 2500);
+    const waterTargetGlasses = Math.max(6, Number(bm.waterTargetGlasses) || Math.round(waterTargetMl / 250));
+    return {
+      targetCalories: Math.round(Number(bm.targetCalories) || 2000),
+      proteinGrams: Math.round(Number(bm.proteinGrams) || 120),
+      carbsGrams: Math.round(Number(bm.carbsGrams) || 200),
+      fatGrams: Math.round(Number(bm.fatGrams) || 60),
+      waterTargetGlasses,
+      waterTargetMl,
+      totalDays,
+    };
+  }
+
   const p = book?.profile;
   const planId = book?.passInfo?.planId || book?.selectedPlan || '3m';
   const totalDays = planId === '1m' ? 30 : planId === '6m' ? 180 : 90;
@@ -369,6 +393,21 @@ export function loadSentReminderKeys(): Record<string, string> {
 export function markReminderKeySent(key: string): Record<string, string> {
   const cur = loadSentReminderKeys();
   const next = { ...cur, [key]: new Date().toISOString() };
+  try {
+    localStorage.setItem(REMINDER_SENT_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+export function clearSentReminderKeysByPrefix(prefixes: string[]): Record<string, string> {
+  const cur = loadSentReminderKeys();
+  const next: Record<string, string> = {};
+  for (const [k, v] of Object.entries(cur)) {
+    const shouldDrop = prefixes.some((p) => p && k.startsWith(p));
+    if (!shouldDrop) next[k] = v;
+  }
   try {
     localStorage.setItem(REMINDER_SENT_STORAGE_KEY, JSON.stringify(next));
   } catch {

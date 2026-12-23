@@ -68,6 +68,11 @@ interface SmartMealPlanViewProps {
   onOpenFullCatalogPrefs: () => void;
   onExportPdf: () => void;
   onOpenClassicBook: () => void;
+  /** True when the meal plan baseline is read directly from the static frozen Book. */
+  bookPlanActive?: boolean;
+  /** Slots the customer dynamically swapped in the App for today (Book remains unchanged). */
+  overriddenSlots?: Partial<Record<ReplaceableMealSlot, boolean>>;
+  onResetSlotToBook?: (slot: ReplaceableMealSlot) => void;
 }
 
 const SLOT_TITLES: Record<ReplaceableMealSlot, { so: string; en: string }> = {
@@ -112,6 +117,9 @@ export function SmartMealPlanView({
   onOpenFullCatalogPrefs,
   onExportPdf,
   onOpenClassicBook,
+  bookPlanActive = false,
+  overriddenSlots = {},
+  onResetSlotToBook,
 }: SmartMealPlanViewProps) {
   const so = lang === 'so';
   const activeMode: ActiveMealPlanningMode = toActiveMealPlanningMode(
@@ -633,8 +641,8 @@ export function SmartMealPlanView({
           title={so ? myChoiceSuccess.confirmationSo : myChoiceSuccess.confirmationEn}
           body={
             so
-              ? `${myChoiceSuccess.replacedEntry.title}: ${myChoiceSuccess.replacedEntry.totalGrams} g · ${myChoiceSuccess.replacedEntry.kcalApprox} kcal (P ${myChoiceSuccess.replacedEntry.pGrams}g · C ${myChoiceSuccess.replacedEntry.cGrams}g · F ${myChoiceSuccess.replacedEntry.fGrams}g · Fiber ${myChoiceSuccess.replacedEntry.fiberGrams}g). Waxaa lala mideeyey Maanta, Buugga, iyo PDF-ka.`
-              : `${myChoiceSuccess.replacedEntry.title}: ${myChoiceSuccess.replacedEntry.totalGrams} g · ${myChoiceSuccess.replacedEntry.kcalApprox} kcal (P ${myChoiceSuccess.replacedEntry.pGrams}g · C ${myChoiceSuccess.replacedEntry.cGrams}g · F ${myChoiceSuccess.replacedEntry.fGrams}g · Fiber ${myChoiceSuccess.replacedEntry.fiberGrams}g). Synced across Today, Book, and offline PDF.`
+              ? `${myChoiceSuccess.replacedEntry.title}: ${myChoiceSuccess.replacedEntry.totalGrams} g · ${myChoiceSuccess.replacedEntry.kcalApprox} kcal (P ${myChoiceSuccess.replacedEntry.pGrams}g · C ${myChoiceSuccess.replacedEntry.cGrams}g · F ${myChoiceSuccess.replacedEntry.fGrams}g · Fiber ${myChoiceSuccess.replacedEntry.fiberGrams}g). Waxaa si dynamic ah loogu kaydiyey App-ka — Buuggaaga asalka ah lama beddelin.`
+              : `${myChoiceSuccess.replacedEntry.title}: ${myChoiceSuccess.replacedEntry.totalGrams} g · ${myChoiceSuccess.replacedEntry.kcalApprox} kcal (P ${myChoiceSuccess.replacedEntry.pGrams}g · C ${myChoiceSuccess.replacedEntry.cGrams}g · F ${myChoiceSuccess.replacedEntry.fGrams}g · Fiber ${myChoiceSuccess.replacedEntry.fiberGrams}g). Saved dynamically in your App — your static Book stays unchanged.`
           }
         />
       )}
@@ -649,11 +657,33 @@ export function SmartMealPlanView({
             <WellnessCard key={slotObj.slotIndex} className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
-                  <div className="text-xs font-semibold text-[#64748B]">
-                    {slotObj.labelSo} · {slotObj.timeRange} ·{' '}
-                    <span className="font-mono-tabular">
-                      {so ? 'Qoondeynta:' : 'Allocation:'} ~{slotObj.targetKcal} kcal
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#64748B]">
+                    <span>
+                      {slotObj.labelSo} · {slotObj.timeRange} ·{' '}
+                      <span className="font-mono-tabular">
+                        {so ? 'Qoondeynta:' : 'Allocation:'} ~{slotObj.targetKcal} kcal
+                      </span>
                     </span>
+                    {bookPlanActive && (
+                      overriddenSlots[slotObj.slotType] ? (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#B45309]">
+                          <span>{so ? '· Waa la beddelay (App)' : '· Swapped in App'}</span>
+                          {onResetSlotToBook && (
+                            <button
+                              type="button"
+                              onClick={() => onResetSlotToBook(slotObj.slotType)}
+                              className="underline hover:text-[#92400E] cursor-pointer"
+                            >
+                              {so ? 'Ku celi Buugga' : 'Restore Book meal'}
+                            </button>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-bold text-[#0F9D6E]">
+                          {so ? '· Qorshaha Buugga' : '· From Book'}
+                        </span>
+                      )
+                    )}
                   </div>
 
                   {entry ? (

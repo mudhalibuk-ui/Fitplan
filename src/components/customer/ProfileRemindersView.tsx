@@ -15,9 +15,11 @@ import {
 } from 'lucide-react';
 import { buildSafeWhatsAppSupportUrl, isWhatsappSupportConfigured } from '../../lib/fitplanDomain';
 import {
+  getCurrentHhmmInTimezone,
   resolveSectionHeroImage,
   type CustomerReminderSettings,
 } from '../../lib/fitplanSmartExperience';
+import { getReminderTimezoneOptions } from '../../lib/alarmNotifications';
 import type { AppLanguage, PublicSupportConfig, SavedUnlockedBook } from '../../lib/customerStore';
 import { SemanticBanner, WellnessCard } from './ui';
 import { SectionHeroBanner } from './SectionHeroBanner';
@@ -38,6 +40,7 @@ interface ProfileRemindersViewProps {
   onOpenClassicBook: () => void;
   onOpenQrCheckin: () => void;
   onOpenAdmin: () => void;
+  onTestAlarm?: () => Promise<{ notifStatus: string; soundPlayed: boolean }>;
   focusSectionId?: string;
 }
 
@@ -57,10 +60,25 @@ export function ProfileRemindersView({
   onOpenClassicBook,
   onOpenQrCheckin,
   onOpenAdmin,
+  onTestAlarm,
   focusSectionId,
 }: ProfileRemindersViewProps) {
   const so = lang === 'so';
   const [notifFeedback, setNotifFeedback] = useState('');
+  const [testingAlarm, setTestingAlarm] = useState(false);
+  const [tzClock, setTzClock] = useState(() => getCurrentHhmmInTimezone(reminders.timezone));
+
+  React.useEffect(() => {
+    const updateClock = () => setTzClock(getCurrentHhmmInTimezone(reminders.timezone));
+    updateClock();
+    const id = window.setInterval(updateClock, 15_000);
+    return () => window.clearInterval(id);
+  }, [reminders.timezone]);
+
+  const timezoneOptions = React.useMemo(
+    () => getReminderTimezoneOptions(reminders.timezone),
+    [reminders.timezone],
+  );
 
   React.useEffect(() => {
     if (!focusSectionId) return;
@@ -97,8 +115,8 @@ export function ProfileRemindersView({
         onChangeReminders({ ...reminders, browserNotificationsEnabled: false });
         setNotifFeedback(
           so
-            ? 'Ogolaanshaha lama siin — wax dhib ah ma leh, xusuusinta gudaha App-ka ayaa si caadi ah kuugu shaqeynaysa.'
-            : 'Permission not granted — no problem, in-app reminders will work normally.',
+            ? 'Ogolaanshaha lama siin — fadlan fur Settings-ka browser-ka haddii aad rabto ogaysiis dibadda ah, ama isticmaal xusuusinta & codka gudaha App-ka.'
+            : 'Permission not granted — enable it in browser settings for background alerts, or use in-app reminders and sound.',
         );
       }
     } catch {
@@ -107,6 +125,35 @@ export function ProfileRemindersView({
           ? 'Xusuusinta gudaha App-ka ayaa diyaar kuu ah.'
           : 'In-app reminders remain active.',
       );
+    }
+  };
+
+  const handleTestAlarmClick = async () => {
+    if (!onTestAlarm) return;
+    setTestingAlarm(true);
+    try {
+      const res = await onTestAlarm();
+      if (res.notifStatus === 'sw' || res.notifStatus === 'notification') {
+        setNotifFeedback(
+          so
+            ? `✓ Tijaabada alarm-ka way shaqeysay! Banner-ka, codka (${res.soundPlayed ? 'shidan' : 'aamus'}), iyo ogaysiiska telefoonka waa la diray.`
+            : `✓ Test alarm succeeded! Banner, sound (${res.soundPlayed ? 'on' : 'muted'}), and system notification sent.`,
+        );
+      } else if (res.notifStatus === 'blocked') {
+        setNotifFeedback(
+          so
+            ? `✓ Banner-ka iyo codka alarm-ka gudaha App-ka way shaqeynayaan (${res.soundPlayed ? 'cod shidan' : 'aamus'}). Si aad dibadda uga hesho, taabo "Daar Ogaysiisyada" oo oggolow Notifications.`
+            : `✓ In-app alarm banner and sound fired (${res.soundPlayed ? 'sound on' : 'muted'}). Click "Enable Browser Alerts" to also allow OS notifications.`,
+        );
+      } else {
+        setNotifFeedback(
+          so
+            ? '✓ Banner-ka iyo codka alarm-ka gudaha App-ka waa la tijaabiyey.'
+            : '✓ In-app alarm banner and sound tested.',
+        );
+      }
+    } finally {
+      setTestingAlarm(false);
     }
   };
 
@@ -274,20 +321,65 @@ export function ProfileRemindersView({
                 {so ? 'Xusuusinta & Ogaysiisyada' : 'Reminders & Notifications'}
               </h2>
               <div className="text-xs text-[#64748B]">
-                {so ? 'Aagga waqtiga:' : 'Timezone:'}{' '}
-                <span className="font-mono-tabular font-semibold">{reminders.timezone}</span>
+                {so ? 'Saacadda hadda:' : 'Current time:'}{' '}
+                <span className="font-mono-tabular font-bold text-[#0F2438]">{tzClock}</span>
+                <span className="mx-1.5 text-[#CBD5E1]">·</span>
+                <span className="font-mono-tabular">{reminders.timezone}</span>
               </div>
             </div>
           </div>
-          <label className="inline-flex items-center gap-2 text-xs font-bold text-[#0F2438] cursor-pointer min-h-[40px]">
-            <input
-              type="checkbox"
-              checked={reminders.enabled}
-              onChange={(e) => onChangeReminders({ ...reminders, enabled: e.target.checked })}
-              className="w-4 h-4 accent-[#0F9D6E]"
-            />
-            <span>{so ? 'Daar Xusuusinta' : 'Enable Reminders'}</span>
-          </label>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-[#0F2438] cursor-pointer min-h-[40px]">
+              <input
+                type="checkbox"
+                checked={reminders.soundEnabled !== false}
+                onChange={(e) => onChangeReminders({ ...reminders, soundEnabled: e.target.checked })}
+                className="w-4 h-4 accent-[#0F9D6E]"
+              />
+              <span>{so ? 'Codka Alarm-ka' : 'Alarm Sound'}</span>
+            </label>
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-[#0F2438] cursor-pointer min-h-[40px]">
+              <input
+                type="checkbox"
+                checked={reminders.enabled}
+                onChange={(e) => onChangeReminders({ ...reminders, enabled: e.target.checked })}
+                className="w-4 h-4 accent-[#0F9D6E]"
+              />
+              <span>{so ? 'Daar Xusuusinta' : 'Enable Reminders'}</span>
+            </label>
+          </div>
+        </div>
+
+        {/* Timezone selector so alarms fire at the user's real clock */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+          <div className="sm:col-span-8 space-y-1">
+            <label className="text-xs font-bold text-[#0F2438] block">
+              {so ? 'Aagga Waqtiga (Timezone)' : 'Timezone'}
+            </label>
+            <select
+              value={reminders.timezone}
+              onChange={(e) => onChangeReminders({ ...reminders, timezone: e.target.value })}
+              className="w-full min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-xs sm:text-sm font-semibold text-[#0F2438]"
+            >
+              {timezoneOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          {onTestAlarm && (
+            <button
+              type="button"
+              onClick={() => void handleTestAlarmClick()}
+              disabled={testingAlarm}
+              className="sm:col-span-4 min-h-[42px] px-4 py-2 rounded-xl border border-[#0F9D6E] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46] text-xs font-bold whitespace-nowrap transition disabled:opacity-60"
+            >
+              {testingAlarm
+                ? so ? 'Waa la tijaabinayaa...' : 'Testing...'
+                : so ? '🔔 Tijaabi Alarm-ka Hadda' : '🔔 Test Alarm Now'}
+            </button>
+          )}
         </div>
 
         {/* Browser / PWA notification permission control (non-blocking) */}
@@ -297,9 +389,21 @@ export function ProfileRemindersView({
               {so ? 'Ogaysiisyada Telefoonka / Browser-ka' : 'Browser / PWA Notifications'}
             </div>
             <div>
-              {so
-                ? 'Haddii aan la oggolaan, xusuusinta gudaha App-ka ayaa si buuxda u shaqeynaysa.'
-                : 'If denied or unavailable, in-app reminders continue working automatically.'}
+              {browserPerm === 'granted'
+                ? so
+                  ? '✓ Browser-ku wuu oggolaaday ogaysiisyada dibadda.'
+                  : '✓ Browser permission granted.'
+                : browserPerm === 'denied'
+                  ? so
+                    ? '⚠ Browser-ku wuu xannibay Notifications. Fur Site Settings-ka browser-ka si aad u oggolaato, ama isticmaal xusuusinta gudaha App-ka.'
+                    : '⚠ Notifications blocked in browser settings. Allow them in Site Settings, or rely on in-app alerts.'
+                  : browserPerm === 'unsupported'
+                    ? so
+                      ? 'Browser-kan ma taageero ogaysiis dibadda ah — xusuusinta gudaha App-ka ayaa shaqeynaysa.'
+                      : 'Notifications unsupported in this browser — in-app alerts are active.'
+                    : so
+                      ? 'Taabo badhanka si aad u oggolaato ogaysiisyada dibadda iyo codka.'
+                      : 'Click enable to allow system notifications and alarm chime.'}
             </div>
           </div>
           <button
@@ -396,6 +500,36 @@ export function ProfileRemindersView({
                 <option value={180}>{so ? '3 saac kasta' : 'Every 3 hours'}</option>
               </select>
             </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div>
+                <label className="text-[#64748B] block">{so ? 'Bilow' : 'Start'}</label>
+                <input
+                  type="time"
+                  value={reminders.water.startTime}
+                  onChange={(e) =>
+                    onChangeReminders({
+                      ...reminders,
+                      water: { ...reminders.water, startTime: e.target.value },
+                    })
+                  }
+                  className="w-full min-h-[38px] px-2 rounded-lg border border-[#CBD5E1] bg-white font-mono-tabular font-bold text-[#0F2438]"
+                />
+              </div>
+              <div>
+                <label className="text-[#64748B] block">{so ? 'Dhammaad' : 'End'}</label>
+                <input
+                  type="time"
+                  value={reminders.water.endTime}
+                  onChange={(e) =>
+                    onChangeReminders({
+                      ...reminders,
+                      water: { ...reminders.water, endTime: e.target.value },
+                    })
+                  }
+                  className="w-full min-h-[38px] px-2 rounded-lg border border-[#CBD5E1] bg-white font-mono-tabular font-bold text-[#0F2438]"
+                />
+              </div>
+            </div>
           </div>
 
           <div className="rounded-xl border border-[#E2E8F0] p-4 space-y-3">
@@ -426,6 +560,24 @@ export function ProfileRemindersView({
                 }
                 className="w-full min-h-[40px] px-3 rounded-lg border border-[#CBD5E1] bg-white font-mono-tabular font-bold text-[#0F2438]"
               />
+            </div>
+            <div className="space-y-1 text-xs">
+              <label className="text-[#64748B] block">{so ? 'Ka hor intaan la bilaabin' : 'Alert before'}</label>
+              <select
+                value={reminders.workout.leadMinutes}
+                onChange={(e) =>
+                  onChangeReminders({
+                    ...reminders,
+                    workout: { ...reminders.workout, leadMinutes: Number(e.target.value) },
+                  })
+                }
+                className="w-full min-h-[38px] px-3 rounded-lg border border-[#CBD5E1] bg-white font-semibold text-[#0F2438]"
+              >
+                <option value={0}>{so ? 'Waqtiga saxda ah' : 'At exact time'}</option>
+                <option value={5}>{so ? '5 daqiiqo ka hor' : '5 minutes before'}</option>
+                <option value={15}>{so ? '15 daqiiqo ka hor' : '15 minutes before'}</option>
+                <option value={30}>{so ? '30 daqiiqo ka hor' : '30 minutes before'}</option>
+              </select>
             </div>
           </div>
 

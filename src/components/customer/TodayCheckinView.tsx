@@ -29,6 +29,9 @@ interface TodayCheckinViewProps {
   onUpdateTracker: (updater: (prev: ExtendedDayTrackerEntry) => ExtendedDayTrackerEntry) => void;
   onOpenMealReplacement: (slot: ReplaceableMealSlot) => void;
   onOpenSupport: () => void;
+  onOpenGoogleSleep?: () => void;
+  googleSleepConnected?: boolean;
+  googleSleepEmail?: string;
 }
 
 const SLOT_LABELS: Record<ReplaceableMealSlot, { so: string; en: string }> = {
@@ -51,6 +54,9 @@ export function TodayCheckinView({
   onUpdateTracker,
   onOpenMealReplacement,
   onOpenSupport,
+  onOpenGoogleSleep,
+  googleSleepConnected = false,
+  googleSleepEmail = '',
 }: TodayCheckinViewProps) {
   const so = lang === 'so';
   const [savedToast, setSavedToast] = useState(false);
@@ -157,18 +163,21 @@ export function TodayCheckinView({
     });
   };
 
-  const mealSlotsToRender: Array<{ slot: ReplaceableMealSlot; entry: SyncedMealEntry | null; timeRange: string }> = [
-    { slot: 'breakfast', entry: snapshot.pools.breakfast[0] || null, timeRange: '07:30 – 08:30 AM' },
-    { slot: 'lunch', entry: snapshot.pools.lunch[0] || null, timeRange: '01:00 – 02:00 PM' },
-    { slot: 'dinner', entry: snapshot.pools.dinner[0] || null, timeRange: '07:00 – 08:30 PM' },
-  ];
-  if (snapshot.pools.snacks.length > 0) {
-    mealSlotsToRender.push({
-      slot: 'snack',
-      entry: snapshot.pools.snacks[0],
-      timeRange: '04:00 – 04:30 PM',
-    });
-  }
+  const mealSlotsToRender: Array<{ slot: ReplaceableMealSlot; entry: SyncedMealEntry | null; timeRange: string }> =
+    Array.isArray(snapshot.daySlots) && snapshot.daySlots.length > 0
+      ? snapshot.daySlots.map((ds) => ({
+          slot: ds.slotType as ReplaceableMealSlot,
+          entry: ds.items[0] || null,
+          timeRange: ds.timeRange,
+        }))
+      : [
+          { slot: 'breakfast' as ReplaceableMealSlot, entry: snapshot.pools.breakfast[0] || null, timeRange: '07:30 – 08:30 AM' },
+          { slot: 'lunch' as ReplaceableMealSlot, entry: snapshot.pools.lunch[0] || null, timeRange: '01:00 – 02:00 PM' },
+          { slot: 'dinner' as ReplaceableMealSlot, entry: snapshot.pools.dinner[0] || null, timeRange: '07:00 – 08:30 PM' },
+          ...(snapshot.pools.snacks.length > 0
+            ? [{ slot: 'snack' as ReplaceableMealSlot, entry: snapshot.pools.snacks[0], timeRange: '04:00 – 04:30 PM' }]
+            : []),
+        ];
 
   const handleSubmitCheckin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -706,6 +715,35 @@ export function TodayCheckinView({
                 </button>
               ))}
             </div>
+            {onOpenGoogleSleep && (
+              <div className="pt-2 border-t border-[#E8ECEA] space-y-1.5">
+                <button
+                  type="button"
+                  onClick={onOpenGoogleSleep}
+                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-2 transition ${
+                    googleSleepConnected
+                      ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#065F46] hover:bg-[#D1FAE5]'
+                      : 'bg-white border-[#CBD5E1] text-[#0F2438] hover:border-[#0F9D6E]'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {googleSleepConnected
+                      ? so
+                        ? 'Cusboonaysii Google Fit Sleep'
+                        : 'Refresh Google Fit Sleep'
+                      : so
+                        ? 'Ku Xir Google Sleep / Fit (Otomaatig)'
+                        : 'Connect Google Sleep / Fit (Auto)'}
+                  </span>
+                </button>
+                {googleSleepConnected && googleSleepEmail && (
+                  <div className="text-[11px] text-[#065F46] font-medium truncate">
+                    {so ? 'Ku xiran:' : 'Connected:'} {googleSleepEmail}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Optional Weight (never required daily) */}
