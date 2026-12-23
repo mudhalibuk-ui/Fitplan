@@ -389,7 +389,7 @@
       },
       passInfo: null,
       paymentStatusMsg: '',
-      bookViewMode: 'today',
+      bookViewMode: 'full',
       selectedBookDay: 0,
       isRestoringPass: false,
       restorePassError: '',
@@ -506,13 +506,11 @@
       } else if (ev.data && ev.data.type === 'FITPLAN_OPEN_BOOK_TAB') {
         const nextMode = ev.data.mode;
         if (state && state.isDemoReadOnly) {
-          state.bookViewMode = (nextMode === 'today' || nextMode === 'full') ? nextMode : 'full';
+          state.bookViewMode = 'full';
           if (typeof render === 'function') render();
           return;
         }
-        if (nextMode === 'today' || nextMode === 'full' || nextMode === 'tools') {
-          state.bookViewMode = nextMode;
-        }
+        state.bookViewMode = nextMode === 'tools' ? 'tools' : 'full';
         if (typeof render === 'function') render();
         if (ev.data.downloadPdf && state.isPaid && typeof handleStandAloneBookDownload === 'function') {
           setTimeout(() => handleStandAloneBookDownload(undefined, null), 120);
@@ -1623,7 +1621,7 @@
       state.showOnboarding = false;
       state.isCalculatingPlan = false;
       state.step = steps.length - 1;
-      state.bookViewMode = 'today';
+      state.bookViewMode = 'full';
       state.selectedBookDay = getTodayBookDayIndex(getSelectedPlanInfo().totalDays);
       state.frozenBookPlan = isValidFrozenBookPlan(savedObj.bookPlanSnapshot, getSelectedPlanInfo().totalDays)
         ? savedObj.bookPlanSnapshot
@@ -9038,8 +9036,8 @@
 
       const isDemoReadOnly = Boolean(state.isDemoReadOnly);
       const activeTab = isDemoReadOnly
-        ? (state.bookViewMode === 'today' ? 'today' : 'full')
-        : ((state.bookViewMode === 'full' || state.bookViewMode === 'tools') ? state.bookViewMode : 'today');
+        ? 'full'
+        : (state.bookViewMode === 'tools' ? 'tools' : 'full');
 
       return `
         ${isDemoReadOnly ? `<div class="fp-demo-readonly relative">` : ''}
@@ -9047,16 +9045,9 @@
         ${heartNoticeHtml}
         ${femaleNoticeHtml}
 
+        ${isDemoReadOnly ? '' : `
         <div class="no-print mb-4 sticky top-1.5 z-20">
-          <div class="grid ${isDemoReadOnly ? 'grid-cols-2' : 'grid-cols-3'} gap-1 p-1 rounded-2xl bg-white/95 backdrop-blur border border-slate-200 shadow-md">
-            <button type="button" data-book-mode="today"
-              class="book-mode-btn min-h-[42px] py-2 px-2 rounded-xl font-extrabold text-[11px] sm:text-xs transition truncate ${
-                activeTab === 'today'
-                  ? 'bg-[#13202E] text-white shadow-sm'
-                  : 'text-slate-600 hover:text-[#13202E]'
-              }">
-              📱 Maanta
-            </button>
+          <div class="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-white/95 backdrop-blur border border-slate-200 shadow-md">
             <button type="button" data-book-mode="full"
               class="book-mode-btn min-h-[42px] py-2 px-2 rounded-xl font-extrabold text-[11px] sm:text-xs transition truncate ${
                 activeTab === 'full'
@@ -9065,7 +9056,6 @@
               }">
               📖 Buugga (${activePlan.totalDays}m)
             </button>
-            ${isDemoReadOnly ? '' : `
             <button type="button" data-book-mode="tools"
               class="book-mode-btn min-h-[42px] py-2 px-2 rounded-xl font-extrabold text-[11px] sm:text-xs transition truncate ${
                 activeTab === 'tools'
@@ -9074,11 +9064,11 @@
               }">
               📄 PDF &amp; QR
             </button>
-            `}
           </div>
         </div>
+        `}
 
-        ${activeTab === 'today' ? todayAppViewHtml : (activeTab === 'tools' ? toolsTabHtml : `
+        ${activeTab === 'tools' ? toolsTabHtml : `
           <div class="no-print mb-4 flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-white border border-slate-200 shadow-xs">
             <span class="text-xs font-extrabold text-[#13202E]">
               ${isDemoReadOnly
@@ -9149,7 +9139,7 @@
             ${m.isPregnant ? `<p class="text-amber-800 font-semibold">• <strong>Daryeelka Uurka (${escapeHtmlText(m.pregnancyTrimesterLabel)}):</strong> Ka fogow hilib/ukun/kalluun aan si buuxda u bislaan &amp; caano aan la karkarin; <strong>la tasho dhakhtarkaaga ama umulisada</strong> ka hor bilowga jadwalkan.</p>` : ''}
             ${m.isBreastfeeding ? `<p class="text-[#059669] font-semibold">• <strong>Nuujinta &amp; Caloosha (${escapeHtmlText(m.postpartumStageLabel)}):</strong> Ha samayn Crunches/Sit-ups ama gaajo daran (Crash Diet); cab 1 koob biyo nuujin kasta, qaado ${m.proteinGrams}g Borotiin maqaarka &amp; murqaha ah, una <strong>la tasho dhakhtarkaaga</strong> (${escapeHtmlText(m.birthRecoveryLabel)}).</p>` : ''}
           </div>
-        `)}
+        `}
         ${isDemoReadOnly ? `</div>` : ''}
       `;
     }
@@ -10088,8 +10078,8 @@
       document.querySelectorAll('.book-mode-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           const mode = btn.getAttribute('data-book-mode');
-          if (state && state.isDemoReadOnly && mode === 'tools') return;
-          if (mode === 'today' || mode === 'full' || mode === 'tools') {
+          if (state && state.isDemoReadOnly) return;
+          if (mode === 'full' || mode === 'tools') {
             state.bookViewMode = mode;
             render();
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -11782,7 +11772,7 @@
       if (shellEl) {
         shellEl.classList.remove('max-w-xl', 'max-w-2xl', 'max-w-3xl', 'max-w-4xl', 'max-w-5xl', 'max-w-6xl');
         if (isPaidBookReader) {
-          shellEl.classList.add(state.bookViewMode === 'full' ? 'max-w-5xl' : 'max-w-2xl');
+          shellEl.classList.add(state.bookViewMode === 'tools' ? 'max-w-2xl' : 'max-w-5xl');
         } else if (state.isPaid) {
           shellEl.classList.add('max-w-4xl');
         } else {
