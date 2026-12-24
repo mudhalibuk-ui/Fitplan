@@ -1,13 +1,19 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
   Ban,
   BookOpen,
   Check,
+  CheckCircle2,
+  ChefHat,
+  Clock,
+  Eye,
   FileDown,
+  Flame,
   Lock,
   RefreshCw,
+  Scale,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -18,13 +24,13 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DATA_QUALITY_LABELS_SO,
   searchSomaliCatalog,
   toActiveMealPlanningMode,
   type ActiveMealPlanningMode,
   type CatalogCategoryKey,
   type EatingFrequency,
   type SyncedCatalogPlanSnapshot,
+  type SyncedDaySlot,
   type SyncedMealEntry,
 } from '../../lib/fitplanDomain';
 import {
@@ -41,9 +47,10 @@ import {
   type ReplaceMealFoodFailure,
   type ReplaceableMealSlot,
 } from '../../lib/fitplanSmartExperience';
+import { resolveSomaliFoodImage } from '../../lib/somaliFoodImages';
 import type { SavedFoodCatalogState } from '../SomaliFoodCatalogModal';
 import type { AppLanguage } from '../../lib/customerStore';
-import { SemanticBanner, WellnessCard } from './ui';
+import { FoodPhotoFrame, SemanticBanner, WellnessCard } from './ui';
 import { SectionHeroBanner } from './SectionHeroBanner';
 import { CompoundMealBuilderModal } from './CompoundMealBuilderModal';
 import {
@@ -61,6 +68,7 @@ interface SmartMealPlanViewProps {
   snapshot: SyncedCatalogPlanSnapshot;
   recentReplacements: MealReplacementRecord[];
   initialSwapSlot?: ReplaceableMealSlot | null;
+  initialActiveMealSlot?: ReplaceableMealSlot | null;
   onClearInitialSwapSlot: () => void;
   onSelectInitialMode: (mode: ActiveMealPlanningMode) => void;
   onConfirmSwitchMode: (targetMode: ActiveMealPlanningMode) => void;
@@ -75,12 +83,9 @@ interface SmartMealPlanViewProps {
   onOpenFullCatalogPrefs: () => void;
   onExportPdf: () => void;
   onOpenClassicBook: () => void;
-  /** True when the meal plan baseline is read directly from the static frozen Book. */
   bookPlanActive?: boolean;
-  /** Slots the customer dynamically swapped in the App for today (Book remains unchanged). */
   overriddenSlots?: Partial<Record<ReplaceableMealSlot, boolean>>;
   onResetSlotToBook?: (slot: ReplaceableMealSlot) => void;
-  /** Customer clinical profile context for sugar/oil/honey & mass-gain shake prescriptions. */
   userGoal?: string;
   isPregnant?: boolean;
   isBreastfeeding?: boolean;
@@ -117,6 +122,7 @@ export function SmartMealPlanView({
   snapshot,
   recentReplacements,
   initialSwapSlot,
+  initialActiveMealSlot,
   onClearInitialSwapSlot,
   onSelectInitialMode,
   onConfirmSwitchMode,
@@ -143,6 +149,20 @@ export function SmartMealPlanView({
   const isMyFoodChoice = activeMode === 'my_food_choice';
   const needsInitialModeChoice = catalogState.modeSelectedByCustomer === false;
 
+  // Segmented Meal Menu Tab: QURAAC | QADO | CASHO (+ Snack if present)
+  const [selectedMenuTab, setSelectedMenuTab] = useState<ReplaceableMealSlot>(
+    initialActiveMealSlot || 'breakfast',
+  );
+
+  useEffect(() => {
+    if (initialActiveMealSlot) {
+      setSelectedMenuTab(initialActiveMealSlot);
+    }
+  }, [initialActiveMealSlot]);
+
+  // Detailed Meal View Modal state
+  const [detailSlot, setDetailSlot] = useState<SyncedDaySlot | null>(null);
+
   // My Food Choice picker state (NEVER opened in Automatic mode)
   const [pickerTarget, setPickerTarget] = useState<{
     slot: ReplaceableMealSlot;
@@ -153,7 +173,7 @@ export function SmartMealPlanView({
   const [myChoiceSuccess, setMyChoiceSuccess] = useState<MyFoodChoiceSlotResultSuccess | null>(null);
   const [myChoiceError, setMyChoiceError] = useState<ReplaceMealFoodFailure | null>(null);
 
-  // Simple 5-part Clinical Compound Plate Builder modal (works cleanly in both modes!)
+  // Simple 5-part Clinical Compound Plate Builder modal
   const [compoundTarget, setCompoundTarget] = useState<{
     slot: CompoundMealSlot;
     slotIndex: number;
@@ -165,7 +185,7 @@ export function SmartMealPlanView({
     [userGoal, isPregnant, isBreastfeeding],
   );
 
-  // Automatic feedback modal state (NEVER opened in My Food Choice mode)
+  // Automatic feedback modal state
   const [autoFeedbackTarget, setAutoFeedbackTarget] = useState<{
     slot: ReplaceableMealSlot;
     slotIndex: number;
@@ -183,8 +203,9 @@ export function SmartMealPlanView({
   const [modeSwitchNotice, setModeSwitchNotice] = useState<string>('');
 
   // Respond to navigation from Today view strictly according to active mode
-  React.useEffect(() => {
+  useEffect(() => {
     if (!initialSwapSlot) return;
+    setSelectedMenuTab(initialSwapSlot);
     if (isMyFoodChoice && !needsInitialModeChoice) {
       const targetDs = snapshot.daySlots.find((d) => d.slotType === initialSwapSlot);
       if (targetDs) {
@@ -208,7 +229,14 @@ export function SmartMealPlanView({
       }
     }
     onClearInitialSwapSlot();
-  }, [initialSwapSlot, isMyFoodChoice, isAutomatic, needsInitialModeChoice, snapshot.daySlots, onClearInitialSwapSlot]);
+  }, [
+    initialSwapSlot,
+    isMyFoodChoice,
+    isAutomatic,
+    needsInitialModeChoice,
+    snapshot.daySlots,
+    onClearInitialSwapSlot,
+  ]);
 
   const swapCandidates = useMemo(() => {
     if (!pickerTarget || !isMyFoodChoice) return [];
@@ -229,7 +257,27 @@ export function SmartMealPlanView({
     return Boolean(todayTracker[k]);
   };
 
-  // My Food Choice: customer picks ONLY food name; FitPlan calculates & locks grams
+  // Determine available segmented menu tabs (always QURAAC | QADO | CASHO, plus SNACK when frequency >= 4)
+  const hasSnackSlot = snapshot.daySlots.some((s) => s.slotType === 'snack');
+  const menuTabs: Array<{ id: ReplaceableMealSlot; labelSo: string; labelEn: string }> = [
+    { id: 'breakfast', labelSo: 'QURAAC', labelEn: 'BREAKFAST' },
+    { id: 'lunch', labelSo: 'QADO', labelEn: 'LUNCH' },
+    { id: 'dinner', labelSo: 'CASHO', labelEn: 'DINNER' },
+    ...(hasSnackSlot ? [{ id: 'snack' as ReplaceableMealSlot, labelSo: 'SNACK', labelEn: 'SNACK' }] : []),
+  ];
+
+  // Slots matching the selected Quraac / Qado / Casho tab (fallback to all if none match, e.g., 2 meals/day)
+  const visibleSlots = useMemo(() => {
+    const matching = snapshot.daySlots.filter((s) => s.slotType === selectedMenuTab);
+    return matching.length > 0 ? matching : snapshot.daySlots;
+  }, [snapshot.daySlots, selectedMenuTab]);
+
+  // Keep detail modal synced if the underlying slot updates after a swap/compound plate
+  const liveDetailSlot = useMemo(() => {
+    if (!detailSlot) return null;
+    return snapshot.daySlots.find((s) => s.slotIndex === detailSlot.slotIndex) || detailSlot;
+  }, [detailSlot, snapshot.daySlots]);
+
   const handleSelectMyFoodChoice = (kind: 'recipe' | 'food', id: string) => {
     if (!pickerTarget || !isMyFoodChoice) return;
     const res = replaceMyFoodChoiceSlotWithLockedGrams({
@@ -261,7 +309,6 @@ export function SmartMealPlanView({
     }
   };
 
-  // Clinical 5-Part Compound Plate Builder: apply solved doctor-calculated plate dynamically for today
   const handleApplyCompoundMeal = (solved: SolvedCompoundMeal) => {
     if (!compoundTarget) return;
     const newEntry = solvedCompoundToSyncedMealEntry(solved, compoundTarget.slotIndex);
@@ -296,8 +343,7 @@ export function SmartMealPlanView({
       dailyTotals,
       pools: {
         ...snapshot.pools,
-        breakfast:
-          compoundTarget.slot === 'breakfast' ? [newEntry] : snapshot.pools.breakfast,
+        breakfast: compoundTarget.slot === 'breakfast' ? [newEntry] : snapshot.pools.breakfast,
         lunch: compoundTarget.slot === 'lunch' ? [newEntry] : snapshot.pools.lunch,
         dinner: compoundTarget.slot === 'dinner' ? [newEntry] : snapshot.pools.dinner,
       },
@@ -343,7 +389,6 @@ export function SmartMealPlanView({
     setCompoundTarget(null);
   };
 
-  // My Food Choice: clear slot back to empty ("Cunto dooro.")
   const handleClearSlot = (slotIndex: number) => {
     if (!isMyFoodChoice) return;
     const cleared = clearMyFoodChoiceSlot({
@@ -354,10 +399,12 @@ export function SmartMealPlanView({
     if (cleared.ok) {
       onClearMyFoodChoiceSlot(cleared.updatedSnapshot, cleared.updatedSelectedItems);
       setMyChoiceSuccess(null);
+      if (detailSlot?.slotIndex === slotIndex) {
+        setDetailSlot(null);
+      }
     }
   };
 
-  // Automatic Meal Plan: submit "Ma heli karo" or "Ma jecli cuntadan" to FitPlan engine
   const handleSubmitAutomaticFeedback = () => {
     if (!autoFeedbackTarget || !isAutomatic) return;
     const res = requestAutomaticMealFeedbackReplacement({
@@ -411,7 +458,7 @@ export function SmartMealPlanView({
     );
   };
 
-  // 1. INITIAL ONE-TIME MODE CHOICE SCREEN (before a customer picks their mode)
+  // 1. INITIAL ONE-TIME MODE CHOICE SCREEN
   if (needsInitialModeChoice) {
     return (
       <div className="space-y-6">
@@ -422,7 +469,7 @@ export function SmartMealPlanView({
             todayDateIso,
             mealSnapshot: snapshot,
           })}
-          eyebrow={so ? 'CUNTADA · FITPLAN' : 'MEAL PLANNING · FITPLAN'}
+          eyebrow={so ? 'CUNTADAYDA · FITPLAN' : 'MEAL PLANNING · FITPLAN'}
           amberBadge={so ? 'Dooro 1 Hab oo Cad' : 'Choose 1 Clear Mode'}
           title={so ? 'Yaa kuu dooranaya cuntadaada?' : 'Who chooses your food?'}
           subtitle={
@@ -432,98 +479,84 @@ export function SmartMealPlanView({
           }
         />
 
-        <div className="space-y-4">
-          <div className="space-y-1">
-            <h2 className="text-xl sm:text-2xl font-extrabold text-[#0F2438]">
-              {so ? 'Yaa kuu dooranaya cuntadaada?' : 'Who is choosing your food?'}
-            </h2>
-            <p className="text-sm text-[#475569]">
-              {so
-                ? 'Mar kasta hal hab oo keliya ayaa shaqaynaya — waad beddeli kartaa goor dambe adigoo xaqiijinaya.'
-                : 'Only one meal-planning mode is active at a time — you can switch later with confirmation.'}
-            </p>
+        <div className="grid grid-cols-1 gap-4 items-stretch">
+          {/* Option A: Automatic */}
+          <div className="rounded-2xl bg-[#123D2B] text-white border border-[#1E5840] p-6 flex flex-col justify-between gap-5 shadow-sm">
+            <div className="space-y-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-xl bg-[#E8B86D]/18 border border-[#E8B86D]/40 flex items-center justify-center shrink-0">
+                  <Sparkles className="w-5 h-5 text-[#E8B86D]" />
+                </div>
+                <div className="text-xs font-bold text-[#E8B86D]">
+                  {so ? 'Habka A · Otomaatig' : 'Option A · Automatic Meal Plan'}
+                </div>
+              </div>
+              <h3 className="text-xl font-extrabold leading-snug text-white">
+                {so ? 'FitPlan ha ii doorto' : 'Let FitPlan choose for me'}
+              </h3>
+              <p className="text-sm text-[#DCE8E1] leading-relaxed">
+                {so
+                  ? 'FitPlan ayaa kuu dooranaya quraacda, qadada iyo cashada iyo qadarka garaamka kugu habboon.'
+                  : 'FitPlan chooses your breakfast, lunch, and dinner and calculates exact gram portions.'}
+              </p>
+              <ul className="space-y-2 pt-2 text-xs text-[#C6DCD0] border-t border-white/12">
+                <li>· {so ? 'FitPlan ayaa doorta Quraac, Qado iyo Casho.' : 'FitPlan selects every meal slot for you.'}</li>
+                <li>· {so ? 'Qadarka garaamka & nafaqada si otomaatig ah ayaa loo xisaabiyaa.' : 'Prescribed grams and macros are calculated automatically.'}</li>
+                <li>· {so ? 'Haddii aadan heli karin ama aadan jeclayn, FitPlan ayaa kuu beddelaya.' : 'Tap Not Available or Dislike and FitPlan picks a safe alternative.'}</li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectInitialMode('automatic_meal_plan')}
+              className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#E8B86D] hover:bg-[#DDA854] text-[#123D2B] text-sm font-extrabold transition"
+            >
+              {so ? 'FitPlan ha ii doorto' : 'Choose Automatic Meal Plan'}
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
-            {/* Option A: Automatic Meal Plan (FitPlan controls food & portions) */}
-            <div className="rounded-2xl bg-[#0F2438] text-white border border-[#1E3A54] p-6 flex flex-col justify-between gap-5 shadow-sm">
-              <div className="space-y-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/35 flex items-center justify-center shrink-0">
-                    <Sparkles className="w-5 h-5 text-[#F59E0B]" />
-                  </div>
-                  <div className="text-xs font-semibold text-amber-300">
-                    {so ? 'Habka A · Otomaatig' : 'Option A · Automatic Meal Plan'}
-                  </div>
+          {/* Option B: My Food Choice */}
+          <div className="rounded-2xl bg-white text-[#202A25] border-2 border-[#16A36A] p-6 flex flex-col justify-between gap-5 shadow-sm">
+            <div className="space-y-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-xl bg-[#EFFAF4] border border-[#BCE6D1] flex items-center justify-center shrink-0">
+                  <UtensilsCrossed className="w-5 h-5 text-[#16A36A]" />
                 </div>
-                <h3 className="text-xl font-extrabold leading-snug text-white">
-                  {so ? 'FitPlan ha ii doorto' : 'Let FitPlan choose for me'}
-                </h3>
-                <p className="text-sm text-slate-200 leading-relaxed">
-                  {so
-                    ? 'FitPlan ayaa kuu dooranaya cuntada iyo qadarka kugu habboon.'
-                    : 'FitPlan chooses your meals and the exact portion sizes for your goals.'}
-                </p>
-                <ul className="space-y-2 pt-2 text-xs text-slate-300 border-t border-white/10">
-                  <li>· {so ? 'FitPlan ayaa doorta quraacda, qadada, iyo cashada.' : 'FitPlan selects every meal slot for you.'}</li>
-                  <li>· {so ? 'Qadarka garaamka & nafaqada si otomaatig ah ayaa loo xisaabiyaa.' : 'Prescribed grams and macros are calculated and locked automatically.'}</li>
-                  <li>· {so ? 'Haddii aadan heli karin ama aadan jeclayn, FitPlan ayaa kuu beddelaya.' : 'Tap Not Available or Dislike and FitPlan picks a safe alternative.'}</li>
-                </ul>
-              </div>
-              <button
-                type="button"
-                onClick={() => onSelectInitialMode('automatic_meal_plan')}
-                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0F2438] text-sm font-extrabold transition"
-              >
-                {so ? 'FitPlan ha ii doorto' : 'Choose Automatic Meal Plan'}
-              </button>
-            </div>
-
-            {/* Option B: My Food Choice (Customer chooses food, FitPlan calculates portions) */}
-            <div className="rounded-2xl bg-white text-[#0F2438] border-2 border-[#0F9D6E] p-6 flex flex-col justify-between gap-5 shadow-sm">
-              <div className="space-y-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center shrink-0">
-                    <UtensilsCrossed className="w-5 h-5 text-[#0F9D6E]" />
-                  </div>
-                  <div className="text-xs font-semibold text-[#0F9D6E]">
-                    {so ? 'Habka B · Doorashadayda' : 'Option B · My Food Choice'}
-                  </div>
+                <div className="text-xs font-bold text-[#16A36A]">
+                  {so ? 'Habka B · Doorashadayda' : 'Option B · My Food Choice'}
                 </div>
-                <h3 className="text-xl font-extrabold leading-snug text-[#0F2438]">
-                  {so ? 'Aniga ayaa cuntada dooranaya' : 'I choose my own food'}
-                </h3>
-                <p className="text-sm text-[#334155] leading-relaxed">
-                  {so
-                    ? 'Adiga ayaa dooranaya cuntada. FitPlan ayaa kuu xisaabinaya gram-ka iyo nafaqada.'
-                    : 'You pick your preferred Somali meals. FitPlan calculates the exact grams and nutrition.'}
-                </p>
-                <ul className="space-y-2 pt-2 text-xs text-[#475569] border-t border-[#E8ECEA]">
-                  <li>· {so ? 'Ka baadh liiska Cuntooyinka Soomaaliga waqti kasta.' : 'Browse the Somali Food Catalog for every eating occasion.'}</li>
-                  <li>· {so ? 'Waad beddeli kartaa magaca cuntada, FitPlan-na gram-ka ayuu xisaabiyaa.' : 'Change any meal name anytime; FitPlan recalculates and locks grams.'}</li>
-                  <li>· {so ? 'Waqtiyada aadan dooran way bannaanaanayaan ("Cunto dooro.").' : 'Unselected slots stay honestly empty until you choose a food.'}</li>
-                </ul>
               </div>
-              <button
-                type="button"
-                onClick={() => onSelectInitialMode('my_food_choice')}
-                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-sm font-extrabold transition"
-              >
-                {so ? 'Aniga ayaa cuntada dooranaya' : 'Choose My Food Choice'}
-              </button>
+              <h3 className="text-xl font-extrabold leading-snug text-[#123D2B]">
+                {so ? 'Aniga ayaa cuntada dooranaya' : 'I choose my own food'}
+              </h3>
+              <p className="text-sm text-[#5C6B63] leading-relaxed">
+                {so
+                  ? 'Adiga ayaa dooranaya cuntada Soomaaliga ah. FitPlan ayaa kuu xisaabinaya gram-ka iyo nafaqada.'
+                  : 'You pick your preferred Somali meals. FitPlan calculates the exact grams and nutrition.'}
+              </p>
+              <ul className="space-y-2 pt-2 text-xs text-[#5C6B63] border-t border-[#E4EAE6]">
+                <li>· {so ? 'Ka dooro liiska Cuntooyinka Soomaaliga waqti kasta.' : 'Browse the Somali Food Catalog for every eating occasion.'}</li>
+                <li>· {so ? 'Waad beddeli kartaa magaca cuntada, FitPlan-na gram-ka ayuu xisaabiyaa.' : 'Change any meal name anytime; FitPlan recalculates and locks grams.'}</li>
+                <li>· {so ? 'Waqtiyada aadan dooran way bannaanaanayaan ("Cunto dooro.").' : 'Unselected slots stay honestly empty until you choose a food.'}</li>
+              </ul>
             </div>
+            <button
+              type="button"
+              onClick={() => onSelectInitialMode('my_food_choice')}
+              className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-sm font-extrabold transition"
+            >
+              {so ? 'Aniga ayaa cuntada dooranaya' : 'Choose My Food Choice'}
+            </button>
           </div>
         </div>
       </div>
     );
   }
 
-  // 2. ACTIVE MEAL-PLANNING EXPERIENCE (Strictly ONE active mode rendered)
   const otherMode: ActiveMealPlanningMode = isAutomatic ? 'my_food_choice' : 'automatic_meal_plan';
 
   return (
     <div className="space-y-6">
-      {/* Dynamic Somali Food Photographic Banner */}
+      {/* Dynamic Somali Food Photographic Header */}
       <SectionHeroBanner
         lang={lang}
         asset={resolveSectionHeroImage({
@@ -531,7 +564,7 @@ export function SmartMealPlanView({
           todayDateIso,
           mealSnapshot: snapshot,
         })}
-        eyebrow={so ? 'CUNTADA · FITPLAN' : 'MEAL PLAN · FITPLAN'}
+        eyebrow={so ? 'CUNTADAYDA · FITPLAN' : 'MY MEAL PLAN · FITPLAN'}
         amberBadge={
           isAutomatic
             ? so
@@ -541,22 +574,14 @@ export function SmartMealPlanView({
               ? `Doorashadayda · ${snapshot.frequency} waqti/maalin`
               : `My Food Choice · ${snapshot.frequency} meals/day`
         }
-        title={
-          isAutomatic
-            ? so
-              ? 'Qorshaha Cuntada — FitPlan'
-              : 'Automatic Meal Plan'
-            : so
-              ? 'Qorshaha Cuntada — Doorashadayda'
-              : 'My Food Choice Plan'
-        }
+        title={so ? 'Qorshaha Cuntada Maanta' : 'Today’s Somali Meal Plan'}
         subtitle={
           isAutomatic
             ? so
-              ? 'FitPlan ayaa kuu dooranaya cuntada iyo qadarka kugu habboon.'
-              : 'FitPlan selects your meals and calculates your exact prescribed grams.'
+              ? 'Quraac, Qado iyo Casho si cilmiyeysan loo cabbiray. Taabo cunto kasta si aad u aragto maaddooyinka iyo garaamka.'
+              : 'Precision-calculated Breakfast, Lunch, and Dinner. Tap any meal to inspect ingredients and exact grams.'
             : so
-              ? 'Adiga ayaa dooranaya cuntada. FitPlan ayaa kuu xisaabinaya gram-ka iyo nafaqada.'
+              ? 'Adiga ayaa dooranaya cuntada. FitPlan ayaa kuu xisaabinaya gram-ka iyo nafaqada saxda ah.'
               : 'You choose your meals. FitPlan calculates and locks the exact grams and nutrition.'
         }
         actions={
@@ -564,7 +589,7 @@ export function SmartMealPlanView({
             <button
               type="button"
               onClick={onExportPdf}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition"
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition"
             >
               <FileDown className="w-4 h-4" />
               <span>{so ? 'Soo Degso PDF' : 'Export PDF'}</span>
@@ -574,455 +599,368 @@ export function SmartMealPlanView({
               onClick={onOpenFullCatalogPrefs}
               className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-xs whitespace-nowrap transition"
             >
-              <SlidersHorizontal className="w-4 h-4 text-emerald-300" />
-              <span>
-                {isAutomatic
-                  ? so
-                    ? 'Xasaasiyadaha & Dookha'
-                    : 'Allergies & Preferences'
-                  : so
-                    ? 'Liiska & Xasaasiyadaha'
-                    : 'Catalog & Allergies'}
-              </span>
+              <SlidersHorizontal className="w-4 h-4 text-[#E8B86D]" />
+              <span>{so ? 'Xasaasiyadaha & Dookha' : 'Allergies & Preferences'}</span>
             </button>
             <button
               type="button"
               onClick={onOpenClassicBook}
               className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-xs whitespace-nowrap transition"
             >
-              <BookOpen className="w-4 h-4 text-emerald-300" />
+              <BookOpen className="w-4 h-4 text-[#E8B86D]" />
               <span>{so ? 'Buugga' : 'Book'}</span>
             </button>
           </>
         }
       />
 
-      {/* OBVIOUS ACTIVE MODE HEADER + SINGLE "Beddel habka cuntada" CONTROL */}
-      {isAutomatic ? (
-        <section
-          aria-label="Active Meal Mode: Automatic"
-          className="rounded-2xl bg-[#0F2438] text-white border border-[#1E3A54] p-5 space-y-4"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/40 flex items-center justify-center shrink-0 mt-0.5">
-                <Sparkles className="w-5 h-5 text-[#F59E0B]" />
-              </div>
-              <div className="space-y-1 min-w-0">
-                <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-white">
-                  {so ? 'FITPLAN AYAA CUNTADA DOORTAY' : 'FITPLAN CHOSE YOUR MEALS'}
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
-                  {so
-                    ? 'FitPlan ayaa kuu xisaabinaya cuntada iyo qadarka.'
-                    : 'FitPlan controls your meal selection and calculates every gram.'}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setPendingModeSwitch(otherMode)}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-amber-300" />
-              <span>{so ? 'Beddel habka cuntada' : 'Change meal mode'}</span>
-            </button>
-          </div>
+      {/* THREE CLEAR MEAL MENUS SEGMENTED NAVIGATION: QURAAC | QADO | CASHO */}
+      <section aria-label={so ? 'Doorashada waqtiga cuntada' : 'Meal Menu Navigation'} className="space-y-4">
+        <div className="rounded-2xl bg-white border border-[#E4EAE6] p-1.5 shadow-[0_2px_10px_rgba(18,61,43,0.04)]">
+          <div
+            role="tablist"
+            aria-label={so ? 'Waqtiyada Cuntada' : 'Meal Times'}
+            className={`grid gap-1 ${hasSnackSlot ? 'grid-cols-4' : 'grid-cols-3'}`}
+          >
+            {menuTabs.map((tab) => {
+              const active = selectedMenuTab === tab.id;
+              const tabSlot = snapshot.daySlots.find((s) => s.slotType === tab.id);
+              const tabEntry = tabSlot?.items?.[0];
+              const tabEaten = isSlotEatenToday(tab.id);
 
-          {/* Frequency + Daily Totals */}
-          <div className="pt-4 border-t border-white/12 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-slate-300">
-                {so ? 'Waqtiyada maalintii:' : 'Meals/day:'}
-              </span>
-              {([2, 3, 4, 5, 6] as EatingFrequency[]).map((f) => (
+              return (
                 <button
-                  key={f}
+                  key={tab.id}
+                  role="tab"
                   type="button"
-                  onClick={() => onChangeFrequency(f)}
-                  className={`min-h-[36px] min-w-[36px] rounded-lg border text-xs font-bold font-mono-tabular transition ${
-                    snapshot.frequency === f
-                      ? 'bg-[#F59E0B] border-[#F59E0B] text-[#0F2438]'
-                      : 'bg-white/5 border-white/20 text-slate-200 hover:bg-white/15'
+                  aria-selected={active}
+                  onClick={() => setSelectedMenuTab(tab.id)}
+                  className={`min-h-[54px] px-3 py-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition text-center ${
+                    active
+                      ? 'bg-[#123D2B] text-white shadow-xs'
+                      : 'bg-transparent text-[#3D4B44] hover:bg-[#F5F4EF]'
                   }`}
                 >
-                  {f}
+                  <div className="flex items-center gap-1.5 text-xs sm:text-sm font-extrabold tracking-wide">
+                    <span>{so ? tab.labelSo : tab.labelEn}</span>
+                    {tabEaten && (
+                      <CheckCircle2
+                        className={`w-3.5 h-3.5 ${active ? 'text-[#E8B86D]' : 'text-[#16A36A]'}`}
+                      />
+                    )}
+                  </div>
+                  <span
+                    className={`text-[11px] font-mono-tabular ${
+                      active ? 'text-[#C6DCD0]' : 'text-[#5C6B63]'
+                    }`}
+                  >
+                    {tabEntry ? `${tabEntry.kcalApprox} kcal` : so ? 'Dooro' : 'Select'}
+                  </span>
                 </button>
-              ))}
-            </div>
-            <div className="text-xs sm:text-sm font-mono-tabular text-slate-100">
-              <strong>{so ? 'Wadarta Qorshaha:' : 'Plan Total:'}</strong>{' '}
-              {Math.round(snapshot.dailyTotals.kcal)} / {snapshot.goalSummary.targetCalories} kcal · P{' '}
-              {snapshot.dailyTotals.proteinG}g · C {snapshot.dailyTotals.carbsG}g · F{' '}
-              {snapshot.dailyTotals.fatG}g · Fiber {snapshot.dailyTotals.fiberG}g
-            </div>
-          </div>
-        </section>
-      ) : (
-        <section
-          aria-label="Active Meal Mode: My Food Choice"
-          className="rounded-2xl bg-[#ECFDF5] text-[#0F2438] border border-[#A7F3D0] p-5 space-y-4"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-[#0F9D6E] text-white flex items-center justify-center shrink-0 mt-0.5">
-                <UtensilsCrossed className="w-5 h-5" />
-              </div>
-              <div className="space-y-1 min-w-0">
-                <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-[#0F2438]">
-                  {so ? 'ADIGA AYAA CUNTADA DOORTAY' : 'YOU CHOOSE YOUR MEALS'}
-                </h2>
-                <p className="text-xs sm:text-sm text-[#065F46] leading-relaxed">
-                  {so
-                    ? 'Adiga ayaa cuntada dooranaya. FitPlan ayaa gram-ka kuu xisaabinaya.'
-                    : 'You pick the food names. FitPlan calculates and locks the exact grams.'}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setPendingModeSwitch(otherMode)}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-white hover:bg-[#F7F8F5] border border-[#0F9D6E]/40 text-[#0F2438] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-[#0F9D6E]" />
-              <span>{so ? 'Beddel habka cuntada' : 'Change meal mode'}</span>
-            </button>
-          </div>
-
-          {/* Frequency + Daily Totals */}
-          <div className="pt-4 border-t border-[#A7F3D0] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-[#065F46]">
-                {so ? 'Waqtiyada maalintii:' : 'Meals/day:'}
-              </span>
-              {([2, 3, 4, 5, 6] as EatingFrequency[]).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => onChangeFrequency(f)}
-                  className={`min-h-[36px] min-w-[36px] rounded-lg border text-xs font-bold font-mono-tabular transition ${
-                    snapshot.frequency === f
-                      ? 'bg-[#0F9D6E] border-[#0F9D6E] text-white'
-                      : 'bg-white border-[#A7F3D0] text-[#0F2438] hover:bg-[#D1FAE5]/50'
-                  }`}
-                >
-                  {f}
-                </button>
-              ))}
-            </div>
-            <div className="text-xs sm:text-sm font-mono-tabular text-[#0F2438]">
-              <strong>{so ? 'Wadarta Doorashadaada:' : 'Selected Total:'}</strong>{' '}
-              {Math.round(snapshot.dailyTotals.kcal)} / {snapshot.goalSummary.targetCalories} kcal · P{' '}
-              {snapshot.dailyTotals.proteinG}g · C {snapshot.dailyTotals.carbsG}g · F{' '}
-              {snapshot.dailyTotals.fatG}g · Fiber {snapshot.dailyTotals.fiberG}g
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Mode Switch Confirmation Toast */}
-      {modeSwitchNotice && (
-        <SemanticBanner
-          tone="green"
-          title={so ? 'Habka cuntada waa la cusboonaysiiyey' : 'Meal-planning mode updated'}
-          body={modeSwitchNotice}
-        />
-      )}
-
-      {/* Automatic Replacement Explanation Banner */}
-      {isAutomatic && autoFeedbackResult && (
-        <SemanticBanner
-          tone="green"
-          title={so ? autoFeedbackResult.explanationSo : autoFeedbackResult.explanationEn}
-          body={
-            so
-              ? `${autoFeedbackResult.replacedEntry.title}: ${autoFeedbackResult.replacedEntry.totalGrams} g · ${autoFeedbackResult.replacedEntry.kcalApprox} kcal (P ${autoFeedbackResult.replacedEntry.pGrams}g · C ${autoFeedbackResult.replacedEntry.cGrams}g · F ${autoFeedbackResult.replacedEntry.fGrams}g · Fiber ${autoFeedbackResult.replacedEntry.fiberGrams}g).`
-              : `${autoFeedbackResult.replacedEntry.title}: ${autoFeedbackResult.replacedEntry.totalGrams} g · ${autoFeedbackResult.replacedEntry.kcalApprox} kcal (P ${autoFeedbackResult.replacedEntry.pGrams}g · C ${autoFeedbackResult.replacedEntry.cGrams}g · F ${autoFeedbackResult.replacedEntry.fGrams}g · Fiber ${autoFeedbackResult.replacedEntry.fiberGrams}g).`
-          }
-        />
-      )}
-
-      {/* My Food Choice Replacement Confirmation Banner */}
-      {isMyFoodChoice && myChoiceSuccess && (
-        <SemanticBanner
-          tone="green"
-          title={so ? myChoiceSuccess.confirmationSo : myChoiceSuccess.confirmationEn}
-          body={
-            so
-              ? `${myChoiceSuccess.replacedEntry.title}: ${myChoiceSuccess.replacedEntry.totalGrams} g · ${myChoiceSuccess.replacedEntry.kcalApprox} kcal (P ${myChoiceSuccess.replacedEntry.pGrams}g · C ${myChoiceSuccess.replacedEntry.cGrams}g · F ${myChoiceSuccess.replacedEntry.fGrams}g · Fiber ${myChoiceSuccess.replacedEntry.fiberGrams}g). Waxaa si dynamic ah loogu kaydiyey App-ka — Buuggaaga asalka ah lama beddelin.`
-              : `${myChoiceSuccess.replacedEntry.title}: ${myChoiceSuccess.replacedEntry.totalGrams} g · ${myChoiceSuccess.replacedEntry.kcalApprox} kcal (P ${myChoiceSuccess.replacedEntry.pGrams}g · C ${myChoiceSuccess.replacedEntry.cGrams}g · F ${myChoiceSuccess.replacedEntry.fGrams}g · Fiber ${myChoiceSuccess.replacedEntry.fiberGrams}g). Saved dynamically in your App — your static Book stays unchanged.`
-          }
-        />
-      )}
-
-      {compoundToast && (
-        <SemanticBanner
-          tone="green"
-          title={so ? 'Saxankaaga 5-ta Qaybood Waa La Kaydiyey' : 'Clinical 5-Part Plate Applied'}
-          body={compoundToast}
-        />
-      )}
-
-      {/* Clinical Daily Oil, Sugar, Honey & Mass-Gain Shake Summary Strip */}
-      <WellnessCard className="space-y-2.5 bg-[#F7F8F5] border-[#E2E8F0]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs font-extrabold text-[#0F2438]">
-            {so
-              ? 'Xadka Saliidda, Sonkorta & Malabka ee Qorshahaaga'
-              : 'Your Prescribed Oil, Sugar & Honey Limits'}
-          </div>
-          <span className="text-[11px] font-bold text-[#0F9D6E]">
-            {so ? 'Qorshe Cilmiyeysan' : 'Clinical Guidance'}
-          </span>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs text-[#334155]">
-          <div className="rounded-xl bg-white border border-[#E8ECEA] p-3">
-            <div className="text-[11px] font-bold text-[#64748B]">
-              {so ? 'Saliidda (Hal Nooc oo Xaddidan)' : 'Cooking Oil (Controlled)'}
-            </div>
-            <div className="font-bold text-[#0F2438] mt-0.5">{clinicalRule.oilCapLabelSo}</div>
-            <div className="text-[11px] text-[#64748B] mt-0.5">
-              {so ? 'Saliid Saytuun ama Saliid Caadi ah' : 'Olive oil or regular cooking oil'}
-            </div>
-          </div>
-          <div className="rounded-xl bg-white border border-[#E8ECEA] p-3">
-            <div className="text-[11px] font-bold text-[#64748B]">
-              {so ? 'Sonkorta Cabitaanka' : 'Drink Sugar'}
-            </div>
-            <div className="font-bold text-[#0F2438] mt-0.5">
-              {clinicalRule.sugarTeaspoonsPerCup === 0
-                ? so
-                  ? 'Sonkor la’aan (0g)'
-                  : 'No sugar (0g)'
-                : so
-                  ? `Ugu badnaan ${clinicalRule.sugarTeaspoonsPerCup} qaaddo yar (${clinicalRule.sugarGramsPerCup}g)`
-                  : `Max ${clinicalRule.sugarTeaspoonsPerCup} tsp (${clinicalRule.sugarGramsPerCup}g)`}
-            </div>
-            <div className="text-[11px] text-[#64748B] mt-0.5">
-              {so ? `Malab: ${clinicalRule.honeyLabelSo}` : `Honey: ${clinicalRule.honeyGramsRecommended}g`}
-            </div>
-          </div>
-          <div className="rounded-xl bg-white border border-[#E8ECEA] p-3">
-            <div className="text-[11px] font-bold text-[#64748B]">
-              {so ? 'Cabitaan Borotiin Badan (Shakes)' : 'High-Protein Shakes'}
-            </div>
-            <div className="font-bold text-[#0F2438] mt-0.5">
-              {String(userGoal).toLowerCase() === 'gain' && !isPregnant
-                ? so
-                  ? 'Haa — Ku dar 1 Mass-Gain Shake maalin kasta'
-                  : 'Yes — Add 1 Mass-Gain Shake daily'
-                : so
-                  ? 'Biyo / Shaah / Caano (Shake waa miisaan kordhin)'
-                  : 'Water / Tea / Milk (Shakes reserved for gain)'}
-            </div>
-            <div className="text-[11px] text-[#64748B] mt-0.5">
-              {so
-                ? 'Taabo “Dhis Saxanka” si aad u xulato 5-ta qaybood'
-                : 'Tap “Build Plate” to customize all 5 parts'}
-            </div>
+              );
+            })}
           </div>
         </div>
-      </WellnessCard>
 
-      {/* MEAL SLOT CARDS (Strictly Mode-Separated Controls) */}
-      <div className="space-y-4">
-        {snapshot.daySlots.map((slotObj) => {
-          const entry = slotObj.items[0] || null;
-          const eaten = isSlotEatenToday(slotObj.slotType);
+        {/* Notifications & Feedback Banners */}
+        {modeSwitchNotice && (
+          <SemanticBanner
+            tone="green"
+            title={so ? 'Habka cuntada waa la cusboonaysiiyey' : 'Meal-planning mode updated'}
+            body={modeSwitchNotice}
+          />
+        )}
 
-          return (
-            <WellnessCard key={slotObj.slotIndex} className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#64748B]">
-                    <span>
-                      {slotObj.labelSo} · {slotObj.timeRange} ·{' '}
-                      <span className="font-mono-tabular">
-                        {so ? 'Qoondeynta:' : 'Allocation:'} ~{slotObj.targetKcal} kcal
+        {isAutomatic && autoFeedbackResult && (
+          <SemanticBanner
+            tone="green"
+            title={so ? autoFeedbackResult.explanationSo : autoFeedbackResult.explanationEn}
+            body={`${autoFeedbackResult.replacedEntry.title}: ${autoFeedbackResult.replacedEntry.totalGrams} g · ${autoFeedbackResult.replacedEntry.kcalApprox} kcal (P ${autoFeedbackResult.replacedEntry.pGrams}g · C ${autoFeedbackResult.replacedEntry.cGrams}g · F ${autoFeedbackResult.replacedEntry.fGrams}g).`}
+          />
+        )}
+
+        {isMyFoodChoice && myChoiceSuccess && (
+          <SemanticBanner
+            tone="green"
+            title={so ? myChoiceSuccess.confirmationSo : myChoiceSuccess.confirmationEn}
+            body={
+              so
+                ? `${myChoiceSuccess.replacedEntry.title}: ${myChoiceSuccess.replacedEntry.totalGrams} g · ${myChoiceSuccess.replacedEntry.kcalApprox} kcal. Waxaa si dynamic ah loogu kaydiyey App-ka — Buuggaaga asalka ah lama beddelin.`
+                : `${myChoiceSuccess.replacedEntry.title}: ${myChoiceSuccess.replacedEntry.totalGrams} g · ${myChoiceSuccess.replacedEntry.kcalApprox} kcal. Saved dynamically in your App — your static Book stays unchanged.`
+            }
+          />
+        )}
+
+        {compoundToast && (
+          <SemanticBanner
+            tone="green"
+            title={so ? 'Saxankaaga 5-ta Qaybood Waa La Kaydiyey' : 'Clinical 5-Part Plate Applied'}
+            body={compoundToast}
+          />
+        )}
+
+        {/* SELECTED MEAL MENU CARDS (Large Authentic Food Photography + Portion/Macros + Open Detail) */}
+        <div className="space-y-5">
+          {visibleSlots.map((slotObj) => {
+            const entry = slotObj.items[0] || null;
+            const eaten = isSlotEatenToday(slotObj.slotType);
+            const photo = resolveSomaliFoodImage(entry, slotObj.slotType);
+
+            return (
+              <article
+                key={slotObj.slotIndex}
+                className="rounded-3xl bg-white border border-[#E4EAE6] shadow-[0_4px_18px_rgba(18,61,43,0.06)] overflow-hidden"
+              >
+                <div className="flex flex-col">
+                  {/* Top: Authentic Realistic Somali Food Photograph */}
+                  <div className="relative h-56 w-full overflow-hidden">
+                    <FoodPhotoFrame
+                      src={photo.src}
+                      alt={so ? photo.altSo : photo.altEn}
+                      className="w-full h-full absolute inset-0"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-t from-[#123D2B]/80 via-[#123D2B]/15 to-transparent"
+                    />
+
+                    {/* Meal Time & Completion Overlay */}
+                    <div className="absolute top-4 left-4 right-4 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#123D2B]/85 text-[#F5F4EF] text-xs font-bold backdrop-blur-xs">
+                        <Clock className="w-3.5 h-3.5 text-[#E8B86D]" />
+                        <span>{slotObj.timeRange}</span>
                       </span>
-                    </span>
-                    {bookPlanActive && (
-                      overriddenSlots[slotObj.slotType] ? (
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#B45309]">
-                          <span>{so ? '· Waa la beddelay (App)' : '· Swapped in App'}</span>
-                          {onResetSlotToBook && (
-                            <button
-                              type="button"
-                              onClick={() => onResetSlotToBook(slotObj.slotType)}
-                              className="underline hover:text-[#92400E] cursor-pointer"
-                            >
-                              {so ? 'Ku celi Buugga' : 'Restore Book meal'}
-                            </button>
-                          )}
+
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold ${
+                          eaten
+                            ? 'bg-[#16A36A] text-white'
+                            : 'bg-white/92 text-[#123D2B]'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>
+                          {eaten
+                            ? so
+                              ? 'La cunay'
+                              : 'Completed'
+                            : so
+                              ? 'Weli lama cunin'
+                              : 'Pending'}
                         </span>
-                      ) : (
-                        <span className="text-[11px] font-bold text-[#0F9D6E]">
-                          {so ? '· Qorshaha Buugga' : '· From Book'}
-                        </span>
-                      )
+                      </span>
+                    </div>
+
+                    {/* Bottom Portion Weight Callout on Photo */}
+                    {entry && (
+                      <div className="absolute bottom-4 left-4 right-4 flex items-end justify-between gap-2 text-white">
+                        <div>
+                          <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#E8B86D]">
+                            {slotObj.labelSo}
+                          </div>
+                          <div className="text-xl sm:text-2xl font-extrabold font-mono-tabular leading-tight">
+                            {entry.totalGrams} g · {entry.kcalApprox} kcal
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDetailSlot(slotObj)}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/18 hover:bg-white/30 border border-white/30 text-white text-xs font-bold inline-flex items-center gap-1.5 backdrop-blur-xs transition whitespace-nowrap"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{so ? 'Faahfaahin' : 'Details'}</span>
+                        </button>
+                      </div>
                     )}
                   </div>
 
-                  {entry ? (
-                    <>
-                      <h3 className="text-lg font-extrabold text-[#0F2438]">{entry.title}</h3>
-                      {entry.englishName && (
-                        <div className="text-xs text-[#64748B]">{entry.englishName}</div>
-                      )}
-                    </>
-                  ) : isMyFoodChoice ? (
-                    <div className="space-y-1 pt-1">
-                      <h3 className="text-base font-extrabold text-[#0F2438]">
-                        {so ? 'Cunto dooro.' : 'Choose a food.'}
-                      </h3>
-                      <p className="text-xs text-[#64748B]">
-                        {so
-                          ? 'Waqtigan adiga ayaa cunto u dooranaya — FitPlan si qarsoon kuuma buuxinayo.'
-                          : 'This slot stays empty until you choose a meal — FitPlan never auto-fills My Food Choice.'}
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-1 pt-1">
-                      <h3 className="text-base font-bold text-[#991B1B]">
-                        {slotObj.emptyReason ||
-                          (so
-                            ? 'Cunto ammaan ah oo shuruudahaaga buuxisa laguma helin.'
-                            : 'No safe automatic meal found matching all restrictions.')}
-                      </h3>
-                    </div>
-                  )}
-                </div>
+                  {/* Bottom: Nutrition, Ingredients Preview & Tracking Controls */}
+                  <div className="p-4 flex flex-col justify-between gap-4">
+                    <div className="space-y-4">
+                      {/* Title + Static Book Indicator */}
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#5C6B63]">
+                          <span className="inline-flex items-center gap-1.5 text-[#16A36A] font-bold">
+                            <Lock className="w-3.5 h-3.5" />
+                            <span>
+                              {so
+                                ? `Qadarka FitPlan Xisaabiyey (~${slotObj.targetKcal} kcal)`
+                                : `Prescribed Portion (~${slotObj.targetKcal} kcal)`}
+                            </span>
+                          </span>
+                          {bookPlanActive &&
+                            (overriddenSlots[slotObj.slotType] ? (
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#9A6316]">
+                                <span>{so ? 'App beddel (Buugga static)' : 'Swapped in App'}</span>
+                                {onResetSlotToBook && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onResetSlotToBook(slotObj.slotType)}
+                                    className="underline hover:text-[#123D2B] cursor-pointer"
+                                  >
+                                    {so ? 'Ku celi Buugga' : 'Restore Book'}
+                                  </button>
+                                )}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-bold text-[#123D2B]">
+                                {so ? 'Qorshaha Buugga' : 'From Book'}
+                              </span>
+                            ))}
+                        </div>
 
-                {/* MODE-SPECIFIC ACTIONS ONLY */}
-                {isMyFoodChoice && (
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (slotObj.slotType === 'breakfast' || slotObj.slotType === 'lunch' || slotObj.slotType === 'dinner') {
-                          setCompoundTarget({
-                            slot: slotObj.slotType,
-                            slotIndex: slotObj.slotIndex,
-                            targetKcal: slotObj.targetKcal,
-                          });
-                        } else {
-                          setPickerTarget({ slot: slotObj.slotType, slotIndex: slotObj.slotIndex });
-                          setSwapFilterCat(slotObj.slotType);
-                          setSwapQuery('');
-                          setMyChoiceError(null);
-                        }
-                      }}
-                      className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
-                    >
-                      <ArrowLeftRight className="w-4 h-4" />
-                      <span>
-                        {slotObj.slotType === 'breakfast' || slotObj.slotType === 'lunch' || slotObj.slotType === 'dinner'
-                          ? so
-                            ? 'Dhis Saxanka (5 Qaybood)'
-                            : 'Build Plate (5 Parts)'
-                          : entry
-                            ? so
-                              ? 'Beddel Cuntada'
-                              : 'Change Food'
-                            : so
-                              ? 'Dooro Cunto'
-                              : 'Choose Food'}
-                      </span>
-                    </button>
-                    {entry && (
-                      <>
+                        {entry ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setDetailSlot(slotObj)}
+                              className="text-left group"
+                            >
+                              <h2 className="text-xl sm:text-2xl font-extrabold text-[#123D2B] group-hover:text-[#16A36A] transition leading-snug">
+                                {entry.title}
+                              </h2>
+                            </button>
+                            {entry.englishName && (
+                              <div className="text-xs text-[#5C6B63]">{entry.englishName}</div>
+                            )}
+                          </>
+                        ) : isMyFoodChoice ? (
+                          <div className="space-y-1 pt-1">
+                            <h2 className="text-lg font-extrabold text-[#123D2B]">
+                              {so ? 'Cunto dooro.' : 'Choose a food.'}
+                            </h2>
+                            <p className="text-xs text-[#5C6B63]">
+                              {so
+                                ? 'Waqtigan adiga ayaa cunto u dooranaya — FitPlan si qarsoon kuuma buuxinayo.'
+                                : 'This slot stays empty until you choose a meal — FitPlan never auto-fills My Food Choice.'}
+                            </p>
+                          </div>
+                        ) : (
+                          <h2 className="text-base font-bold text-[#991B1B]">
+                            {slotObj.emptyReason ||
+                              (so
+                                ? 'Cunto ammaan ah oo shuruudahaaga buuxisa laguma helin.'
+                                : 'No safe automatic meal found matching all restrictions.')}
+                          </h2>
+                        )}
+                      </div>
+
+                      {/* 4 Clear Nutrition Indicators: Kalooriyo, Borotiin, Karbohaydrayt, Dufan */}
+                      {entry && (
+                        <div className="grid grid-cols-2 gap-2 font-mono-tabular">
+                          <div className="rounded-xl bg-[#EFFAF4] border border-[#CDEBD9] p-3">
+                            <div className="text-[11px] font-semibold text-[#5C6B63]">
+                              {so ? 'Kalooriyo' : 'Calories'}
+                            </div>
+                            <div className="text-base font-extrabold text-[#123D2B] mt-0.5">
+                              {entry.kcalApprox} <span className="text-xs font-semibold">kcal</span>
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] p-3">
+                            <div className="text-[11px] font-semibold text-[#5C6B63]">
+                              {so ? 'Borotiin' : 'Protein'}
+                            </div>
+                            <div className="text-base font-extrabold text-[#123D2B] mt-0.5">
+                              {entry.pGrams}g
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-[#F5F4EF] border border-[#E7E5DC] p-3">
+                            <div className="text-[11px] font-semibold text-[#5C6B63]">
+                              {so ? 'Karbohaydrayt' : 'Carbs'}
+                            </div>
+                            <div className="text-base font-extrabold text-[#123D2B] mt-0.5">
+                              {entry.cGrams}g
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-[#FDF8EE] border border-[#EFE0BC] p-3">
+                            <div className="text-[11px] font-semibold text-[#5C6B63]">
+                              {so ? 'Dufan' : 'Fat'}
+                            </div>
+                            <div className="text-base font-extrabold text-[#7C5315] mt-0.5">
+                              {entry.fGrams}g
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Ingredient Grams Preview (Clean, scannable) */}
+                      {entry && (
+                        <div className="rounded-2xl bg-[#F8FAF8] border border-[#EDF2EE] p-4 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-[#123D2B] inline-flex items-center gap-1.5">
+                              <Scale className="w-3.5 h-3.5 text-[#16A36A]" />
+                              <span>{so ? 'Qiyaasta Maaddooyinka' : 'Prescribed Ingredients'}</span>
+                            </span>
+                            <span className="text-xs font-bold font-mono-tabular text-[#5C6B63]">
+                              {so ? 'Wadarta:' : 'Total:'} {entry.totalGrams}g
+                            </span>
+                          </div>
+                          {entry.ingredientRows && entry.ingredientRows.length > 0 ? (
+                            <ul className="grid grid-cols-1 gap-1.5 text-xs text-[#3D4B44]">
+                              {entry.ingredientRows.slice(0, 6).map((row, idx) => (
+                                <li
+                                  key={`${row.id}-${idx}`}
+                                  className="flex items-center justify-between gap-2 bg-white rounded-lg px-2.5 py-1.5 border border-[#EDF2EE]"
+                                >
+                                  <span className="font-semibold text-[#202A25] truncate">
+                                    {row.name}
+                                  </span>
+                                  <span className="font-mono-tabular font-bold text-[#16A36A] shrink-0">
+                                    {row.grams}g
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <ul className="space-y-1 text-xs text-[#3D4B44]">
+                              {entry.breakdownLines.slice(0, 4).map((ln, idx) => (
+                                <li key={idx}>· {ln}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Action Controls (Strictly preserving Automatic vs My Food Choice rules!) */}
+                    <div className="pt-3 border-t border-[#EDF2EE] flex flex-wrap items-center gap-2.5">
+                      {entry && (
                         <button
                           type="button"
                           onClick={() => onToggleMealEaten(slotObj.slotType, entry, !eaten)}
-                          className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition ${
+                          className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
                             eaten
-                              ? 'bg-[#0F2438] text-white'
-                              : 'border border-[#CBD5E1] bg-white hover:bg-[#F7F8F5] text-[#0F2438]'
+                              ? 'bg-[#16A36A] text-white'
+                              : 'bg-[#123D2B] hover:bg-[#0D2E20] text-white'
                           }`}
                         >
                           <Check className="w-4 h-4" />
-                          <span>{so ? 'Waan cunay' : eaten ? 'Eaten' : 'Mark eaten'}</span>
+                          <span>
+                            {eaten
+                              ? so
+                                ? 'Waan cunay'
+                                : 'Eaten'
+                              : so
+                                ? 'Calaamadee Waan Cunay'
+                                : 'Mark as Eaten'}
+                          </span>
                         </button>
+                      )}
+
+                      {entry && (
                         <button
                           type="button"
-                          onClick={() => handleClearSlot(slotObj.slotIndex)}
-                          aria-label={so ? 'Ka saar cuntada' : 'Clear meal slot'}
-                          title={so ? 'Ka saar cuntada' : 'Clear meal slot'}
-                          className="min-h-[44px] min-w-[44px] rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#FEF2F2] hover:border-[#FECACA] text-[#64748B] hover:text-[#DC2626] flex items-center justify-center transition"
+                          onClick={() => setDetailSlot(slotObj)}
+                          className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4DFD8] bg-[#F8FAF8] hover:bg-[#F5F4EF] text-[#123D2B] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Eye className="w-4 h-4 text-[#16A36A]" />
+                          <span>{so ? 'Eeg Faahfaahinta' : 'Meal Details'}</span>
                         </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
+                      )}
 
-              {/* FitPlan-Calculated Locked Grams & Macros (BOTH modes lock prescribed grams!) */}
-              {entry && (
-                <>
-                  <div className="rounded-xl bg-[#F7F8F5] border border-[#E8ECEA] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F9D6E]">
-                        <Lock className="w-3.5 h-3.5" />
-                        <span>
-                          {so
-                            ? 'Qadarka FitPlan Xisaabiyey (Xiran)'
-                            : 'FitPlan-Calculated Portion (Locked)'}
-                        </span>
-                      </div>
-                      <div className="text-xl font-extrabold text-[#0F2438] font-mono-tabular mt-0.5">
-                        {entry.totalGrams} g · {entry.kcalApprox} kcal
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-4 gap-3 text-center font-mono-tabular">
-                      <div>
-                        <div className="text-[11px] text-[#64748B]">Protein</div>
-                        <div className="text-sm font-bold text-[#0F2438]">{entry.pGrams}g</div>
-                      </div>
-                      <div>
-                        <div className="text-[11px] text-[#64748B]">Carbs</div>
-                        <div className="text-sm font-bold text-[#0F2438]">{entry.cGrams}g</div>
-                      </div>
-                      <div>
-                        <div className="text-[11px] text-[#64748B]">Fat</div>
-                        <div className="text-sm font-bold text-[#0F2438]">{entry.fGrams}g</div>
-                      </div>
-                      <div>
-                        <div className="text-[11px] text-[#64748B]">Fiber</div>
-                        <div className="text-sm font-bold text-[#0F2438]">{entry.fiberGrams}g</div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Ingredient breakdown + honest quality label (never removed) */}
-                  <div className="space-y-1.5 text-xs text-[#475569]">
-                    {entry.breakdownLines.map((ln, idx) => (
-                      <div key={idx}>· {ln}</div>
-                    ))}
-                    <div className="text-[11px] text-[#64748B] pt-1">
-                      {so ? 'Tayada xogta:' : 'Data status:'}{' '}
-                      {DATA_QUALITY_LABELS_SO[entry.dataQualityStatus]} · {entry.sourceSummary}
-                    </div>
-                  </div>
-
-                  {/* AUTOMATIC MEAL PLAN ONLY: Strictly 3 Main Actions */}
-                  {isAutomatic && (
-                    <div className="pt-3 border-t border-[#E8ECEA] flex flex-wrap items-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => onToggleMealEaten(slotObj.slotType, entry, !eaten)}
-                        className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
-                          eaten
-                            ? 'bg-[#0F9D6E] text-white'
-                            : 'bg-[#0F2438] hover:bg-[#19354F] text-white'
-                        }`}
-                      >
-                        <Check className="w-4 h-4" />
-                        <span>{so ? 'Waan cunay' : eaten ? 'Eaten' : 'I ate this'}</span>
-                      </button>
-
-                      {(slotObj.slotType === 'breakfast' || slotObj.slotType === 'lunch' || slotObj.slotType === 'dinner') && (
+                      {(slotObj.slotType === 'breakfast' ||
+                        slotObj.slotType === 'lunch' ||
+                        slotObj.slotType === 'dinner') && (
                         <button
                           type="button"
                           onClick={() =>
@@ -1032,91 +970,207 @@ export function SmartMealPlanView({
                               targetKcal: slotObj.targetKcal,
                             })
                           }
-                          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                          className="min-h-[44px] px-4 py-2 rounded-xl border border-[#16A36A] bg-[#EFFAF4] hover:bg-[#DCF4E7] text-[#123D2B] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
                         >
-                          <ArrowLeftRight className="w-4 h-4" />
+                          <ArrowLeftRight className="w-4 h-4 text-[#16A36A]" />
                           <span>{so ? 'Dhis Saxanka (5 Qaybood)' : 'Build Plate'}</span>
                         </button>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAutoFeedbackTarget({
-                            slot: slotObj.slotType,
-                            slotIndex: slotObj.slotIndex,
-                            entry,
-                            feedbackType: 'unavailable',
-                          });
-                          setAutoFeedbackReason('');
-                          setAutoFeedbackError(null);
-                        }}
-                        className="min-h-[44px] px-4 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#FFFBEB] hover:border-[#F59E0B] text-[#0F2438] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
-                      >
-                        <Ban className="w-4 h-4 text-[#D97706]" />
-                        <span>{so ? 'Ma heli karo' : 'Not available'}</span>
-                      </button>
+                      {isMyFoodChoice && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPickerTarget({
+                                slot: slotObj.slotType,
+                                slotIndex: slotObj.slotIndex,
+                              });
+                              setSwapFilterCat(slotObj.slotType);
+                              setSwapQuery('');
+                              setMyChoiceError(null);
+                            }}
+                            className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4DFD8] bg-white hover:bg-[#F5F4EF] text-[#123D2B] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                          >
+                            <UtensilsCrossed className="w-4 h-4 text-[#16A36A]" />
+                            <span>
+                              {entry
+                                ? so
+                                  ? 'Beddel Cuntada'
+                                  : 'Change Food'
+                                : so
+                                  ? 'Dooro Cunto'
+                                  : 'Choose Food'}
+                            </span>
+                          </button>
+                          {entry && (
+                            <button
+                              type="button"
+                              onClick={() => handleClearSlot(slotObj.slotIndex)}
+                              aria-label={so ? 'Ka saar cuntada' : 'Clear meal slot'}
+                              className="min-h-[44px] min-w-[44px] rounded-xl border border-[#E4EAE6] bg-white hover:bg-[#FEF2F2] hover:border-[#FECACA] text-[#5C6B63] hover:text-[#DC2626] flex items-center justify-center transition"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </>
+                      )}
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAutoFeedbackTarget({
-                            slot: slotObj.slotType,
-                            slotIndex: slotObj.slotIndex,
-                            entry,
-                            feedbackType: 'disliked',
-                          });
-                          setAutoFeedbackReason('');
-                          setAutoFeedbackError(null);
-                        }}
-                        className="min-h-[44px] px-4 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#FEF2F2] hover:border-[#FCA5A5] text-[#0F2438] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
-                      >
-                        <ThumbsDown className="w-4 h-4 text-[#DC2626]" />
-                        <span>{so ? 'Ma jecli cuntadan' : 'I dislike this meal'}</span>
-                      </button>
+                      {isAutomatic && entry && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAutoFeedbackTarget({
+                                slot: slotObj.slotType,
+                                slotIndex: slotObj.slotIndex,
+                                entry,
+                                feedbackType: 'unavailable',
+                              });
+                              setAutoFeedbackReason('');
+                              setAutoFeedbackError(null);
+                            }}
+                            className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#E4EAE6] bg-white hover:bg-[#FDF8EE] hover:border-[#E8B86D] text-[#202A25] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                          >
+                            <Ban className="w-4 h-4 text-[#C28629]" />
+                            <span>{so ? 'Ma heli karo' : 'Not available'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAutoFeedbackTarget({
+                                slot: slotObj.slotType,
+                                slotIndex: slotObj.slotIndex,
+                                entry,
+                                feedbackType: 'disliked',
+                              });
+                              setAutoFeedbackReason('');
+                              setAutoFeedbackError(null);
+                            }}
+                            className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#E4EAE6] bg-white hover:bg-[#FEF2F2] hover:border-[#FECACA] text-[#202A25] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                          >
+                            <ThumbsDown className="w-4 h-4 text-[#DC2626]" />
+                            <span>{so ? 'Ma jecli' : 'Dislike'}</span>
+                          </button>
+                        </>
+                      )}
                     </div>
-                  )}
-                </>
-              )}
-            </WellnessCard>
-          );
-        })}
-      </div>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
 
-      {/* Change History (Preserves previous selections & reasons) */}
+      {/* Daily Totals, Active Mode Switcher & Frequency Controls */}
+      <WellnessCard className="space-y-4">
+        <div className="flex flex-col gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#123D2B] text-[#E8B86D] flex items-center justify-center shrink-0">
+              {isAutomatic ? <Sparkles className="w-5 h-5" /> : <UtensilsCrossed className="w-5 h-5" />}
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-extrabold text-[#123D2B]">
+                {isAutomatic
+                  ? so
+                    ? 'FITPLAN AYAA CUNTADA DOORTAY'
+                    : 'FITPLAN CHOSE YOUR MEALS'
+                  : so
+                    ? 'ADIGA AYAA CUNTADA DOORTAY'
+                    : 'YOU CHOOSE YOUR MEALS'}
+              </h3>
+              <p className="text-xs text-[#5C6B63] mt-0.5">
+                {so
+                  ? `Wadarta Maanta: ${Math.round(snapshot.dailyTotals.kcal)} / ${snapshot.goalSummary.targetCalories} kcal · Borotiin ${snapshot.dailyTotals.proteinG}g · Karb ${snapshot.dailyTotals.carbsG}g · Dufan ${snapshot.dailyTotals.fatG}g`
+                  : `Daily Plan Total: ${Math.round(snapshot.dailyTotals.kcal)} / ${snapshot.goalSummary.targetCalories} kcal · P ${snapshot.dailyTotals.proteinG}g · C ${snapshot.dailyTotals.carbsG}g · F ${snapshot.dailyTotals.fatG}g`}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setPendingModeSwitch(otherMode)}
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#F5F4EF] hover:bg-[#EAE8DF] border border-[#E4EAE6] text-[#123D2B] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-[#16A36A]" />
+            <span>{so ? 'Beddel habka cuntada' : 'Change meal mode'}</span>
+          </button>
+        </div>
+
+        {/* Eating Frequency Selector */}
+        <div className="pt-3 border-t border-[#EDF2EE] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-bold text-[#5C6B63]">
+              {so ? 'Waqtiyada maalintii:' : 'Meals per day:'}
+            </span>
+            {([2, 3, 4, 5, 6] as EatingFrequency[]).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => onChangeFrequency(f)}
+                className={`min-h-[36px] min-w-[36px] rounded-lg border text-xs font-bold font-mono-tabular transition ${
+                  snapshot.frequency === f
+                    ? 'bg-[#123D2B] border-[#123D2B] text-white'
+                    : 'bg-white border-[#D4DFD8] text-[#202A25] hover:bg-[#F5F4EF]'
+                }`}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+
+          <div className="text-xs text-[#5C6B63]">
+            {so ? 'Saliidda:' : 'Oil:'}{' '}
+            <strong className="text-[#123D2B]">{clinicalRule.oilCapLabelSo}</strong> ·{' '}
+            {so ? 'Sonkor:' : 'Sugar:'}{' '}
+            <strong className="text-[#123D2B]">
+              {clinicalRule.sugarTeaspoonsPerCup === 0
+                ? so
+                  ? '0g'
+                  : '0g'
+                : `${clinicalRule.sugarGramsPerCup}g`}
+            </strong>{' '}
+            · {so ? 'Malab:' : 'Honey:'}{' '}
+            <strong className="text-[#123D2B]">{clinicalRule.honeyLabelSo}</strong>
+          </div>
+        </div>
+      </WellnessCard>
+
+      {/* Meal Replacement History */}
       {recentReplacements.length > 0 && (
         <WellnessCard className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-[#0F2438]">
+            <h3 className="text-sm font-bold text-[#123D2B]">
               {so ? 'Taariikhda Beddelka Cuntada' : 'Meal Replacement History'}
             </h3>
             {catalogState.planVersionNum && catalogState.planVersionNum > 1 && (
-              <span className="text-xs text-[#64748B] font-mono-tabular">
-                {so ? `Nooca qorshaha v${catalogState.planVersionNum}` : `Plan v${catalogState.planVersionNum}`}
+              <span className="text-xs text-[#5C6B63] font-mono-tabular">
+                v{catalogState.planVersionNum}
               </span>
             )}
           </div>
-          <div className="divide-y divide-[#E8ECEA] text-xs">
+          <div className="divide-y divide-[#EDF2EE] text-xs">
             {recentReplacements.slice(0, 6).map((r, idx) => (
               <div
                 key={`${r.replacedAt}-${idx}`}
                 className="py-2.5 flex flex-wrap items-center justify-between gap-2"
               >
-                <div className="text-[#0F2438] space-y-0.5">
+                <div className="text-[#202A25] space-y-0.5">
                   <div>
-                    <span className="text-[#64748B]">
+                    <span className="text-[#5C6B63]">
                       {r.dateIso} · {SLOT_TITLES[r.slot].so}:
                     </span>{' '}
                     <span className="line-through text-[#94A3B8]">{r.previousTitle}</span> →{' '}
                     <strong>{r.newTitle}</strong>
                   </div>
                   {r.reason && (
-                    <div className="text-[11px] text-[#64748B]">
+                    <div className="text-[11px] text-[#5C6B63]">
                       {so ? 'Sababta:' : 'Reason:'} {r.reason}
                     </div>
                   )}
                 </div>
-                <div className="font-mono-tabular font-bold text-[#0F9D6E]">
+                <div className="font-mono-tabular font-bold text-[#16A36A]">
                   {r.prescribedGrams} g · {r.kcalApprox} kcal
                 </div>
               </div>
@@ -1125,10 +1179,199 @@ export function SmartMealPlanView({
         </WellnessCard>
       )}
 
-      {/* AUTOMATIC FEEDBACK MODAL ("Ma heli karo" / "Ma jecli cuntadan") — STRICTLY AUTOMATIC ONLY */}
+      {/* MEAL DETAIL MODAL — Full Photo, Ingredient Grams, Total Weight, Macros & Instructions */}
+      {liveDetailSlot && liveDetailSlot.items[0] && (() => {
+        const entry = liveDetailSlot.items[0];
+        const eaten = isSlotEatenToday(liveDetailSlot.slotType);
+        const photo = resolveSomaliFoodImage(entry, liveDetailSlot.slotType);
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-[#123D2B]/65 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label={entry.title}
+          >
+            <div className="w-full max-w-[430px] max-h-[90dvh] rounded-t-3xl bg-white border-t border-x border-[#E4EAE6] shadow-2xl flex flex-col overflow-hidden">
+              {/* Large Header Photo */}
+              <div className="relative h-52 shrink-0">
+                <FoodPhotoFrame
+                  src={photo.src}
+                  alt={so ? photo.altSo : photo.altEn}
+                  className="w-full h-full"
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-gradient-to-t from-[#123D2B]/90 via-[#123D2B]/25 to-transparent"
+                />
+                <button
+                  type="button"
+                  onClick={() => setDetailSlot(null)}
+                  aria-label={so ? 'Xir' : 'Close'}
+                  className="absolute top-4 right-4 min-h-[42px] min-w-[42px] rounded-xl bg-[#123D2B]/80 hover:bg-[#123D2B] text-white flex items-center justify-center backdrop-blur-xs transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+                <div className="absolute bottom-4 left-5 right-5 text-white space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#E8B86D]">
+                    <span>{liveDetailSlot.labelSo}</span>
+                    <span>·</span>
+                    <span className="font-mono-tabular text-[#F5F4EF]">
+                      {liveDetailSlot.timeRange}
+                    </span>
+                  </div>
+                  <h3 className="text-xl sm:text-2xl font-extrabold leading-tight">
+                    {entry.title}
+                  </h3>
+                </div>
+              </div>
+
+              {/* Scrollable Body */}
+              <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
+                {/* Total Weight & Full Macros */}
+                <div className="grid grid-cols-2 gap-2 font-mono-tabular">
+                  <div className="col-span-2 rounded-xl bg-[#123D2B] text-white px-3.5 py-2.5 flex items-center justify-between">
+                    <div className="text-xs text-[#C6DCD0]">
+                      {so ? 'Miisaanka Guud' : 'Total Weight'}
+                    </div>
+                    <div className="text-base font-extrabold">{entry.totalGrams} g</div>
+                  </div>
+                  <div className="rounded-xl bg-[#EFFAF4] border border-[#CDEBD9] p-3">
+                    <div className="text-[11px] text-[#5C6B63]">
+                      {so ? 'Kalooriyo' : 'Calories'}
+                    </div>
+                    <div className="text-base font-extrabold text-[#123D2B] mt-0.5">
+                      {entry.kcalApprox}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] p-3">
+                    <div className="text-[11px] text-[#5C6B63]">
+                      {so ? 'Borotiin' : 'Protein'}
+                    </div>
+                    <div className="text-base font-extrabold text-[#123D2B] mt-0.5">
+                      {entry.pGrams}g
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#F5F4EF] border border-[#E7E5DC] p-3">
+                    <div className="text-[11px] text-[#5C6B63]">
+                      {so ? 'Karbohaydrayt' : 'Carbs'}
+                    </div>
+                    <div className="text-base font-extrabold text-[#123D2B] mt-0.5">
+                      {entry.cGrams}g
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#FDF8EE] border border-[#EFE0BC] p-3">
+                    <div className="text-[11px] text-[#5C6B63]">{so ? 'Dufan' : 'Fat'}</div>
+                    <div className="text-base font-extrabold text-[#7C5315] mt-0.5">
+                      {entry.fGrams}g
+                    </div>
+                  </div>
+                </div>
+
+                {/* Complete Ingredient List with Individual Grams */}
+                <div className="space-y-2.5">
+                  <h4 className="text-sm font-extrabold text-[#123D2B] flex items-center gap-2">
+                    <Scale className="w-4 h-4 text-[#16A36A]" />
+                    <span>
+                      {so ? 'Liiska Maaddooyinka & Garaamka' : 'Ingredient List & Individual Grams'}
+                    </span>
+                  </h4>
+                  {entry.ingredientRows && entry.ingredientRows.length > 0 ? (
+                    <div className="divide-y divide-[#EDF2EE] rounded-2xl border border-[#E4EAE6] overflow-hidden">
+                      {entry.ingredientRows.map((row, idx) => (
+                        <div
+                          key={`${row.id}-${idx}`}
+                          className="px-4 py-3 bg-white flex items-center justify-between gap-3 text-xs sm:text-sm"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#202A25]">{row.name}</div>
+                            <div className="text-[11px] text-[#5C6B63] font-mono-tabular">
+                              {row.kcal} kcal · P {row.p}g · C {row.c}g · F {row.f}g
+                            </div>
+                          </div>
+                          <span className="font-mono-tabular font-extrabold text-[#123D2B] bg-[#EFFAF4] px-2.5 py-1 rounded-lg shrink-0">
+                            {row.grams} g
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl bg-[#F8FAF8] border border-[#E4EAE6] p-4 space-y-1.5 text-xs sm:text-sm text-[#3D4B44]">
+                      {entry.breakdownLines.map((ln, idx) => (
+                        <div key={idx}>· {ln}</div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Preparation & Oil Instructions (if available) */}
+                {(entry.cookingMethod || entry.oilAssumption || (entry.warnings && entry.warnings.length > 0)) && (
+                  <div className="rounded-2xl bg-[#F5F4EF] border border-[#E4EAE6] p-4 space-y-2">
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#123D2B] flex items-center gap-1.5">
+                      <ChefHat className="w-4 h-4 text-[#16A36A]" />
+                      <span>{so ? 'Tilmaamaha Diyaarinta' : 'Meal Instructions & Notes'}</span>
+                    </h4>
+                    {entry.cookingMethod && (
+                      <p className="text-xs sm:text-sm text-[#3D4B44]">
+                        <strong>{so ? 'Habka karinta:' : 'Preparation:'}</strong> {entry.cookingMethod}
+                      </p>
+                    )}
+                    {entry.oilAssumption && (
+                      <p className="text-xs sm:text-sm text-[#3D4B44]">
+                        <strong>{so ? 'Saliidda:' : 'Oil:'}</strong> {entry.oilAssumption}
+                      </p>
+                    )}
+                    {entry.warnings && entry.warnings.length > 0 && (
+                      <ul className="space-y-1 text-xs text-[#7C5315] pt-1">
+                        {entry.warnings.map((w, i) => (
+                          <li key={i}>· {w}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Sticky Modal Footer: Existing Tracking Controls */}
+              <div className="px-5 py-4 border-t border-[#E4EAE6] bg-[#FAFBF9] flex flex-wrap items-center justify-between gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onToggleMealEaten(liveDetailSlot.slotType, entry, !eaten)}
+                  className={`min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition ${
+                    eaten
+                      ? 'bg-[#16A36A] text-white'
+                      : 'bg-[#123D2B] hover:bg-[#0D2E20] text-white'
+                  }`}
+                >
+                  <Check className="w-4 h-4" />
+                  <span>
+                    {eaten
+                      ? so
+                        ? 'Waan cunay (Ka noqo)'
+                        : 'Completed (Undo)'
+                      : so
+                        ? 'Calaamadee Waan Cunay'
+                        : 'Mark Meal Completed'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDetailSlot(null)}
+                  className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4DFD8] bg-white hover:bg-[#F5F4EF] text-[#123D2B] text-xs font-bold"
+                >
+                  {so ? 'Xir' : 'Close'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* AUTOMATIC FEEDBACK MODAL */}
       {isAutomatic && autoFeedbackTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0F2438]/65 backdrop-blur-xs sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#123D2B]/65 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-label={
@@ -1141,10 +1384,10 @@ export function SmartMealPlanView({
                 : 'I dislike this meal'
           }
         >
-          <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-white border border-[#E2E8F0] shadow-xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#E8ECEA] flex items-start justify-between gap-3 bg-[#0F2438] text-white">
+          <div className="w-full max-w-[430px] rounded-t-3xl bg-white border-t border-x border-[#E4EAE6] shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E4EAE6] flex items-start justify-between gap-3 bg-[#123D2B] text-white">
               <div className="space-y-1">
-                <div className="text-xs font-bold text-amber-300">
+                <div className="text-xs font-bold text-[#E8B86D]">
                   {autoFeedbackTarget.feedbackType === 'unavailable'
                     ? so
                       ? 'Ma heli karo · FitPlan Beddel Otomaatig ah'
@@ -1156,11 +1399,11 @@ export function SmartMealPlanView({
                 <h3 className="text-base sm:text-lg font-extrabold leading-snug">
                   {autoFeedbackTarget.feedbackType === 'unavailable'
                     ? so
-                      ? `Ma heli kartid ${autoFeedbackTarget.entry.title}? FitPlan ayaa kuu raadinaya cunto kale oo ku habboon.`
-                      : `Cannot find ${autoFeedbackTarget.entry.title}? FitPlan will select a safe alternative for you.`
+                      ? `Ma heli kartid ${autoFeedbackTarget.entry.title}? FitPlan ayaa kuu raadinaya cunto kale.`
+                      : `Cannot find ${autoFeedbackTarget.entry.title}? FitPlan will select a safe alternative.`
                     : so
-                      ? `Ma jeclid ${autoFeedbackTarget.entry.title}? FitPlan ayaa kuu raadinaya cunto kale oo ku habboon.`
-                      : `Do not enjoy ${autoFeedbackTarget.entry.title}? FitPlan will choose a better alternative for you.`}
+                      ? `Ma jeclid ${autoFeedbackTarget.entry.title}? FitPlan ayaa kuu raadinaya cunto kale.`
+                      : `Do not enjoy ${autoFeedbackTarget.entry.title}? FitPlan will choose a better alternative.`}
                 </h3>
               </div>
               <button
@@ -1186,8 +1429,8 @@ export function SmartMealPlanView({
               )}
 
               <div className="space-y-2">
-                <div className="text-xs font-bold text-[#0F2438]">
-                  {so ? 'Sababta (ikhtiyaari — waxay ka caawisaa FitPlan):' : 'Reason (optional — helps FitPlan personalize):'}
+                <div className="text-xs font-bold text-[#123D2B]">
+                  {so ? 'Sababta (ikhtiyaari):' : 'Reason (optional):'}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {FEEDBACK_QUICK_REASONS[autoFeedbackTarget.feedbackType].map((r, idx) => {
@@ -1200,8 +1443,8 @@ export function SmartMealPlanView({
                         onClick={() => setAutoFeedbackReason(active ? '' : label)}
                         className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
                           active
-                            ? 'bg-[#0F2438] border-[#0F2438] text-white'
-                            : 'bg-[#F7F8F5] border-[#CBD5E1] text-[#0F2438] hover:border-[#0F2438]'
+                            ? 'bg-[#123D2B] border-[#123D2B] text-white'
+                            : 'bg-[#F8FAF8] border-[#D4DFD8] text-[#202A25] hover:border-[#123D2B]'
                         }`}
                       >
                         {label}
@@ -1213,24 +1456,9 @@ export function SmartMealPlanView({
                   type="text"
                   value={autoFeedbackReason}
                   onChange={(e) => setAutoFeedbackReason(e.target.value)}
-                  placeholder={so ? 'Qor sabab kale (ikhtiyaari)...' : 'Add another reason (optional)...'}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#CBD5E1] bg-white text-sm text-[#0F2438] outline-none focus:border-[#0F9D6E]"
+                  placeholder={so ? 'Qor sabab kale (ikhtiyaari)...' : 'Add another reason...'}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4DFD8] bg-white text-sm text-[#202A25] outline-none focus:border-[#16A36A]"
                 />
-              </div>
-
-              <div className="rounded-xl bg-[#F7F8F5] border border-[#E8ECEA] p-3 text-xs text-[#475569] space-y-1">
-                <div>
-                  ·{' '}
-                  {so
-                    ? 'FitPlan wuxuu si toos ah u ilaalinayaa xasaasiyadahaaga, u-adkaysi la’aantaada, iyo bartilmaameedkaaga nafaqada.'
-                    : 'FitPlan automatically respects your allergies, intolerances, preferences, and nutrition targets.'}
-                </div>
-                <div>
-                  ·{' '}
-                  {so
-                    ? 'Qadarka garaamka cusub FitPlan ayaa xisaabinaya — taariikhda beddelkana waa la kaydinayaa.'
-                    : 'FitPlan calculates the new prescribed grams and preserves this change in your history.'}
-                </div>
               </div>
 
               <div className="flex items-center justify-end gap-2.5 pt-1">
@@ -1240,14 +1468,14 @@ export function SmartMealPlanView({
                     setAutoFeedbackTarget(null);
                     setAutoFeedbackError(null);
                   }}
-                  className="min-h-[44px] px-4 py-2 rounded-xl border border-[#CBD5E1] bg-white text-[#0F2438] text-xs font-bold"
+                  className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4DFD8] bg-white text-[#123D2B] text-xs font-bold"
                 >
                   {so ? 'Ka noqo' : 'Cancel'}
                 </button>
                 <button
                   type="button"
                   onClick={handleSubmitAutomaticFeedback}
-                  className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5"
+                  className="min-h-[44px] px-5 py-2 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5"
                 >
                   <Sparkles className="w-4 h-4" />
                   <span>{so ? 'FitPlan ha ii beddelo' : 'Let FitPlan replace it'}</span>
@@ -1258,23 +1486,23 @@ export function SmartMealPlanView({
         </div>
       )}
 
-      {/* MY FOOD CHOICE PICKER MODAL — STRICTLY MY FOOD CHOICE ONLY (Customer picks name, FitPlan locks grams) */}
+      {/* MY FOOD CHOICE PICKER MODAL */}
       {isMyFoodChoice && pickerTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0F2438]/60 backdrop-blur-xs sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#123D2B]/65 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-label={so ? 'Dooro Cunto' : 'Choose Food'}
         >
-          <div className="w-full max-h-[90dvh] sm:max-w-2xl rounded-t-3xl sm:rounded-2xl bg-white border border-[#E2E8F0] shadow-xl flex flex-col overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#E8ECEA] flex items-start justify-between gap-3">
+          <div className="w-full max-w-[430px] max-h-[88dvh] rounded-t-3xl bg-white border-t border-x border-[#E4EAE6] shadow-xl flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E4EAE6] flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs font-semibold text-[#0F9D6E]">
+                <div className="text-xs font-bold text-[#16A36A]">
                   {so
                     ? `Doorashadayda — ${SLOT_TITLES[pickerTarget.slot].so}`
                     : `My Food Choice — ${SLOT_TITLES[pickerTarget.slot].en}`}
                 </div>
-                <h3 className="text-lg font-extrabold text-[#0F2438] mt-0.5">
+                <h3 className="text-lg font-extrabold text-[#123D2B] mt-0.5">
                   {so
                     ? 'Dooro Cuntada (FitPlan ayaa xisaabiya garaamka)'
                     : 'Choose Your Food (FitPlan Calculates Grams)'}
@@ -1287,25 +1515,25 @@ export function SmartMealPlanView({
                   setMyChoiceError(null);
                 }}
                 aria-label={so ? 'Xir' : 'Close'}
-                className="min-h-[44px] min-w-[44px] rounded-xl border border-[#E2E8F0] flex items-center justify-center text-[#475569] hover:text-[#0F2438]"
+                className="min-h-[44px] min-w-[44px] rounded-xl border border-[#E4EAE6] flex items-center justify-center text-[#5C6B63] hover:text-[#123D2B]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-4 border-b border-[#E8ECEA] space-y-3 bg-[#F7F8F5]">
+            <div className="p-4 border-b border-[#E4EAE6] space-y-3 bg-[#F8FAF8]">
               <div className="relative">
-                <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-[#5C6B63] absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={swapQuery}
                   onChange={(e) => setSwapQuery(e.target.value)}
                   placeholder={
                     so
-                      ? 'Raadi: Bariis, Baasto, Canjeero, Kalluun, Digir...'
-                      : 'Search: Rice, Pasta, Canjeero, Fish, Beans...'
+                      ? 'Raadi: Bariis, Baasto, Canjeero, Kalluun, Beer, Soor...'
+                      : 'Search: Rice, Pasta, Canjeero, Fish, Liver, Soor...'
                   }
-                  className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-[#CBD5E1] bg-white text-sm text-[#0F2438] outline-none focus:border-[#0F9D6E]"
+                  className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-[#D4DFD8] bg-white text-sm text-[#202A25] outline-none focus:border-[#16A36A]"
                 />
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -1324,8 +1552,8 @@ export function SmartMealPlanView({
                     onClick={() => setSwapFilterCat(tab.id)}
                     className={`min-h-[36px] px-3 rounded-lg text-xs font-bold transition ${
                       swapFilterCat === tab.id
-                        ? 'bg-[#0F2438] text-white'
-                        : 'bg-white border border-[#E2E8F0] text-[#475569]'
+                        ? 'bg-[#123D2B] text-white'
+                        : 'bg-white border border-[#E4EAE6] text-[#5C6B63]'
                     }`}
                   >
                     {so ? tab.so : tab.en}
@@ -1354,7 +1582,7 @@ export function SmartMealPlanView({
                             key={`${alt.kind}:${alt.id}`}
                             type="button"
                             onClick={() => handleSelectMyFoodChoice(alt.kind, alt.id)}
-                            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white border border-[#FCA5A5] text-xs font-bold text-[#0F2438] hover:bg-[#ECFDF5] hover:border-[#0F9D6E]"
+                            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white border border-[#FCA5A5] text-xs font-bold text-[#123D2B] hover:bg-[#EFFAF4] hover:border-[#16A36A]"
                           >
                             {alt.somaliName} ({alt.calculatedGrams}g)
                           </button>
@@ -1365,27 +1593,40 @@ export function SmartMealPlanView({
                 </SemanticBanner>
               )}
 
-              <div className="divide-y divide-[#E8ECEA] rounded-xl border border-[#E2E8F0] overflow-hidden">
-                {swapCandidates.slice(0, 50).map((item) => (
-                  <button
-                    key={`${item.kind}:${item.id}`}
-                    type="button"
-                    onClick={() => handleSelectMyFoodChoice(item.kind, item.id)}
-                    className="w-full text-left px-4 py-3.5 bg-white hover:bg-[#F7F8F5] flex items-center justify-between gap-3 transition min-h-[58px]"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-[#0F2438] truncate">{item.somaliName}</div>
-                      <div className="text-xs text-[#64748B] truncate">
-                        {item.englishName} · {DATA_QUALITY_LABELS_SO[item.dataQualityStatus]}
+              <div className="divide-y divide-[#EDF2EE] rounded-2xl border border-[#E4EAE6] overflow-hidden">
+                {swapCandidates.slice(0, 50).map((item) => {
+                  const thumb = resolveSomaliFoodImage(
+                    { id: item.id, title: item.somaliName, englishName: item.englishName },
+                    pickerTarget.slot,
+                  );
+                  return (
+                    <button
+                      key={`${item.kind}:${item.id}`}
+                      type="button"
+                      onClick={() => handleSelectMyFoodChoice(item.kind, item.id)}
+                      className="w-full text-left px-3.5 py-3 bg-white hover:bg-[#F8FAF8] flex items-center justify-between gap-3 transition min-h-[64px]"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <FoodPhotoFrame
+                          src={thumb.src}
+                          alt={item.somaliName}
+                          className="w-12 h-12 rounded-xl shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-[#123D2B] truncate">
+                            {item.somaliName}
+                          </div>
+                          <div className="text-xs text-[#5C6B63] truncate">{item.englishName}</div>
+                        </div>
                       </div>
-                    </div>
-                    <span className="text-xs font-bold text-[#0F9D6E] whitespace-nowrap shrink-0">
-                      {so ? 'Dooro →' : 'Select →'}
-                    </span>
-                  </button>
-                ))}
+                      <span className="text-xs font-bold text-[#16A36A] whitespace-nowrap shrink-0">
+                        {so ? 'Dooro →' : 'Select →'}
+                      </span>
+                    </button>
+                  );
+                })}
                 {swapCandidates.length === 0 && (
-                  <div className="p-6 text-center text-sm text-[#64748B]">
+                  <div className="p-6 text-center text-sm text-[#5C6B63]">
                     {so ? 'Cunto la mid ah raadintaada lama helin.' : 'No matching foods found.'}
                   </div>
                 )}
@@ -1395,23 +1636,23 @@ export function SmartMealPlanView({
         </div>
       )}
 
-      {/* EXPLICIT CONFIRMATION MODAL FOR "Beddel habka cuntada" */}
+      {/* MODE SWITCH CONFIRMATION MODAL */}
       {pendingModeSwitch && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0F2438]/70 backdrop-blur-xs sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#123D2B]/70 backdrop-blur-xs sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label={so ? 'Xaqiiji Beddelka Habka Cuntada' : 'Confirm Meal Mode Switch'}
         >
-          <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-white border border-[#E2E8F0] shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#E8ECEA] flex items-start justify-between gap-3">
+          <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-white border border-[#E4EAE6] shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E4EAE6] flex items-start justify-between gap-3">
               <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-5 h-5 text-[#D97706] shrink-0 mt-0.5" />
+                <AlertTriangle className="w-5 h-5 text-[#C28629] shrink-0 mt-0.5" />
                 <div>
-                  <h3 className="text-base sm:text-lg font-extrabold text-[#0F2438]">
+                  <h3 className="text-base sm:text-lg font-extrabold text-[#123D2B]">
                     {so ? 'Xaqiiji: Beddel habka cuntada' : 'Confirm: Change meal-planning mode'}
                   </h3>
-                  <p className="text-xs text-[#64748B] mt-0.5">
+                  <p className="text-xs text-[#5C6B63] mt-0.5">
                     {pendingModeSwitch === 'automatic_meal_plan'
                       ? so
                         ? 'Waxaad u wareegaysaa: FitPlan ha ii doorto (Otomaatig)'
@@ -1426,45 +1667,34 @@ export function SmartMealPlanView({
                 type="button"
                 onClick={() => setPendingModeSwitch(null)}
                 aria-label={so ? 'Xir' : 'Close'}
-                className="min-h-[40px] min-w-[40px] rounded-xl border border-[#E2E8F0] flex items-center justify-center text-[#475569]"
+                className="min-h-[40px] min-w-[40px] rounded-xl border border-[#E4EAE6] flex items-center justify-center text-[#5C6B63]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs sm:text-sm text-[#334155]">
-              <div className="rounded-xl bg-[#F7F8F5] border border-[#E8ECEA] p-4 space-y-2">
-                <div className="font-bold text-[#0F2438] flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-[#0F9D6E]" />
+            <div className="p-5 space-y-4 text-xs sm:text-sm text-[#3D4B44]">
+              <div className="rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] p-4 space-y-2">
+                <div className="font-bold text-[#123D2B] flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#16A36A]" />
                   <span>{so ? 'Maxaa dhacaya marka aad beddesho?' : 'What happens when you switch?'}</span>
                 </div>
-                <ul className="space-y-1.5 text-xs text-[#475569]">
-                  {pendingModeSwitch === 'automatic_meal_plan' ? (
-                    <li>
-                      ·{' '}
-                      {so
-                        ? 'FitPlan ayaa kuu samaynaya waqtiyada cuntada ee soo socda iyadoo la raacayo xasaasiyadahaaga, u-adkaysi la’aantaada, iyo dookhyadaada kaydsan.'
-                        : 'FitPlan will generate future meal slots using your saved allergies, intolerances, likes, dislikes, and unavailable foods.'}
-                    </li>
-                  ) : (
-                    <li>
-                      ·{' '}
-                      {so
-                        ? 'Waqtiyada mustaqbalka ee aan la dooran way bannaanaanayaan ("Cunto dooro.") ilaa aad adigu cunto doorato — FitPlan si qarsoon kuuma buuxinayo.'
-                        : 'Unselected future meal slots will remain empty until you choose foods — FitPlan will never auto-fill them.'}
-                    </li>
-                  )}
+                <ul className="space-y-1.5 text-xs text-[#5C6B63]">
                   <li>
                     ·{' '}
-                    {so
-                      ? 'Cuntooyinkii aad hore u cuntay (taariikhda & maanta wixii la dhammeeyey) lama tirtirayo mana la beddelayo.'
-                      : 'Your past consumed meal records and any completed meals today will NOT be rewritten or deleted.'}
+                    {pendingModeSwitch === 'automatic_meal_plan'
+                      ? so
+                        ? 'FitPlan ayaa kuu samaynaya waqtiyada cuntada iyadoo la raacayo xasaasiyadahaaga iyo dookhyadaada.'
+                        : 'FitPlan will generate future meal slots respecting your allergies and preferences.'
+                      : so
+                        ? 'Waqtiyada aadan dooran way bannaanaanayaan ("Cunto dooro.") ilaa aad adigu doorato.'
+                        : 'Unselected future meal slots remain empty until you choose foods.'}
                   </li>
                   <li>
                     ·{' '}
                     {so
-                      ? 'Xasaasiyadahaaga, dookhyadaada, iyo nooca qorshaha (plan version) si ammaan ah ayaa loo keydinayaa.'
-                      : 'All saved food preferences remain intact and a new plan version is recorded.'}
+                      ? 'Taariikhda cuntadii la cunay iyo Buuggaaga asalka ah lama tirtirayo.'
+                      : 'Your past consumed meal records and static Book will NOT be modified.'}
                   </li>
                 </ul>
               </div>
@@ -1473,14 +1703,14 @@ export function SmartMealPlanView({
                 <button
                   type="button"
                   onClick={() => setPendingModeSwitch(null)}
-                  className="min-h-[44px] px-4 py-2 rounded-xl border border-[#CBD5E1] bg-white text-[#0F2438] text-xs font-bold"
+                  className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4DFD8] bg-white text-[#123D2B] text-xs font-bold"
                 >
                   {so ? 'Ka noqo' : 'Cancel'}
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmModeSwitchNow}
-                  className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0F2438] hover:bg-[#19354F] text-white text-xs sm:text-sm font-extrabold"
+                  className="min-h-[44px] px-5 py-2 rounded-xl bg-[#123D2B] hover:bg-[#0D2E20] text-white text-xs sm:text-sm font-extrabold"
                 >
                   {so ? 'Haa, beddel habka cuntada' : 'Yes, switch meal mode'}
                 </button>
@@ -1498,7 +1728,7 @@ export function SmartMealPlanView({
           targetKcal={compoundTarget.targetKcal}
           targetProteinG={Math.round(
             (snapshot.goalSummary.proteinGrams || 110) *
-              (compoundTarget.slot === 'lunch' ? 0.38 : compoundTarget.slot === 'breakfast' ? 0.31 : 0.31),
+              (compoundTarget.slot === 'lunch' ? 0.38 : 0.31),
           )}
           targetFatG={Math.round(
             (snapshot.goalSummary.fatGrams || 55) *

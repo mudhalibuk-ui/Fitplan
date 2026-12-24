@@ -197,16 +197,16 @@ export function ProfileRemindersView({
 
       {/* Account, Plan & Language Card */}
       <WellnessCard className="space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-col gap-3.5">
           <div className="flex items-start gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-[#0F2438] text-white flex items-center justify-center shrink-0">
+            <div className="w-12 h-12 rounded-2xl bg-[#123D2B] text-white flex items-center justify-center shrink-0">
               <User className="w-6 h-6" />
             </div>
             <div>
-              <h2 className="text-base sm:text-lg font-bold text-[#0F2438]">
+              <h2 className="text-base sm:text-lg font-bold text-[#123D2B]">
                 {book?.profile?.fullName?.trim() || (so ? 'Macmiilka FitPlan' : 'FitPlan Member')}
               </h2>
-              <div className="text-xs text-[#64748B] font-mono-tabular mt-0.5">
+              <div className="text-xs text-[#5C6B63] font-mono-tabular mt-0.5">
                 {book?.passInfo?.passCode
                   ? `Pass: ${book.passInfo.passCode} · ${book.selectedPlan || '3m'}`
                   : so ? 'QR Pass weli lama xirin' : 'No QR Pass linked yet'}
@@ -216,13 +216,13 @@ export function ProfileRemindersView({
 
           {/* Language Toggle SO / EN */}
           <div className="flex items-center gap-2 shrink-0">
-            <Globe className="w-4 h-4 text-[#64748B]" />
+            <Globe className="w-4 h-4 text-[#5C6B63]" />
             <div className="inline-flex p-1 rounded-xl bg-[#F1F5F3] border border-[#E2E8F0]">
               <button
                 type="button"
                 onClick={() => onChangeLang('so')}
                 className={`min-h-[38px] px-3 rounded-lg text-xs font-bold ${
-                  lang === 'so' ? 'bg-[#0F2438] text-white' : 'text-[#475569]'
+                  lang === 'so' ? 'bg-[#123D2B] text-white' : 'text-[#475569]'
                 }`}
               >
                 Soomaali
@@ -231,7 +231,7 @@ export function ProfileRemindersView({
                 type="button"
                 onClick={() => onChangeLang('en')}
                 className={`min-h-[38px] px-3 rounded-lg text-xs font-bold ${
-                  lang === 'en' ? 'bg-[#0F2438] text-white' : 'text-[#475569]'
+                  lang === 'en' ? 'bg-[#123D2B] text-white' : 'text-[#475569]'
                 }`}
               >
                 English
@@ -241,10 +241,10 @@ export function ProfileRemindersView({
         </div>
 
         {/* Sync & Connectivity Status */}
-        <div className="rounded-xl bg-[#F7F8F5] border border-[#E8ECEA] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[#0F2438]">
+        <div className="rounded-xl bg-[#F8FAF8] border border-[#E8ECEA] p-3.5 flex flex-col gap-3">
+          <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[#123D2B]">
             {isOnline ? (
-              <Cloud className="w-4 h-4 text-[#0F9D6E] shrink-0" />
+              <Cloud className="w-4 h-4 text-[#16A36A] shrink-0" />
             ) : (
               <CloudOff className="w-4 h-4 text-[#D97706] shrink-0" />
             )}
@@ -267,7 +267,7 @@ export function ProfileRemindersView({
               type="button"
               onClick={onSyncNow}
               disabled={isSyncing || !isOnline}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F7F8F5] disabled:opacity-50 text-xs font-bold text-[#0F2438] inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAF8] disabled:opacity-50 text-xs font-bold text-[#123D2B] inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
               <span>{so ? 'Midee Hadda' : 'Sync Now'}</span>
@@ -280,7 +280,7 @@ export function ProfileRemindersView({
           <button
             type="button"
             onClick={onOpenClassicHome}
-            className="min-h-[44px] px-4 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F7F8F5] text-[#0F2438] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="min-h-[44px] px-4 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAF8] text-[#123D2B] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <Home className="w-4 h-4" />
             <span>{so ? 'Bogga Hore (Home)' : 'Original Home Page'}</span>
@@ -288,14 +288,14 @@ export function ProfileRemindersView({
           <button
             type="button"
             onClick={onOpenClassicOnboarding}
-            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F2438] hover:bg-[#19354F] text-white text-xs font-bold whitespace-nowrap"
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#123D2B] hover:bg-[#19354F] text-white text-xs font-bold whitespace-nowrap"
           >
             {so ? 'Su’aalaha Onboarding & Xirmooyinka ($5 · $10 · $15)' : 'Onboarding Quiz & Plans ($5 · $10 · $15)'}
           </button>
           <button
             type="button"
             onClick={onOpenClassicBook}
-            className="min-h-[44px] px-4 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F7F8F5] text-[#0F2438] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="min-h-[44px] px-4 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAF8] text-[#123D2B] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <BookOpen className="w-4 h-4" />
             <span>{so ? 'Fur Buugga & PDF' : 'Open Classic Book & PDF'}</span>
@@ -303,7 +303,7 @@ export function ProfileRemindersView({
           <button
             type="button"
             onClick={onOpenQrCheckin}
-            className="min-h-[44px] px-4 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F7F8F5] text-[#0F2438] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="min-h-[44px] px-4 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAF8] text-[#123D2B] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <QrCode className="w-4 h-4" />
             <span>{so ? 'QR Check-In' : 'QR Check-In'}</span>
@@ -313,37 +313,37 @@ export function ProfileRemindersView({
 
       {/* Stage D: Reminder & Notification Settings */}
       <WellnessCard id="reminders-section" className="space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E8ECEA]">
+        <div className="flex flex-col gap-3 pb-4 border-b border-[#E8ECEA]">
           <div className="flex items-start gap-2.5">
-            <Bell className="w-5 h-5 text-[#0F9D6E] shrink-0 mt-0.5" />
+            <Bell className="w-5 h-5 text-[#16A36A] shrink-0 mt-0.5" />
             <div>
-              <h2 className="text-base sm:text-lg font-bold text-[#0F2438]">
+              <h2 className="text-base sm:text-lg font-bold text-[#123D2B]">
                 {so ? 'Xusuusinta & Ogaysiisyada' : 'Reminders & Notifications'}
               </h2>
-              <div className="text-xs text-[#64748B]">
+              <div className="text-xs text-[#5C6B63]">
                 {so ? 'Saacadda hadda:' : 'Current time:'}{' '}
-                <span className="font-mono-tabular font-bold text-[#0F2438]">{tzClock}</span>
+                <span className="font-mono-tabular font-bold text-[#123D2B]">{tzClock}</span>
                 <span className="mx-1.5 text-[#CBD5E1]">·</span>
                 <span className="font-mono-tabular">{reminders.timezone}</span>
               </div>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-4">
-            <label className="inline-flex items-center gap-2 text-xs font-bold text-[#0F2438] cursor-pointer min-h-[40px]">
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-[#123D2B] cursor-pointer min-h-[40px]">
               <input
                 type="checkbox"
                 checked={reminders.soundEnabled !== false}
                 onChange={(e) => onChangeReminders({ ...reminders, soundEnabled: e.target.checked })}
-                className="w-4 h-4 accent-[#0F9D6E]"
+                className="w-4 h-4 accent-[#16A36A]"
               />
               <span>{so ? 'Codka Alarm-ka' : 'Alarm Sound'}</span>
             </label>
-            <label className="inline-flex items-center gap-2 text-xs font-bold text-[#0F2438] cursor-pointer min-h-[40px]">
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-[#123D2B] cursor-pointer min-h-[40px]">
               <input
                 type="checkbox"
                 checked={reminders.enabled}
                 onChange={(e) => onChangeReminders({ ...reminders, enabled: e.target.checked })}
-                className="w-4 h-4 accent-[#0F9D6E]"
+                className="w-4 h-4 accent-[#16A36A]"
               />
               <span>{so ? 'Daar Xusuusinta' : 'Enable Reminders'}</span>
             </label>
@@ -351,15 +351,15 @@ export function ProfileRemindersView({
         </div>
 
         {/* Timezone selector so alarms fire at the user's real clock */}
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-          <div className="sm:col-span-8 space-y-1">
-            <label className="text-xs font-bold text-[#0F2438] block">
+        <div className="grid grid-cols-1 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs font-bold text-[#123D2B] block">
               {so ? 'Aagga Waqtiga (Timezone)' : 'Timezone'}
             </label>
             <select
               value={reminders.timezone}
               onChange={(e) => onChangeReminders({ ...reminders, timezone: e.target.value })}
-              className="w-full min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-xs sm:text-sm font-semibold text-[#0F2438]"
+              className="w-full min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-xs font-semibold text-[#123D2B]"
             >
               {timezoneOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -373,7 +373,7 @@ export function ProfileRemindersView({
               type="button"
               onClick={() => void handleTestAlarmClick()}
               disabled={testingAlarm}
-              className="sm:col-span-4 min-h-[42px] px-4 py-2 rounded-xl border border-[#0F9D6E] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46] text-xs font-bold whitespace-nowrap transition disabled:opacity-60"
+              className="w-full min-h-[42px] px-4 py-2 rounded-xl border border-[#16A36A] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46] text-xs font-bold whitespace-nowrap transition disabled:opacity-60"
             >
               {testingAlarm
                 ? so ? 'Waa la tijaabinayaa...' : 'Testing...'
@@ -383,9 +383,9 @@ export function ProfileRemindersView({
         </div>
 
         {/* Browser / PWA notification permission control (non-blocking) */}
-        <div className="rounded-xl bg-[#F7F8F5] border border-[#E8ECEA] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="rounded-xl bg-[#F8FAF8] border border-[#E8ECEA] p-3.5 flex flex-col gap-3">
           <div className="text-xs text-[#475569] space-y-0.5">
-            <div className="font-bold text-[#0F2438]">
+            <div className="font-bold text-[#123D2B]">
               {so ? 'Ogaysiisyada Telefoonka / Browser-ka' : 'Browser / PWA Notifications'}
             </div>
             <div>
@@ -411,8 +411,8 @@ export function ProfileRemindersView({
             onClick={handleToggleBrowserNotifications}
             className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition ${
               reminders.browserNotificationsEnabled && browserPerm === 'granted'
-                ? 'bg-[#0F9D6E] text-white'
-                : 'bg-[#0F2438] text-white'
+                ? 'bg-[#16A36A] text-white'
+                : 'bg-[#123D2B] text-white'
             }`}
           >
             {reminders.browserNotificationsEnabled && browserPerm === 'granted'
@@ -425,13 +425,13 @@ export function ProfileRemindersView({
 
         {/* Meal Reminders */}
         <div className="space-y-3">
-          <h3 className="text-sm font-bold text-[#0F2438]">
+          <h3 className="text-sm font-bold text-[#123D2B]">
             {so ? 'Xusuusinta Cuntooyinka' : 'Meal Reminders'}
           </h3>
           <div className="divide-y divide-[#E8ECEA] rounded-xl border border-[#E2E8F0]">
             {reminders.meals.map((meal) => (
               <div key={meal.id} className="px-4 py-3 flex items-center justify-between gap-3">
-                <label className="inline-flex items-center gap-2.5 text-sm font-semibold text-[#0F2438] cursor-pointer">
+                <label className="inline-flex items-center gap-2.5 text-sm font-semibold text-[#123D2B] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={meal.enabled}
@@ -443,7 +443,7 @@ export function ProfileRemindersView({
                         ),
                       })
                     }
-                    className="w-4 h-4 accent-[#0F9D6E]"
+                    className="w-4 h-4 accent-[#16A36A]"
                   />
                   <span>{so ? meal.labelSo : meal.labelEn}</span>
                 </label>
@@ -458,7 +458,7 @@ export function ProfileRemindersView({
                       ),
                     })
                   }
-                  className="min-h-[40px] px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs font-bold font-mono-tabular text-[#0F2438]"
+                  className="min-h-[40px] px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs font-bold font-mono-tabular text-[#123D2B]"
                 />
               </div>
             ))}
@@ -466,9 +466,9 @@ export function ProfileRemindersView({
         </div>
 
         {/* Water, Workout & Quiet Hours */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 gap-3.5">
           <div className="rounded-xl border border-[#E2E8F0] p-4 space-y-3">
-            <label className="flex items-center justify-between gap-2 text-sm font-bold text-[#0F2438] cursor-pointer">
+            <label className="flex items-center justify-between gap-2 text-sm font-bold text-[#123D2B] cursor-pointer">
               <span>{so ? 'Xusuusinta Biyaha' : 'Water Reminders'}</span>
               <input
                 type="checkbox"
@@ -479,11 +479,11 @@ export function ProfileRemindersView({
                     water: { ...reminders.water, enabled: e.target.checked },
                   })
                 }
-                className="w-4 h-4 accent-[#0F9D6E]"
+                className="w-4 h-4 accent-[#16A36A]"
               />
             </label>
             <div className="space-y-1.5 text-xs">
-              <label className="text-[#64748B] block">{so ? 'Intee u dhexeysa?' : 'Interval'}</label>
+              <label className="text-[#5C6B63] block">{so ? 'Intee u dhexeysa?' : 'Interval'}</label>
               <select
                 value={reminders.water.intervalMinutes}
                 onChange={(e) =>
@@ -492,7 +492,7 @@ export function ProfileRemindersView({
                     water: { ...reminders.water, intervalMinutes: Number(e.target.value) || 120 },
                   })
                 }
-                className="w-full min-h-[40px] px-3 rounded-lg border border-[#CBD5E1] bg-white font-semibold text-[#0F2438]"
+                className="w-full min-h-[40px] px-3 rounded-lg border border-[#CBD5E1] bg-white font-semibold text-[#123D2B]"
               >
                 <option value={60}>{so ? 'Saacad kasta' : 'Every 1 hour'}</option>
                 <option value={90}>{so ? '1.5 saac kasta' : 'Every 1.5 hours'}</option>
@@ -502,7 +502,7 @@ export function ProfileRemindersView({
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div>
-                <label className="text-[#64748B] block">{so ? 'Bilow' : 'Start'}</label>
+                <label className="text-[#5C6B63] block">{so ? 'Bilow' : 'Start'}</label>
                 <input
                   type="time"
                   value={reminders.water.startTime}
@@ -512,11 +512,11 @@ export function ProfileRemindersView({
                       water: { ...reminders.water, startTime: e.target.value },
                     })
                   }
-                  className="w-full min-h-[38px] px-2 rounded-lg border border-[#CBD5E1] bg-white font-mono-tabular font-bold text-[#0F2438]"
+                  className="w-full min-h-[38px] px-2 rounded-lg border border-[#CBD5E1] bg-white font-mono-tabular font-bold text-[#123D2B]"
                 />
               </div>
               <div>
-                <label className="text-[#64748B] block">{so ? 'Dhammaad' : 'End'}</label>
+                <label className="text-[#5C6B63] block">{so ? 'Dhammaad' : 'End'}</label>
                 <input
                   type="time"
                   value={reminders.water.endTime}
@@ -526,14 +526,14 @@ export function ProfileRemindersView({
                       water: { ...reminders.water, endTime: e.target.value },
                     })
                   }
-                  className="w-full min-h-[38px] px-2 rounded-lg border border-[#CBD5E1] bg-white font-mono-tabular font-bold text-[#0F2438]"
+                  className="w-full min-h-[38px] px-2 rounded-lg border border-[#CBD5E1] bg-white font-mono-tabular font-bold text-[#123D2B]"
                 />
               </div>
             </div>
           </div>
 
           <div className="rounded-xl border border-[#E2E8F0] p-4 space-y-3">
-            <label className="flex items-center justify-between gap-2 text-sm font-bold text-[#0F2438] cursor-pointer">
+            <label className="flex items-center justify-between gap-2 text-sm font-bold text-[#123D2B] cursor-pointer">
               <span>{so ? 'Xusuusinta Jimicsiga' : 'Workout Reminder'}</span>
               <input
                 type="checkbox"
@@ -544,11 +544,11 @@ export function ProfileRemindersView({
                     workout: { ...reminders.workout, enabled: e.target.checked },
                   })
                 }
-                className="w-4 h-4 accent-[#0F9D6E]"
+                className="w-4 h-4 accent-[#16A36A]"
               />
             </label>
             <div className="space-y-1.5 text-xs">
-              <label className="text-[#64748B] block">{so ? 'Waqtiga jimicsiga' : 'Workout time'}</label>
+              <label className="text-[#5C6B63] block">{so ? 'Waqtiga jimicsiga' : 'Workout time'}</label>
               <input
                 type="time"
                 value={reminders.workout.time}
@@ -558,11 +558,11 @@ export function ProfileRemindersView({
                     workout: { ...reminders.workout, time: e.target.value },
                   })
                 }
-                className="w-full min-h-[40px] px-3 rounded-lg border border-[#CBD5E1] bg-white font-mono-tabular font-bold text-[#0F2438]"
+                className="w-full min-h-[40px] px-3 rounded-lg border border-[#CBD5E1] bg-white font-mono-tabular font-bold text-[#123D2B]"
               />
             </div>
             <div className="space-y-1 text-xs">
-              <label className="text-[#64748B] block">{so ? 'Ka hor intaan la bilaabin' : 'Alert before'}</label>
+              <label className="text-[#5C6B63] block">{so ? 'Ka hor intaan la bilaabin' : 'Alert before'}</label>
               <select
                 value={reminders.workout.leadMinutes}
                 onChange={(e) =>
@@ -571,7 +571,7 @@ export function ProfileRemindersView({
                     workout: { ...reminders.workout, leadMinutes: Number(e.target.value) },
                   })
                 }
-                className="w-full min-h-[38px] px-3 rounded-lg border border-[#CBD5E1] bg-white font-semibold text-[#0F2438]"
+                className="w-full min-h-[38px] px-3 rounded-lg border border-[#CBD5E1] bg-white font-semibold text-[#123D2B]"
               >
                 <option value={0}>{so ? 'Waqtiga saxda ah' : 'At exact time'}</option>
                 <option value={5}>{so ? '5 daqiiqo ka hor' : '5 minutes before'}</option>
@@ -582,7 +582,7 @@ export function ProfileRemindersView({
           </div>
 
           <div className="rounded-xl border border-[#E2E8F0] p-4 space-y-3">
-            <label className="flex items-center justify-between gap-2 text-sm font-bold text-[#0F2438] cursor-pointer">
+            <label className="flex items-center justify-between gap-2 text-sm font-bold text-[#123D2B] cursor-pointer">
               <span>{so ? 'Saacadaha Aamusan' : 'Quiet Hours'}</span>
               <input
                 type="checkbox"
@@ -593,12 +593,12 @@ export function ProfileRemindersView({
                     quietHours: { ...reminders.quietHours, enabled: e.target.checked },
                   })
                 }
-                className="w-4 h-4 accent-[#0F9D6E]"
+                className="w-4 h-4 accent-[#16A36A]"
               />
             </label>
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div>
-                <label className="text-[#64748B] block">{so ? 'Bilow' : 'Start'}</label>
+                <label className="text-[#5C6B63] block">{so ? 'Bilow' : 'Start'}</label>
                 <input
                   type="time"
                   value={reminders.quietHours.start}
@@ -608,11 +608,11 @@ export function ProfileRemindersView({
                       quietHours: { ...reminders.quietHours, start: e.target.value },
                     })
                   }
-                  className="w-full min-h-[40px] px-2 rounded-lg border border-[#CBD5E1] bg-white font-mono-tabular font-bold text-[#0F2438]"
+                  className="w-full min-h-[40px] px-2 rounded-lg border border-[#CBD5E1] bg-white font-mono-tabular font-bold text-[#123D2B]"
                 />
               </div>
               <div>
-                <label className="text-[#64748B] block">{so ? 'Dhammaad' : 'End'}</label>
+                <label className="text-[#5C6B63] block">{so ? 'Dhammaad' : 'End'}</label>
                 <input
                   type="time"
                   value={reminders.quietHours.end}
@@ -622,7 +622,7 @@ export function ProfileRemindersView({
                       quietHours: { ...reminders.quietHours, end: e.target.value },
                     })
                   }
-                  className="w-full min-h-[40px] px-2 rounded-lg border border-[#CBD5E1] bg-white font-mono-tabular font-bold text-[#0F2438]"
+                  className="w-full min-h-[40px] px-2 rounded-lg border border-[#CBD5E1] bg-white font-mono-tabular font-bold text-[#123D2B]"
                 />
               </div>
             </div>
@@ -633,8 +633,8 @@ export function ProfileRemindersView({
       {/* Support & Contact FitPlan (Real configured WhatsApp only, never invented!) */}
       <WellnessCard id="support-section" className="space-y-4">
         <div className="flex items-center gap-2">
-          <HelpCircle className="w-5 h-5 text-[#0F9D6E]" />
-          <h2 className="text-base sm:text-lg font-bold text-[#0F2438]">
+          <HelpCircle className="w-5 h-5 text-[#16A36A]" />
+          <h2 className="text-base sm:text-lg font-bold text-[#123D2B]">
             {so ? 'La Xiriir FitPlan (Caawimaad)' : 'Contact FitPlan Support'}
           </h2>
         </div>
@@ -650,7 +650,7 @@ export function ProfileRemindersView({
               href={whatsappUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-sm font-bold inline-flex items-center gap-2"
+              className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-sm font-bold inline-flex items-center gap-2"
             >
               <span>{so ? 'La Xiriir FitPlan (WhatsApp)' : 'Contact FitPlan on WhatsApp'}</span>
               <ExternalLink className="w-4 h-4" />
@@ -670,7 +670,7 @@ export function ProfileRemindersView({
               <button
                 type="button"
                 onClick={onOpenQrCheckin}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0F2438] text-white text-xs font-bold whitespace-nowrap"
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#123D2B] text-white text-xs font-bold whitespace-nowrap"
               >
                 {so ? 'Dir Codsi Taageero (QR Check-In)' : 'Send In-App Support Request'}
               </button>
@@ -683,12 +683,12 @@ export function ProfileRemindersView({
           </SemanticBanner>
         )}
 
-        <div className="pt-3 border-t border-[#E8ECEA] flex items-center justify-between text-xs text-[#64748B]">
+        <div className="pt-3 border-t border-[#E8ECEA] flex items-center justify-between text-xs text-[#5C6B63]">
           <span>FitPlan Somalia</span>
           <button
             type="button"
             onClick={onOpenAdmin}
-            className="inline-flex items-center gap-1 hover:text-[#0F2438] font-semibold"
+            className="inline-flex items-center gap-1 hover:text-[#123D2B] font-semibold"
           >
             <Shield className="w-3.5 h-3.5" />
             <span>Admin</span>

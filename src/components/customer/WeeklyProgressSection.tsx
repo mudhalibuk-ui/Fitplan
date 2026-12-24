@@ -28,7 +28,7 @@ interface WeeklyProgressSectionProps {
 function indicatorDotClass(state: WeeklyIndicatorState): string {
   switch (state) {
     case 'completed':
-      return 'bg-[#0F9D6E]';
+      return 'bg-[#16A36A]';
     case 'partial':
       return 'bg-[#D97706]';
     case 'incomplete':
@@ -95,9 +95,9 @@ export function WeeklyProgressSection({
       className="space-y-4"
     >
       {/* Section Header + Previous/Next Week Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      <div className="flex flex-col gap-2.5">
         <div>
-          <h2 className="text-xs font-extrabold tracking-[0.12em] uppercase text-[#0F9D6E]">
+          <h2 className="text-xs font-extrabold tracking-[0.12em] uppercase text-[#16A36A]">
             {so ? 'HORUMARKA TODDOBAADKA' : 'WEEKLY PROGRESS'}
           </h2>
           <p className="text-sm text-[#475569] mt-0.5">
@@ -115,7 +115,7 @@ export function WeeklyProgressSection({
             aria-label={so ? 'Toddobaadkii hore' : 'Previous week'}
             className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition whitespace-nowrap ${
               weekly.canGoPrevWeek
-                ? 'bg-white border-[#E2E8F0] text-[#0F2438] hover:bg-[#F7F8F5]'
+                ? 'bg-white border-[#E2E8F0] text-[#123D2B] hover:bg-[#F8FAF8]'
                 : 'bg-[#F8FAFC] border-[#E8ECEA] text-[#94A3B8] cursor-not-allowed'
             }`}
           >
@@ -123,7 +123,7 @@ export function WeeklyProgressSection({
             <span className="hidden xs:inline">{so ? 'Hore' : 'Prev'}</span>
           </button>
 
-          <span className="px-3 py-1.5 rounded-xl bg-white border border-[#E2E8F0] text-xs font-bold text-[#0F2438] font-mono-tabular whitespace-nowrap">
+          <span className="px-3 py-1.5 rounded-xl bg-white border border-[#E2E8F0] text-xs font-bold text-[#123D2B] font-mono-tabular whitespace-nowrap">
             {so ? weekly.rangeLabelSo : weekly.rangeLabelEn}
           </span>
 
@@ -134,7 +134,7 @@ export function WeeklyProgressSection({
             aria-label={so ? 'Toddobaadka xiga' : 'Next week'}
             className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition whitespace-nowrap ${
               weekly.canGoNextWeek
-                ? 'bg-white border-[#E2E8F0] text-[#0F2438] hover:bg-[#F7F8F5]'
+                ? 'bg-white border-[#E2E8F0] text-[#123D2B] hover:bg-[#F8FAF8]'
                 : 'bg-[#F8FAFC] border-[#E8ECEA] text-[#94A3B8] cursor-not-allowed'
             }`}
           >
@@ -147,11 +147,11 @@ export function WeeklyProgressSection({
       {/* Main Weekly Overview Card: Summary + Mon-Sun Grid + Day Detail + 7-Day Bar Chart */}
       <WellnessCard className="space-y-5">
         {/* Honest Somali Weekly Summary Sentence */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E8ECEA]">
-          <p className="text-sm sm:text-[15px] font-semibold text-[#0F2438] leading-snug">
+        <div className="flex flex-col gap-1.5 pb-4 border-b border-[#E8ECEA]">
+          <p className="text-sm sm:text-[15px] font-semibold text-[#123D2B] leading-snug">
             {so ? weekly.summarySentenceSo : weekly.summarySentenceEn}
           </p>
-          <span className="text-xs font-medium text-[#64748B] font-mono-tabular shrink-0">
+          <span className="text-xs font-medium text-[#5C6B63] font-mono-tabular shrink-0">
             {so
               ? `${weekly.recordedDaysCount} / 7 maalmood la diiwaangeliyey`
               : `${weekly.recordedDaysCount} / 7 days recorded`}
@@ -172,12 +172,12 @@ export function WeeklyProgressSection({
                   aria-label={`${so ? day.fullLabelSo : day.fullLabelEn} ${day.dayOfMonth}`}
                   className={`min-h-[82px] sm:min-h-[92px] px-1 py-2 sm:px-2 sm:py-2.5 rounded-2xl border flex flex-col items-center justify-between transition text-center ${
                     isSelected
-                      ? 'bg-[#0F2438] border-[#0F2438] text-white shadow-sm'
+                      ? 'bg-[#123D2B] border-[#123D2B] text-white shadow-sm'
                       : day.isToday
-                        ? 'bg-[#ECFDF5] border-[#0F9D6E]/45 text-[#0F2438]'
+                        ? 'bg-[#ECFDF5] border-[#16A36A]/45 text-[#123D2B]'
                         : day.isFuture
                           ? 'bg-[#F8FAFC] border-[#EDF1F4] text-[#94A3B8]'
-                          : 'bg-white border-[#E2E8F0] text-[#0F2438] hover:border-[#CBD5E1]'
+                          : 'bg-white border-[#E2E8F0] text-[#123D2B] hover:border-[#CBD5E1]'
                   }`}
                 >
                   <span
@@ -185,10 +185,10 @@ export function WeeklyProgressSection({
                       isSelected
                         ? 'text-emerald-300'
                         : day.isToday
-                          ? 'text-[#0F9D6E]'
+                          ? 'text-[#16A36A]'
                           : day.isFuture
                             ? 'text-[#94A3B8]'
-                            : 'text-[#64748B]'
+                            : 'text-[#5C6B63]'
                     }`}
                   >
                     {so ? day.shortLabelSo : day.shortLabelEn}
@@ -214,10 +214,10 @@ export function WeeklyProgressSection({
           </div>
 
           {/* Accessible Color & Dot Legend */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B] pt-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5C6B63] pt-0.5">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[#0F9D6E]" />
+                <span className="w-2 h-2 rounded-full bg-[#16A36A]" />
                 {so ? 'Dhammaystiran' : 'Completed'}
               </span>
               <span className="inline-flex items-center gap-1.5">
@@ -241,18 +241,18 @@ export function WeeklyProgressSection({
 
         {/* Tapped Day Detail Inspection Panel */}
         {selectedDay && (
-          <div className="rounded-2xl bg-[#F7F8F5] border border-[#E2E8F0] p-4 space-y-3">
+          <div className="rounded-2xl bg-[#F8FAF8] border border-[#E2E8F0] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="text-sm font-extrabold text-[#0F2438]">
+                <div className="text-sm font-extrabold text-[#123D2B]">
                   {so ? selectedDay.fullLabelSo : selectedDay.fullLabelEn} · {selectedDay.dateIso}
                   {selectedDay.isToday && (
-                    <span className="ml-2 text-xs font-bold text-[#0F9D6E]">
+                    <span className="ml-2 text-xs font-bold text-[#16A36A]">
                       ({so ? 'Maanta' : 'Today'})
                     </span>
                   )}
                 </div>
-                <div className="text-xs text-[#64748B] mt-0.5">
+                <div className="text-xs text-[#5C6B63] mt-0.5">
                   {selectedDay.isFuture
                     ? so
                       ? 'Maalin soo socota — xog weli lama filayo.'
@@ -273,7 +273,7 @@ export function WeeklyProgressSection({
                 <button
                   type="button"
                   onClick={() => onNavigate('maanta')}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs font-bold whitespace-nowrap transition"
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-xs font-bold whitespace-nowrap transition"
                 >
                   {so ? 'Cusboonaysii Maanta' : 'Update Today'}
                 </button>
@@ -281,38 +281,38 @@ export function WeeklyProgressSection({
             </div>
 
             {!selectedDay.isFuture && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
                 <div className="rounded-xl bg-white border border-[#E8ECEA] p-3">
-                  <div className="text-[#64748B] font-medium">{so ? 'Cuntada' : 'Meals'}</div>
-                  <div className="font-bold text-[#0F2438] font-mono-tabular mt-1">
+                  <div className="text-[#5C6B63] font-medium">{so ? 'Cuntada' : 'Meals'}</div>
+                  <div className="font-bold text-[#123D2B] font-mono-tabular mt-1">
                     {selectedDay.hasAnyRecordedData && selectedDay.indicators.meals !== 'no_data'
                       ? `${selectedDay.mealsCompleted} / ${selectedDay.mealsPlanned}`
                       : noDataText}
                   </div>
                   {selectedDay.caloriesRecorded !== null && (
-                    <div className="text-[11px] text-[#64748B] font-mono-tabular mt-0.5">
+                    <div className="text-[11px] text-[#5C6B63] font-mono-tabular mt-0.5">
                       {selectedDay.caloriesRecorded} kcal
                     </div>
                   )}
                 </div>
 
                 <div className="rounded-xl bg-white border border-[#E8ECEA] p-3">
-                  <div className="text-[#64748B] font-medium">{so ? 'Biyaha' : 'Water'}</div>
-                  <div className="font-bold text-[#0F2438] font-mono-tabular mt-1">
+                  <div className="text-[#5C6B63] font-medium">{so ? 'Biyaha' : 'Water'}</div>
+                  <div className="font-bold text-[#123D2B] font-mono-tabular mt-1">
                     {selectedDay.waterMl !== null
                       ? `${(selectedDay.waterMl / 1000).toFixed(2)} L`
                       : noDataText}
                   </div>
                   {selectedDay.waterGlasses !== null && (
-                    <div className="text-[11px] text-[#64748B] font-mono-tabular mt-0.5">
+                    <div className="text-[11px] text-[#5C6B63] font-mono-tabular mt-0.5">
                       {selectedDay.waterGlasses} {so ? 'koob' : 'cups'}
                     </div>
                   )}
                 </div>
 
                 <div className="rounded-xl bg-white border border-[#E8ECEA] p-3">
-                  <div className="text-[#64748B] font-medium">{so ? 'Jimicsiga' : 'Workout'}</div>
-                  <div className="font-bold text-[#0F2438] mt-1">
+                  <div className="text-[#5C6B63] font-medium">{so ? 'Jimicsiga' : 'Workout'}</div>
+                  <div className="font-bold text-[#123D2B] mt-1">
                     {selectedDay.workoutStatus === 'completed'
                       ? so ? 'La dhammeeyey' : 'Completed'
                       : selectedDay.workoutStatus === 'rest'
@@ -326,10 +326,10 @@ export function WeeklyProgressSection({
                 </div>
 
                 <div className="rounded-xl bg-white border border-[#E8ECEA] p-3">
-                  <div className="text-[#64748B] font-medium">
+                  <div className="text-[#5C6B63] font-medium">
                     {so ? 'Soo kabasho & Hurdo' : 'Recovery & Sleep'}
                   </div>
-                  <div className="font-bold text-[#0F2438] mt-1">
+                  <div className="font-bold text-[#123D2B] mt-1">
                     {selectedDay.recoveryStatus === 'good'
                       ? so ? 'Wanaagsan' : 'Good'
                       : selectedDay.recoveryStatus === 'moderate'
@@ -339,7 +339,7 @@ export function WeeklyProgressSection({
                           : noDataText}
                   </div>
                   {selectedDay.sleepHours !== null && (
-                    <div className="text-[11px] text-[#64748B] font-mono-tabular mt-0.5">
+                    <div className="text-[11px] text-[#5C6B63] font-mono-tabular mt-0.5">
                       {so ? 'Hurdo:' : 'Sleep:'} {selectedDay.sleepHours}h
                       {selectedDay.weightKg !== null ? ` · ${selectedDay.weightKg}kg` : ''}
                     </div>
@@ -371,11 +371,11 @@ export function WeeklyProgressSection({
         {/* Clean 7-Day Visual Completion Chart (No Fabricated Bars on Empty/Future Days) */}
         <div className="pt-2 border-t border-[#E8ECEA] space-y-2.5">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-[#0F2438] inline-flex items-center gap-1.5">
-              <Activity className="w-4 h-4 text-[#0F9D6E]" />
+            <span className="font-bold text-[#123D2B] inline-flex items-center gap-1.5">
+              <Activity className="w-4 h-4 text-[#16A36A]" />
               <span>{so ? 'Shaxda Joogteynta 7-da Maalmood' : '7-Day Consistency Chart'}</span>
             </span>
-            <span className="text-[#64748B]">
+            <span className="text-[#5C6B63]">
               {so ? 'Maalmaha xogtu jirto oo keliya' : 'Recorded days only'}
             </span>
           </div>
@@ -391,7 +391,7 @@ export function WeeklyProgressSection({
                 score === null
                   ? 'bg-[#E2E8F0]'
                   : score >= 80
-                    ? 'bg-[#0F9D6E]'
+                    ? 'bg-[#16A36A]'
                     : score >= 50
                       ? 'bg-[#D97706]'
                       : 'bg-[#DC2626]';
@@ -404,7 +404,7 @@ export function WeeklyProgressSection({
                   onClick={() => setSelectedDateIso(day.dateIso)}
                   className="flex flex-col items-center gap-1.5 h-full justify-end group"
                 >
-                  <span className="text-[10px] font-bold font-mono-tabular text-[#64748B]">
+                  <span className="text-[10px] font-bold font-mono-tabular text-[#5C6B63]">
                     {score !== null ? `${score}%` : day.isRestDay && !day.isFuture ? '—' : '·'}
                   </span>
                   <div className="w-full max-w-[34px] h-16 bg-[#F1F5F3] rounded-lg flex items-end overflow-hidden p-0.5">
@@ -417,7 +417,7 @@ export function WeeklyProgressSection({
                   </div>
                   <span
                     className={`text-[10px] font-semibold ${
-                      selectedDay?.dateIso === day.dateIso ? 'text-[#0F2438] font-extrabold' : 'text-[#64748B]'
+                      selectedDay?.dateIso === day.dateIso ? 'text-[#123D2B] font-extrabold' : 'text-[#5C6B63]'
                     }`}
                   >
                     {so ? day.shortLabelSo : day.shortLabelEn}
@@ -430,26 +430,26 @@ export function WeeklyProgressSection({
       </WellnessCard>
 
       {/* Five Weekly Progress Cards: Cuntada, Biyaha, Jimicsiga, Miisaanka, Soo kabashada */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 gap-3">
         {/* 1. Cuntada */}
         <WellnessCard className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-sm font-bold text-[#0F2438]">
-              <Utensils className="w-4 h-4 text-[#0F9D6E]" />
+            <span className="inline-flex items-center gap-2 text-sm font-bold text-[#123D2B]">
+              <Utensils className="w-4 h-4 text-[#16A36A]" />
               <span>{so ? 'Cuntada' : 'Meals'}</span>
             </span>
-            <span className="text-xs font-mono-tabular font-bold text-[#0F9D6E]">
+            <span className="text-xs font-mono-tabular font-bold text-[#16A36A]">
               {weekly.mealsCard.avgAdherencePct !== null
                 ? `${weekly.mealsCard.avgAdherencePct}%`
                 : noDataText}
             </span>
           </div>
-          <div className="text-xl font-extrabold text-[#0F2438] font-mono-tabular">
+          <div className="text-xl font-extrabold text-[#123D2B] font-mono-tabular">
             {weekly.mealsCard.recordedDays > 0
               ? `${weekly.mealsCard.mealsCompleted} / ${weekly.mealsCard.mealsPlanned}`
               : noDataText}
           </div>
-          <div className="text-xs text-[#64748B] space-y-0.5">
+          <div className="text-xs text-[#5C6B63] space-y-0.5">
             <div>
               {so ? 'Cunto la dhammaystiray vs la qorsheeyey' : 'Meals completed vs planned'}
             </div>
@@ -465,7 +465,7 @@ export function WeeklyProgressSection({
         {/* 2. Biyaha */}
         <WellnessCard className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-sm font-bold text-[#0F2438]">
+            <span className="inline-flex items-center gap-2 text-sm font-bold text-[#123D2B]">
               <Droplets className="w-4 h-4 text-[#0284C7]" />
               <span>{so ? 'Biyaha' : 'Water'}</span>
             </span>
@@ -477,12 +477,12 @@ export function WeeklyProgressSection({
                 : noDataText}
             </span>
           </div>
-          <div className="text-xl font-extrabold text-[#0F2438] font-mono-tabular">
+          <div className="text-xl font-extrabold text-[#123D2B] font-mono-tabular">
             {weekly.waterCard.avgDailyLiters !== null
               ? `${weekly.waterCard.avgDailyLiters.toFixed(1)} L / ${so ? 'maalin' : 'day'}`
               : noDataText}
           </div>
-          <div className="text-xs text-[#64748B]">
+          <div className="text-xs text-[#5C6B63]">
             {weekly.waterCard.avgDailyMl !== null
               ? so
                 ? `Celcelis ahaan ${weekly.waterCard.avgDailyMl} ml maalintii (${weekly.waterCard.recordedDays} maalin oo xog leh).`
@@ -496,22 +496,22 @@ export function WeeklyProgressSection({
         {/* 3. Jimicsiga */}
         <WellnessCard className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-sm font-bold text-[#0F2438]">
-              <Dumbbell className="w-4 h-4 text-[#0F9D6E]" />
+            <span className="inline-flex items-center gap-2 text-sm font-bold text-[#123D2B]">
+              <Dumbbell className="w-4 h-4 text-[#16A36A]" />
               <span>{so ? 'Jimicsiga' : 'Workout'}</span>
             </span>
-            <span className="text-xs font-mono-tabular font-bold text-[#0F9D6E]">
+            <span className="text-xs font-mono-tabular font-bold text-[#16A36A]">
               {weekly.workoutCard.consistencyPct !== null
                 ? `${weekly.workoutCard.consistencyPct}%`
                 : noDataText}
             </span>
           </div>
-          <div className="text-xl font-extrabold text-[#0F2438] font-mono-tabular">
+          <div className="text-xl font-extrabold text-[#123D2B] font-mono-tabular">
             {weekly.workoutCard.plannedSessions > 0
               ? `${weekly.workoutCard.completedSessions} / ${weekly.workoutCard.plannedSessions}`
               : noDataText}
           </div>
-          <div className="text-xs text-[#64748B]">
+          <div className="text-xs text-[#5C6B63]">
             {so
               ? `Kulammo la dhammeeyey vs la qorsheeyey · ${weekly.workoutCard.restDays} maalin nasasho.`
               : `Completed vs planned sessions · ${weekly.workoutCard.restDays} rest days excluded.`}
@@ -521,24 +521,24 @@ export function WeeklyProgressSection({
         {/* 4. Miisaanka */}
         <WellnessCard className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-sm font-bold text-[#0F2438]">
-              <Scale className="w-4 h-4 text-[#0F2438]" />
+            <span className="inline-flex items-center gap-2 text-sm font-bold text-[#123D2B]">
+              <Scale className="w-4 h-4 text-[#123D2B]" />
               <span>{so ? 'Miisaanka' : 'Weight'}</span>
             </span>
             {weekly.weightCard.changeKg !== null && (
-              <span className="text-xs font-mono-tabular font-bold text-[#0F9D6E]">
+              <span className="text-xs font-mono-tabular font-bold text-[#16A36A]">
                 {weekly.weightCard.changeKg > 0
                   ? `+${weekly.weightCard.changeKg} kg`
                   : `${weekly.weightCard.changeKg} kg`}
               </span>
             )}
           </div>
-          <div className="text-xl font-extrabold text-[#0F2438] font-mono-tabular">
+          <div className="text-xl font-extrabold text-[#123D2B] font-mono-tabular">
             {weekly.weightCard.latestWeightKg !== null
               ? `${weekly.weightCard.latestWeightKg} kg`
               : noDataText}
           </div>
-          <div className="text-xs text-[#64748B]">
+          <div className="text-xs text-[#5C6B63]">
             {weekly.weightCard.validRecordsCount >= 2 ? (
               <span className="font-mono-tabular">
                 {so ? 'Bilowga muddada:' : 'Period start:'} {weekly.weightCard.startingWeightKg} kg →{' '}
@@ -557,10 +557,10 @@ export function WeeklyProgressSection({
         </WellnessCard>
 
         {/* 5. Soo kabashada */}
-        <WellnessCard className="space-y-2.5 sm:col-span-2 lg:col-span-2">
+        <WellnessCard className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-sm font-bold text-[#0F2438]">
-              <HeartPulse className="w-4 h-4 text-[#0F9D6E]" />
+            <span className="inline-flex items-center gap-2 text-sm font-bold text-[#123D2B]">
+              <HeartPulse className="w-4 h-4 text-[#16A36A]" />
               <span>{so ? 'Soo kabashada & Daalka' : 'Recovery & Fatigue'}</span>
             </span>
             {weekly.recoveryCard.avgFatigueLevel !== null && (
@@ -573,7 +573,7 @@ export function WeeklyProgressSection({
           {weekly.recoveryCard.recordedDays > 0 ? (
             <div className="space-y-2">
               <div className="flex flex-wrap gap-3 text-xs font-semibold">
-                <span className="text-[#0F9D6E] font-mono-tabular">
+                <span className="text-[#16A36A] font-mono-tabular">
                   {so ? 'Wanaagsan:' : 'Good:'} {weekly.recoveryCard.goodDays}
                 </span>
                 <span className="text-[#D97706] font-mono-tabular">
@@ -598,7 +598,7 @@ export function WeeklyProgressSection({
                   </span>
                 </div>
               ) : (
-                <div className="text-xs text-[#64748B]">
+                <div className="text-xs text-[#5C6B63]">
                   {so
                     ? 'Ma jiro maalin soo kabasho hooseysa la diiwaangeliyey toddobaadkan.'
                     : 'No poor-recovery days recorded this week.'}
@@ -606,7 +606,7 @@ export function WeeklyProgressSection({
               )}
             </div>
           ) : (
-            <div className="text-xs text-[#64748B]">
+            <div className="text-xs text-[#5C6B63]">
               {noDataText} —{' '}
               {so
                 ? 'Buuxi xogta soo kabashada ee Maanta si aad u aragto isbeddelka daalka.'

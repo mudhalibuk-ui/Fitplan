@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
+  Clock,
+  Dumbbell,
   Eye,
   Lock,
   Pause,
@@ -8,6 +11,9 @@ import {
   RotateCcw,
   ShieldAlert,
   SkipForward,
+  SlidersHorizontal,
+  Timer,
+  UserCheck,
 } from 'lucide-react';
 import {
   resolveSectionHeroImage,
@@ -17,8 +23,9 @@ import {
   type RecoveryStatusKey,
   type WorkoutDifficultyKey,
 } from '../../lib/fitplanSmartExperience';
+import { resolveExercisePoseImage } from '../../lib/somaliFoodImages';
 import type { AppLanguage } from '../../lib/customerStore';
-import { SemanticBanner, WellnessCard } from './ui';
+import { ProgressBar, SemanticBanner, WellnessCard } from './ui';
 import { SectionHeroBanner } from './SectionHeroBanner';
 
 interface SmartWorkoutViewProps {
@@ -26,6 +33,7 @@ interface SmartWorkoutViewProps {
   todayDayNum: number;
   todayDateIso: string;
   workoutLocation?: string | null;
+  trainerGender?: 'rag' | 'dumar';
   sessionTitleSo: string;
   sessionTitleEn: string;
   todayTracker: ExtendedDayTrackerEntry;
@@ -33,10 +41,36 @@ interface SmartWorkoutViewProps {
   concerningSymptoms: boolean;
   onToggleConcerningSymptoms: (val: boolean) => void;
   onUpdateTracker: (updater: (prev: ExtendedDayTrackerEntry) => ExtendedDayTrackerEntry) => void;
-  onOpen3DViewer: () => void;
+  onOpen3DViewer: (exerciseIdx?: number) => void;
   isFromBook?: boolean;
   bookTimeRange?: string;
   bookSafetyNote?: string;
+}
+
+function targetMusclesForPose(poseKey: string | undefined, so: boolean): string {
+  const k = String(poseKey || '').toLowerCase();
+  if (k.includes('squat') || k.includes('lunge') || k.includes('legpress') || k.includes('calf')) {
+    return so ? 'Lugaha & Bowdyaha' : 'Legs & Glutes';
+  }
+  if (k.includes('pushup') || k.includes('chest') || k.includes('dip')) {
+    return so ? 'Laabta & Gacmaha' : 'Chest & Triceps';
+  }
+  if (k.includes('row') || k.includes('pulldown') || k.includes('hinge')) {
+    return so ? 'Dhabarka & Garbaha' : 'Back & Posterior Chain';
+  }
+  if (k.includes('shoulder') || k.includes('lateral') || k.includes('curl')) {
+    return so ? 'Garbaha & Gacmaha' : 'Shoulders & Arms';
+  }
+  if (k.includes('plank') || k.includes('deadbug') || k.includes('birddog') || k.includes('twist') || k.includes('bridge')) {
+    return so ? 'Caloosha & Dhexdhexaadka' : 'Core & Stability';
+  }
+  if (k.includes('walk') || k.includes('bike')) {
+    return so ? 'Wadnaha & Lugaha (Cardio)' : 'Cardio & Lower Body';
+  }
+  if (k.includes('stretch') || k.includes('catcow') || k.includes('breathing')) {
+    return so ? 'Dabacsanaanta & Nasashada' : 'Mobility & Recovery';
+  }
+  return so ? 'Jirka Oo Dhan' : 'Full Body';
 }
 
 export function SmartWorkoutView({
@@ -44,6 +78,7 @@ export function SmartWorkoutView({
   todayDayNum,
   todayDateIso,
   workoutLocation,
+  trainerGender = 'rag',
   sessionTitleSo,
   sessionTitleEn,
   todayTracker,
@@ -57,11 +92,13 @@ export function SmartWorkoutView({
   bookSafetyNote = '',
 }: SmartWorkoutViewProps) {
   const so = lang === 'so';
+  const [trackingMode, setTrackingMode] = useState<'simple' | 'detailed'>('simple');
   const [timerRunning, setTimerRunning] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [actualMinutes, setActualMinutes] = useState<number>(
     todayTracker.workoutLog?.actualDurationMin || adaptedWorkout.adjustedDurationMin || 25,
   );
+  const [equipmentWeightKg, setEquipmentWeightKg] = useState<string>('');
   const [difficulty, setDifficulty] = useState<WorkoutDifficultyKey>(
     todayTracker.workoutLog?.difficulty || 'just_right',
   );
@@ -79,6 +116,48 @@ export function SmartWorkoutView({
     checkin.workoutStatus ||
     (todayTracker.workout ? 'completed' : 'pending');
 
+  // Support both boolean[] and Record<number, boolean> forms of exerciseDone safely
+  const isExerciseDone = (idx: number): boolean => {
+    const raw = todayTracker.exerciseDone as unknown;
+    if (Array.isArray(raw)) return Boolean(raw[idx]);
+    if (raw && typeof raw === 'object') return Boolean((raw as Record<number, boolean>)[idx]);
+    return false;
+  };
+
+  const completedExercisesCount = adaptedWorkout.exercises.filter((_, idx) =>
+    isExerciseDone(idx),
+  ).length;
+  const exerciseProgressPct =
+    adaptedWorkout.exercises.length > 0
+      ? Math.round((completedExercisesCount / adaptedWorkout.exercises.length) * 100)
+      : workoutStatus === 'completed'
+        ? 100
+        : 0;
+
+  const toggleSingleExerciseDone = (idx: number) => {
+    const nowIso = new Date().toISOString();
+    onUpdateTracker((prev) => {
+      const nextArr = adaptedWorkout.exercises.map((_, i) => {
+        const raw = prev.exerciseDone as unknown;
+        const cur = Array.isArray(raw)
+          ? Boolean(raw[i])
+          : raw && typeof raw === 'object'
+            ? Boolean((raw as Record<number, boolean>)[i])
+            : false;
+        return i === idx ? !cur : cur;
+      });
+      const allDone = nextArr.length > 0 && nextArr.every(Boolean);
+      return {
+        ...prev,
+        dateIso: todayDateIso,
+        exerciseDone: nextArr,
+        workout: allDone ? true : prev.workout,
+        updatedAt: nowIso,
+        pendingSync: true,
+      };
+    });
+  };
+
   const formatClock = (sec: number) => {
     const mm = String(Math.floor(sec / 60)).padStart(2, '0');
     const ss = String(sec % 60).padStart(2, '0');
@@ -92,7 +171,9 @@ export function SmartWorkoutView({
       dateIso: todayDateIso,
       dailyCheckin: {
         dateIso: todayDateIso,
-        mealsChecked: Boolean(prev.breakfast || prev.lunch || prev.dinner || prev.dailyCheckin?.mealsChecked),
+        mealsChecked: Boolean(
+          prev.breakfast || prev.lunch || prev.dinner || prev.dailyCheckin?.mealsChecked,
+        ),
         waterGlasses: prev.waterGlasses || 0,
         waterLogged: Boolean(prev.dailyCheckin?.waterLogged || (prev.waterGlasses || 0) > 0),
         workoutStatus: prev.dailyCheckin?.workoutStatus || (prev.workout ? 'completed' : 'pending'),
@@ -134,7 +215,9 @@ export function SmartWorkoutView({
       },
       dailyCheckin: {
         dateIso: todayDateIso,
-        mealsChecked: Boolean(prev.breakfast || prev.lunch || prev.dinner || prev.dailyCheckin?.mealsChecked),
+        mealsChecked: Boolean(
+          prev.breakfast || prev.lunch || prev.dinner || prev.dailyCheckin?.mealsChecked,
+        ),
         waterGlasses: prev.waterGlasses || 0,
         waterLogged: Boolean(prev.dailyCheckin?.waterLogged || (prev.waterGlasses || 0) > 0),
         workoutStatus: status === 'paused' ? 'pending' : status,
@@ -151,17 +234,23 @@ export function SmartWorkoutView({
     }));
     setSavedMsg(
       status === 'completed'
-        ? so ? 'Hambalyo! Jimicsiga maanta waa la diiwaangeliyey.' : 'Workout completed and saved!'
+        ? so
+          ? 'Hambalyo! Jimicsiga maanta waa la diiwaangeliyey.'
+          : 'Workout completed and saved!'
         : status === 'skipped'
-          ? so ? 'Waa la kaydiyey in aad maanta dhaaftay — FitPlan kuma ciqaabayo culeys dheeraad ah.' : 'Marked skipped — FitPlan will not punish you with extra intensity.'
-          : so ? 'Jimicsiga waa la hakiyey.' : 'Workout paused.',
+          ? so
+            ? 'Waa la kaydiyey in aad maanta dhaaftay — FitPlan kuma ciqaabayo culeys dheeraad ah.'
+            : 'Marked skipped — FitPlan will not punish you with extra intensity.'
+          : so
+            ? 'Jimicsiga waa la hakiyey.'
+            : 'Workout paused.',
     );
     window.setTimeout(() => setSavedMsg(''), 3500);
   };
 
   return (
     <div className="space-y-6">
-      {/* Context-Aware Workout Photographic Banner (Home / Outdoor / Gym) */}
+      {/* Static Prescribed Workout Hero Banner */}
       <SectionHeroBanner
         lang={lang}
         asset={resolveSectionHeroImage({
@@ -169,7 +258,7 @@ export function SmartWorkoutView({
           todayDateIso,
           workoutLocation,
         })}
-        eyebrow={so ? 'JIMICSIGA · FITPLAN' : 'WORKOUT · FITPLAN'}
+        eyebrow={so ? 'JIMICSI · FITPLAN' : 'WORKOUT · FITPLAN'}
         amberBadge={
           so
             ? `Maalinta ${todayDayNum}aad · ${adaptedWorkout.adjustedDurationMin} daqiiqo`
@@ -179,19 +268,35 @@ export function SmartWorkoutView({
         subtitle={
           bookSafetyNote
             ? `${so ? adaptedWorkout.intensityLabelSo : adaptedWorkout.intensityLabelEn} · ${bookSafetyNote}`
-            : (so ? adaptedWorkout.intensityLabelSo : adaptedWorkout.intensityLabelEn)
+            : so
+              ? adaptedWorkout.intensityLabelSo
+              : adaptedWorkout.intensityLabelEn
         }
         metaLine={
-          <span className="inline-flex flex-wrap items-center gap-1.5">
-            <Lock className="w-3.5 h-3.5 text-[#34D399]" />
-            <span>
-              {isFromBook
-                ? so
-                  ? `Qorshaha Buugga${bookTimeRange ? ` · ${bookTimeRange}` : ''} — App-ku wuxuu kuu duubaa horumarkaaga`
-                  : `From Book${bookTimeRange ? ` · ${bookTimeRange}` : ''} — App logs your activity dynamically`
-                : so
-                  ? 'FitPlan ayaa doorta oo habeeya jimicsiyada si badbaado leh'
-                  : 'FitPlan controls and adapts your exercises safely'}
+          <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="inline-flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-[#E8B86D]" />
+              <span>
+                {isFromBook
+                  ? so
+                    ? `Jadwal Go’an (Buugga)${bookTimeRange ? ` · ${bookTimeRange}` : ''} — Lama beddeli karo`
+                    : `Fixed Book Schedule${bookTimeRange ? ` · ${bookTimeRange}` : ''} — Non-editable`
+                  : so
+                    ? 'Jadwalka jimicsiga waa go’an — FitPlan ayaa diyaariyey'
+                    : 'Static prescribed workout schedule — managed by FitPlan'}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1 text-[#F5E1B9]">
+              <UserCheck className="w-3.5 h-3.5 text-[#E8B86D]" />
+              <span>
+                {trainerGender === 'dumar'
+                  ? so
+                    ? 'Tababare: Dumar (Asturan)'
+                    : 'Trainer: Female (Modest)'
+                  : so
+                    ? 'Tababare: Rag'
+                    : 'Trainer: Male'}
+              </span>
             </span>
           </span>
         }
@@ -199,136 +304,17 @@ export function SmartWorkoutView({
           adaptedWorkout.exercises.length > 0 ? (
             <button
               type="button"
-              onClick={onOpen3DViewer}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs font-bold inline-flex items-center gap-2 whitespace-nowrap transition"
+              onClick={() => onOpen3DViewer(0)}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-xs font-bold inline-flex items-center gap-2 whitespace-nowrap transition"
             >
               <Eye className="w-4 h-4" />
-              <span>{so ? 'Eeg Qaabka Jimicsiga' : 'View Exercise Guide'}</span>
+              <span>{so ? 'Fur 3D Muuqaalka Jimicsiga' : 'Open 3D Exercise Guide'}</span>
             </button>
           ) : undefined
         }
       />
 
-      {/* Pre-Workout Daily Check-In (Drives Real-Time Safe Adaptation) */}
-      <WellnessCard className="space-y-4">
-        <div>
-          <h2 className="text-base font-bold text-[#0F2438]">
-            {so ? 'Hubinta Ka Hor Jimicsiga (Daily Check-In)' : 'Pre-Workout Readiness Check-In'}
-          </h2>
-          <p className="text-xs text-[#64748B] mt-0.5">
-            {so
-              ? 'Jawaabahan waxay FitPlan ka caawiyaan inuu fududeeyo ama habeeyo jimicsigaaga maanta.'
-              : 'Your answers let FitPlan automatically adjust today’s sets, duration, and rest safely.'}
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="space-y-1.5">
-            <div className="text-xs font-bold text-[#0F2438]">{so ? 'Sidee tamartaadu tahay?' : 'Energy (1–5)'}</div>
-            <div className="grid grid-cols-5 gap-1">
-              {([1, 2, 3, 4, 5] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => patchRecoveryInput({ energyLevel: v })}
-                  className={`min-h-[40px] rounded-lg border text-xs font-bold font-mono-tabular ${
-                    checkin.energyLevel === v
-                      ? 'bg-[#0F2438] border-[#0F2438] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#0F2438]'
-                  }`}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="text-xs font-bold text-[#0F2438]">{so ? 'Ma dareemaysaa daal?' : 'Fatigue (1–5)'}</div>
-            <div className="grid grid-cols-5 gap-1">
-              {([1, 2, 3, 4, 5] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => patchRecoveryInput({ fatigueLevel: v })}
-                  className={`min-h-[40px] rounded-lg border text-xs font-bold font-mono-tabular ${
-                    checkin.fatigueLevel === v
-                      ? 'bg-[#0F2438] border-[#0F2438] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#0F2438]'
-                  }`}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="text-xs font-bold text-[#0F2438]">{so ? 'Murqaha ma ku xanuunayaan?' : 'Soreness (1–5)'}</div>
-            <div className="grid grid-cols-5 gap-1">
-              {([1, 2, 3, 4, 5] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => patchRecoveryInput({ sorenessLevel: v })}
-                  className={`min-h-[40px] rounded-lg border text-xs font-bold font-mono-tabular ${
-                    checkin.sorenessLevel === v
-                      ? 'bg-[#0F2438] border-[#0F2438] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#0F2438]'
-                  }`}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="text-xs font-bold text-[#0F2438]">{so ? 'Sidee tahay soo kabashadaadu?' : 'Recovery'}</div>
-            <div className="grid grid-cols-3 gap-1">
-              {(
-                [
-                  { id: 'good', so: 'Fiican', en: 'Good' },
-                  { id: 'moderate', so: 'Dhex', en: 'Fair' },
-                  { id: 'poor', so: 'Yar', en: 'Poor' },
-                ] as Array<{ id: RecoveryStatusKey; so: string; en: string }>
-              ).map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => patchRecoveryInput({ recoveryStatus: r.id })}
-                  className={`min-h-[40px] rounded-lg border text-xs font-bold ${
-                    checkin.recoveryStatus === r.id
-                      ? 'bg-[#0F9D6E] border-[#0F9D6E] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#0F2438]'
-                  }`}
-                >
-                  {so ? r.so : r.en}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Concerning symptom safety toggle */}
-        <div className="pt-3 border-t border-[#E8ECEA] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <label className="inline-flex items-center gap-2.5 text-xs text-[#475569] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={concerningSymptoms}
-              onChange={(e) => onToggleConcerningSymptoms(e.target.checked)}
-              className="w-4 h-4 accent-[#DC2626]"
-            />
-            <span>
-              {so
-                ? 'Waxaan dareemayaa wareer, xabad-xanuun, neef-qabatin, ama dhaawac daran maanta'
-                : 'I am experiencing dizziness, chest pain, shortness of breath, or acute injury today'}
-            </span>
-          </label>
-        </div>
-      </WellnessCard>
-
-      {/* Adaptation Explanation Banner */}
+      {/* Adaptation / Safety Explanation Banner */}
       <SemanticBanner
         tone={
           adaptedWorkout.adaptationMode === 'safety_stop'
@@ -352,87 +338,290 @@ export function SmartWorkoutView({
 
       {savedMsg && <SemanticBanner tone="green" title={savedMsg} />}
 
-      {/* FitPlan-Controlled Prescribed Exercises List */}
+      {/* STATIC PRESCRIBED EXERCISES GRID WITH 3D DEMONSTRATION PREVIEWS */}
       {adaptedWorkout.exercises.length > 0 && (
-        <WellnessCard className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E8ECEA]">
+        <section aria-label={so ? 'Jimicsiyada Maanta' : 'Today’s Prescribed Exercises'} className="space-y-4">
+          <div className="flex flex-col gap-2">
             <div>
-              <h2 className="text-base font-bold text-[#0F2438]">
-                {so ? 'Liiska Jimicsiga Maanta (FitPlan)' : 'Today’s Prescribed Exercises'}
-              </h2>
-              <div className="text-xs text-[#64748B] font-mono-tabular mt-0.5">
-                {adaptedWorkout.adjustedDurationMin} {so ? 'daqiiqo' : 'min'} · {adaptedWorkout.exercises.length}{' '}
-                {so ? 'jimicsi' : 'exercises'}
+              <div className="text-xs font-extrabold tracking-[0.14em] uppercase text-[#16A36A]">
+                {so ? 'JADWALKA MAANTA (GO’AN)' : 'TODAY’S STATIC SCHEDULE'}
               </div>
+              <h2 className="text-lg sm:text-xl font-extrabold text-[#123D2B] mt-0.5">
+                {so ? 'Jimicsiyada Lagugu Qoray' : 'Prescribed Exercises'}
+              </h2>
             </div>
 
-            {/* Live Session Timer Controls */}
-            <div className="flex items-center gap-2">
-              <div className="px-3 py-2 rounded-xl bg-[#F7F8F5] border border-[#E2E8F0] font-mono-tabular text-sm font-bold text-[#0F2438]">
-                {formatClock(elapsedSec)}
-              </div>
-              <button
-                type="button"
-                onClick={() => setTimerRunning((r) => !r)}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                {timerRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                <span>{timerRunning ? (so ? 'Haki' : 'Pause') : elapsedSec > 0 ? (so ? 'Sii wad' : 'Resume') : (so ? 'Bilow' : 'Start')}</span>
-              </button>
-              {elapsedSec > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTimerRunning(false);
-                    setElapsedSec(0);
-                  }}
-                  aria-label={so ? 'Dib u bilow saacadda' : 'Reset timer'}
-                  className="min-h-[44px] min-w-[44px] rounded-xl border border-[#CBD5E1] flex items-center justify-center text-[#475569]"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                </button>
-              )}
+            <div className="flex items-center gap-3 text-xs font-mono-tabular">
+              <span className="font-bold text-[#123D2B]">
+                {completedExercisesCount} / {adaptedWorkout.exercises.length}{' '}
+                {so ? 'la dhammeeyey' : 'completed'}
+              </span>
+              <span className="text-[#5C6B63]">·</span>
+              <span className="text-[#5C6B63]">
+                ~{adaptedWorkout.adjustedDurationMin} {so ? 'daqiiqo' : 'min'}
+              </span>
             </div>
           </div>
 
-          <ol className="divide-y divide-[#E8ECEA]">
-            {adaptedWorkout.exercises.map((ex, idx) => (
-              <li key={ex.id} className="py-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-sm font-bold text-[#0F2438]">
-                    {idx + 1}. {ex.name}
+          <ProgressBar percent={exerciseProgressPct} tone="green" heightClass="h-2" />
+
+          {/* Clean Exercise Cards Grid */}
+          <div className="grid grid-cols-1 gap-3.5">
+            {adaptedWorkout.exercises.map((ex, idx) => {
+              const done = isExerciseDone(idx);
+              const poseImg = resolveExercisePoseImage(ex.poseKey);
+              const muscles = targetMusclesForPose(ex.poseKey, so);
+              const estDurationMin = Math.max(
+                2,
+                Math.round((ex.sets * (40 + ex.restSec)) / 60),
+              );
+
+              return (
+                <article
+                  key={ex.id}
+                  className={`rounded-2xl bg-white border overflow-hidden shadow-[0_2px_10px_rgba(18,61,43,0.04)] flex flex-col transition ${
+                    done ? 'border-[#16A36A]/60 bg-[#FAFDFB]' : 'border-[#E4EAE6]'
+                  }`}
+                >
+                  {/* Top Visual Exercise Demonstration Frame */}
+                  <div className="relative h-44 bg-[#F5F4EF] overflow-hidden">
+                    <img
+                      src={poseImg}
+                      alt={ex.name}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover object-center"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-t from-[#123D2B]/80 via-[#123D2B]/15 to-transparent"
+                    />
+
+                    <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                      <span className="px-2.5 py-1 rounded-lg bg-[#123D2B]/85 text-[#E8B86D] text-[11px] font-extrabold font-mono-tabular backdrop-blur-xs">
+                        #{idx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onOpen3DViewer(idx)}
+                        className="min-h-[34px] px-3 py-1 rounded-lg bg-white/92 hover:bg-white text-[#123D2B] text-[11px] font-bold inline-flex items-center gap-1.5 shadow-xs transition"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-[#16A36A]" />
+                        <span>{so ? '3D Muuqaal' : '3D Demo'}</span>
+                      </button>
+                    </div>
+
+                    <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2 text-white">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold text-[#E8B86D] truncate">
+                          {muscles}
+                        </div>
+                        <h3 className="text-base font-extrabold leading-snug truncate">
+                          {ex.name}
+                        </h3>
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-xs text-[#64748B] font-mono-tabular mt-0.5">
-                    {ex.sets} sets · {ex.reps} · {so ? 'Nasasho:' : 'Rest:'} {ex.restSec}s
+
+                  {/* Sets, Reps, Duration, Rest & Completion Control */}
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-3.5">
+                    <div className="grid grid-cols-4 gap-2 text-center font-mono-tabular">
+                      <div className="rounded-xl bg-[#F8FAF8] border border-[#EDF2EE] py-2 px-1">
+                        <div className="text-[10px] text-[#5C6B63]">Sets</div>
+                        <div className="text-sm font-extrabold text-[#123D2B]">{ex.sets}</div>
+                      </div>
+                      <div className="rounded-xl bg-[#F8FAF8] border border-[#EDF2EE] py-2 px-1">
+                        <div className="text-[10px] text-[#5C6B63]">{so ? 'Tirada' : 'Reps'}</div>
+                        <div className="text-sm font-extrabold text-[#123D2B] truncate">
+                          {ex.reps}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[#F8FAF8] border border-[#EDF2EE] py-2 px-1">
+                        <div className="text-[10px] text-[#5C6B63]">{so ? 'Nasasho' : 'Rest'}</div>
+                        <div className="text-sm font-extrabold text-[#123D2B]">{ex.restSec}s</div>
+                      </div>
+                      <div className="rounded-xl bg-[#F5F4EF] border border-[#E7E5DC] py-2 px-1">
+                        <div className="text-[10px] text-[#5C6B63]">{so ? 'Waqti' : 'Est.'}</div>
+                        <div className="text-sm font-extrabold text-[#123D2B]">
+                          ~{estDurationMin}m
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5C6B63]">
+                        <Lock className="w-3 h-3 text-[#16A36A]" />
+                        <span>{so ? 'FitPlan Static' : 'Prescribed'}</span>
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleSingleExerciseDone(idx)}
+                        className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
+                          done
+                            ? 'bg-[#16A36A] text-white'
+                            : 'bg-[#F5F4EF] hover:bg-[#123D2B] text-[#123D2B] hover:text-white'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>
+                          {done
+                            ? so
+                              ? 'La dhammeeyey'
+                              : 'Completed'
+                            : so
+                              ? 'Calaamadee'
+                              : 'Mark Done'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* WORKOUT ACTIVITY LOGGING — SIMPLE vs DETAILED TRACKING MODES */}
+      <WellnessCard className="space-y-5">
+        <div className="flex flex-col gap-3 pb-4 border-b border-[#EDF2EE]">
+          <div>
+            <h2 className="text-base font-extrabold text-[#123D2B] flex items-center gap-2">
+              <Dumbbell className="w-4 h-4 text-[#16A36A]" />
+              <span>{so ? 'Diiwaangelinta Jimicsiga Maanta' : 'Record Today’s Workout Activity'}</span>
+            </h2>
+            <p className="text-xs text-[#5C6B63] mt-0.5">
+              {so
+                ? 'Dooro hab fudud (Completed / Skipped) ama faahfaahsan (saacad, culeys, dareen).'
+                : 'Log simply as Completed/Skipped or switch to Detailed tracking mode.'}
+            </p>
+          </div>
+
+          {/* Simple vs Detailed Segmented Mode Toggle */}
+          <div className="inline-flex p-1 rounded-xl bg-[#F5F4EF] border border-[#E4EAE6] self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setTrackingMode('simple')}
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                trackingMode === 'simple'
+                  ? 'bg-[#123D2B] text-white'
+                  : 'text-[#5C6B63] hover:text-[#123D2B]'
+              }`}
+            >
+              {so ? 'Fudud' : 'Simple'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTrackingMode('detailed')}
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition ${
+                trackingMode === 'detailed'
+                  ? 'bg-[#123D2B] text-white'
+                  : 'text-[#5C6B63] hover:text-[#123D2B]'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>{so ? 'Faahfaahsan' : 'Detailed'}</span>
+            </button>
+          </div>
+        </div>
+
+        {trackingMode === 'detailed' && (
+          <div className="space-y-5">
+            {/* Live Session Stopwatch */}
+            <div className="rounded-2xl bg-[#F8FAF8] border border-[#E4EAE6] p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#123D2B] text-[#E8B86D] flex items-center justify-center">
+                  <Timer className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-[#5C6B63]">
+                    {so ? 'Saacadda Jimicsiga' : 'Live Session Timer'}
+                  </div>
+                  <div className="text-xl font-extrabold font-mono-tabular text-[#123D2B]">
+                    {formatClock(elapsedSec)}
                   </div>
                 </div>
-                <span className="text-[11px] font-semibold text-[#64748B] whitespace-nowrap">
-                  {so ? 'FitPlan' : 'Prescribed'}
-                </span>
-              </li>
-            ))}
-          </ol>
+              </div>
 
-          {/* Post-Workout Log (Duration, Difficulty, Complete / Skip) */}
-          <div className="pt-4 border-t border-[#E8ECEA] space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTimerRunning((r) => !r)}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                >
+                  {timerRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                  <span>
+                    {timerRunning
+                      ? so
+                        ? 'Haki'
+                        : 'Pause'
+                      : elapsedSec > 0
+                        ? so
+                          ? 'Sii wad'
+                          : 'Resume'
+                        : so
+                          ? 'Bilow'
+                          : 'Start'}
+                  </span>
+                </button>
+                {elapsedSec > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTimerRunning(false);
+                      setElapsedSec(0);
+                    }}
+                    aria-label={so ? 'Dib u bilow saacadda' : 'Reset timer'}
+                    className="min-h-[44px] min-w-[44px] rounded-xl border border-[#D4DFD8] bg-white flex items-center justify-center text-[#5C6B63]"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Duration, Equipment Weight & Perceived Difficulty */}
+            <div className="grid grid-cols-1 gap-3.5">
               <div className="space-y-1.5">
-                <label htmlFor="workout-actual-min" className="text-xs font-bold text-[#0F2438] block">
-                  {so ? 'Muddada dhabta ah (daqiiqo):' : 'Actual duration (minutes):'}
+                <label htmlFor="workout-actual-min" className="text-xs font-bold text-[#123D2B] block">
+                  {so ? 'Muddada dhabta ah (daqiiqo)' : 'Actual duration (min)'}
+                </label>
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-[#16A36A]" />
+                  <input
+                    id="workout-actual-min"
+                    type="number"
+                    min={0}
+                    max={180}
+                    value={actualMinutes}
+                    onChange={(e) => setActualMinutes(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-28 min-h-[42px] px-3 rounded-xl border border-[#D4DFD8] bg-white text-sm font-bold font-mono-tabular text-[#123D2B]"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="workout-weight-kg" className="text-xs font-bold text-[#123D2B] block">
+                  {so ? 'Culeyska qalabka (kg — ikhtiyaari)' : 'Equipment weight (kg, optional)'}
                 </label>
                 <input
-                  id="workout-actual-min"
+                  id="workout-weight-kg"
                   type="number"
                   min={0}
-                  max={180}
-                  value={actualMinutes}
-                  onChange={(e) => setActualMinutes(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-32 min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-sm font-bold font-mono-tabular text-[#0F2438]"
+                  max={300}
+                  step={0.5}
+                  value={equipmentWeightKg}
+                  placeholder={so ? 'Tusaale: 10' : 'e.g. 10'}
+                  onChange={(e) => setEquipmentWeightKg(e.target.value)}
+                  className="w-32 min-h-[42px] px-3 rounded-xl border border-[#D4DFD8] bg-white text-sm font-bold font-mono-tabular text-[#123D2B]"
                 />
               </div>
+
               <div className="space-y-1.5">
-                <div className="text-xs font-bold text-[#0F2438]">
-                  {so ? 'Sidee kuugu adkaa jimicsigu?' : 'How difficult was this session?'}
+                <div className="text-xs font-bold text-[#123D2B]">
+                  {so ? 'Heerka adkaanta (Difficulty)' : 'Perceived difficulty'}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {(
@@ -447,10 +636,10 @@ export function SmartWorkoutView({
                       key={d.id}
                       type="button"
                       onClick={() => setDifficulty(d.id)}
-                      className={`min-h-[38px] px-3 rounded-lg border text-xs font-bold ${
+                      className={`min-h-[38px] px-3 rounded-lg border text-xs font-bold transition ${
                         difficulty === d.id
-                          ? 'bg-[#0F2438] border-[#0F2438] text-white'
-                          : 'bg-white border-[#CBD5E1] text-[#0F2438]'
+                          ? 'bg-[#123D2B] border-[#123D2B] text-white'
+                          : 'bg-white border-[#D4DFD8] text-[#202A25]'
                       }`}
                     >
                       {so ? d.so : d.en}
@@ -459,32 +648,163 @@ export function SmartWorkoutView({
                 </div>
               </div>
             </div>
+          </div>
+        )}
 
-            <div className="flex flex-wrap gap-2.5">
-              <button
-                type="button"
-                onClick={() => saveWorkoutOutcome('completed')}
-                className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 whitespace-nowrap"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>
-                  {workoutStatus === 'completed'
-                    ? so ? '✓ Waan Dhammeeyey (Cusboonaysii)' : '✓ Completed (Update)'
-                    : so ? 'Calaamadee Waan Dhammeeyey' : 'Mark Completed'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => saveWorkoutOutcome('skipped')}
-                className="min-h-[46px] px-4 py-2.5 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F7F8F5] text-[#475569] text-xs sm:text-sm font-bold inline-flex items-center gap-2 whitespace-nowrap"
-              >
-                <SkipForward className="w-4 h-4" />
-                <span>{so ? 'Maanta Dhaaf' : 'Skip Today'}</span>
-              </button>
+        {/* Primary Complete / Skip Buttons */}
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={() => saveWorkoutOutcome('completed')}
+            className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 whitespace-nowrap transition"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>
+              {workoutStatus === 'completed'
+                ? so
+                  ? '✓ Waan Dhammeeyey (Cusboonaysii)'
+                  : '✓ Completed (Update)'
+                : so
+                  ? 'Calaamadee Waan Dhammeeyey'
+                  : 'Mark Completed'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => saveWorkoutOutcome('skipped')}
+            className="min-h-[46px] px-4 py-2.5 rounded-xl border border-[#D4DFD8] bg-white hover:bg-[#F5F4EF] text-[#3D4B44] text-xs sm:text-sm font-bold inline-flex items-center gap-2 whitespace-nowrap transition"
+          >
+            <SkipForward className="w-4 h-4" />
+            <span>{so ? 'Maanta Dhaaf' : 'Skip Today'}</span>
+          </button>
+        </div>
+      </WellnessCard>
+
+      {/* Pre-Workout Readiness Check-In (Preserved Real-Time Safe Adaptation) */}
+      <WellnessCard className="space-y-4">
+        <div>
+          <h2 className="text-base font-extrabold text-[#123D2B]">
+            {so ? 'Hubinta Diyaargarowga (Daily Check-In)' : 'Pre-Workout Readiness Check-In'}
+          </h2>
+          <p className="text-xs text-[#5C6B63] mt-0.5">
+            {so
+              ? 'Jawaabahan waxay FitPlan ka caawiyaan inuu si badbaado leh kuugu habeeyo culeyska maanta.'
+              : 'Your answers let FitPlan safely adjust sets, duration, and rest for today.'}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3.5">
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold text-[#123D2B]">
+              {so ? 'Tamarta (1–5)' : 'Energy (1–5)'}
+            </div>
+            <div className="grid grid-cols-5 gap-1">
+              {([1, 2, 3, 4, 5] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => patchRecoveryInput({ energyLevel: v })}
+                  className={`min-h-[40px] rounded-lg border text-xs font-bold font-mono-tabular ${
+                    checkin.energyLevel === v
+                      ? 'bg-[#123D2B] border-[#123D2B] text-white'
+                      : 'bg-white border-[#D4DFD8] text-[#202A25]'
+                  }`}
+                >
+                  {v}
+                </button>
+              ))}
             </div>
           </div>
-        </WellnessCard>
-      )}
+
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold text-[#123D2B]">
+              {so ? 'Daalka (1–5)' : 'Fatigue (1–5)'}
+            </div>
+            <div className="grid grid-cols-5 gap-1">
+              {([1, 2, 3, 4, 5] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => patchRecoveryInput({ fatigueLevel: v })}
+                  className={`min-h-[40px] rounded-lg border text-xs font-bold font-mono-tabular ${
+                    checkin.fatigueLevel === v
+                      ? 'bg-[#123D2B] border-[#123D2B] text-white'
+                      : 'bg-white border-[#D4DFD8] text-[#202A25]'
+                  }`}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold text-[#123D2B]">
+              {so ? 'Xanuunka Murqaha (1–5)' : 'Soreness (1–5)'}
+            </div>
+            <div className="grid grid-cols-5 gap-1">
+              {([1, 2, 3, 4, 5] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => patchRecoveryInput({ sorenessLevel: v })}
+                  className={`min-h-[40px] rounded-lg border text-xs font-bold font-mono-tabular ${
+                    checkin.sorenessLevel === v
+                      ? 'bg-[#123D2B] border-[#123D2B] text-white'
+                      : 'bg-white border-[#D4DFD8] text-[#202A25]'
+                  }`}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold text-[#123D2B]">
+              {so ? 'Soo Kabashada' : 'Recovery'}
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  { id: 'good', so: 'Fiican', en: 'Good' },
+                  { id: 'moderate', so: 'Dhex', en: 'Fair' },
+                  { id: 'poor', so: 'Yar', en: 'Poor' },
+                ] as Array<{ id: RecoveryStatusKey; so: string; en: string }>
+              ).map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => patchRecoveryInput({ recoveryStatus: r.id })}
+                  className={`min-h-[40px] rounded-lg border text-xs font-bold ${
+                    checkin.recoveryStatus === r.id
+                      ? 'bg-[#16A36A] border-[#16A36A] text-white'
+                      : 'bg-white border-[#D4DFD8] text-[#202A25]'
+                  }`}
+                >
+                  {so ? r.so : r.en}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="pt-3 border-t border-[#EDF2EE]">
+          <label className="inline-flex items-center gap-2.5 text-xs text-[#5C6B63] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={concerningSymptoms}
+              onChange={(e) => onToggleConcerningSymptoms(e.target.checked)}
+              className="w-4 h-4 accent-[#DC2626]"
+            />
+            <span>
+              {so
+                ? 'Waxaan dareemayaa wareer, xabad-xanuun, neef-qabatin, ama dhaawac daran maanta'
+                : 'I am experiencing dizziness, chest pain, shortness of breath, or acute injury today'}
+            </span>
+          </label>
+        </div>
+      </WellnessCard>
     </div>
   );
 }

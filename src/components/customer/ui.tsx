@@ -1,11 +1,18 @@
-import React from 'react';
-import { AlertCircle, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Utensils } from 'lucide-react';
 
 /**
- * Clean, single-elevation card following FitPlan Somalia's calm wellness system:
- * warm light neutral canvas (#F7F8F5), crisp white surface (#FFFFFF),
- * subtle hairline border (#E2E8F0), generous padding, zero thick left accents.
+ * FitPlan Premium UI Primitives
+ *
+ * Palette:
+ * - Deep Green: #123D2B
+ * - Primary Green: #16A36A
+ * - Warm White: #F5F4EF
+ * - Gold Accent: #E8B86D
+ * - Dark Text: #202A25
+ * - Light Background: #F8FAF8
  */
+
 export function WellnessCard({
   children,
   className = '',
@@ -18,145 +25,181 @@ export function WellnessCard({
   return (
     <section
       id={id}
-      className={`rounded-2xl bg-white border border-[#E2E8F0] p-5 sm:p-6 ${className}`}
+      className={`rounded-2xl bg-white border border-[#E4EAE6] shadow-[0_2px_10px_rgba(18,61,43,0.04)] p-5 sm:p-6 ${className}`}
     >
       {children}
     </section>
   );
 }
 
-/**
- * Minimal restrained progress bar with tabular label.
- */
 export function ProgressBar({
   percent,
   tone = 'green',
+  heightClass = 'h-2',
 }: {
   percent: number;
-  tone?: 'green' | 'navy' | 'amber' | 'red';
+  tone?: 'green' | 'amber' | 'red' | 'deep' | 'gold' | 'navy';
+  heightClass?: string;
 }) {
-  const safePct = Math.max(0, Math.min(100, Math.round(percent || 0)));
-  const fillClass =
+  const safe = Math.max(0, Math.min(100, Math.round(percent)));
+  const color =
     tone === 'red'
       ? 'bg-[#DC2626]'
       : tone === 'amber'
         ? 'bg-[#D97706]'
-        : tone === 'navy'
-          ? 'bg-[#0F2438]'
-          : 'bg-[#0F9D6E]';
+        : tone === 'gold'
+          ? 'bg-[#E8B86D]'
+          : tone === 'deep' || tone === 'navy'
+            ? 'bg-[#123D2B]'
+            : 'bg-[#16A36A]';
   return (
-    <div
-      className="w-full h-2 rounded-full bg-[#E8ECEA] overflow-hidden"
-      role="progressbar"
-      aria-valuenow={safePct}
-      aria-valuemin={0}
-      aria-valuemax={100}
-    >
+    <div className={`w-full ${heightClass} rounded-full bg-[#EDF2EE] overflow-hidden`}>
       <div
-        className={`h-full rounded-full transition-all duration-300 ${fillClass}`}
-        style={{ width: `${safePct}%` }}
+        className={`h-full rounded-full transition-all duration-300 ${color}`}
+        style={{ width: `${safe}%` }}
       />
     </div>
   );
 }
 
-/**
- * Compact SVG progress ring for primary dashboard KPIs.
- */
 export function ProgressRing({
   percent,
-  size = 48,
-  stroke = 4.5,
-  color = '#0F9D6E',
+  size = 56,
+  strokeWidth = 5,
+  tone = 'green',
+  label,
 }: {
   percent: number;
   size?: number;
-  stroke?: number;
-  color?: string;
+  strokeWidth?: number;
+  tone?: 'green' | 'deep' | 'gold' | 'amber' | 'red';
+  label?: string;
 }) {
-  const safePct = Math.max(0, Math.min(100, Math.round(percent || 0)));
-  const radius = (size - stroke) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const offset = circumference - (safePct / 100) * circumference;
+  const safe = Math.max(0, Math.min(100, Math.round(percent)));
+  const r = (size - strokeWidth) / 2;
+  const c = 2 * Math.PI * r;
+  const offset = c - (safe / 100) * c;
+  const strokeColor =
+    tone === 'red'
+      ? '#DC2626'
+      : tone === 'amber'
+        ? '#D97706'
+        : tone === 'gold'
+          ? '#D49A45'
+          : tone === 'deep'
+            ? '#123D2B'
+            : '#16A36A';
 
   return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" className="shrink-0">
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={radius}
-        fill="none"
-        stroke="#E8ECEA"
-        strokeWidth={stroke}
-      />
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={radius}
-        fill="none"
-        stroke={color}
-        strokeWidth={stroke}
-        strokeLinecap="round"
-        strokeDasharray={circumference}
-        strokeDashoffset={offset}
-        transform={`rotate(-90 ${size / 2} ${size / 2})`}
-      />
-      <text
-        x="50%"
-        y="52%"
-        textAnchor="middle"
-        dominantBaseline="middle"
-        className="fill-[#0F2438] text-[11px] font-bold"
-        style={{ fontVariantNumeric: 'tabular-nums' }}
-      >
-        {safePct}%
-      </text>
-    </svg>
+    <div
+      className="relative inline-flex items-center justify-center shrink-0"
+      style={{ width: size, height: size }}
+    >
+      <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="#EAF0EC"
+          strokeWidth={strokeWidth}
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={offset}
+          className="transition-all duration-500"
+        />
+      </svg>
+      <span className="absolute text-[11px] font-extrabold font-mono-tabular text-[#202A25]">
+        {label ?? `${safe}%`}
+      </span>
+    </div>
   );
 }
 
-/**
- * Semantic alert box (color always paired with icon and explicit text).
- * Red is used strictly for genuine missing required data or errors;
- * Amber is used for cautions/warnings; Green for confirmations.
- */
+export function FoodPhotoFrame({
+  src,
+  alt,
+  className = '',
+  imgClassName = '',
+}: {
+  src: string;
+  alt: string;
+  className?: string;
+  imgClassName?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  return (
+    <div
+      className={`relative overflow-hidden bg-[#F5F4EF] ${className}`}
+    >
+      {!failed && src ? (
+        <img
+          src={src}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className={`w-full h-full object-cover object-center ${imgClassName}`}
+        />
+      ) : (
+        <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#F5F4EF] to-[#E6EFE9] text-[#123D2B]/40">
+          <Utensils className="w-7 h-7" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SemanticBanner({
   tone,
   title,
   body,
   children,
 }: {
-  tone: 'red' | 'amber' | 'green';
+  tone: 'red' | 'amber' | 'green' | 'neutral';
   title: string;
   body?: string;
   children?: React.ReactNode;
 }) {
   const styles =
     tone === 'red'
-      ? {
-          wrap: 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]',
-          icon: <AlertCircle className="w-5 h-5 text-[#DC2626] shrink-0 mt-0.5" />,
-        }
+      ? 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
       : tone === 'amber'
-        ? {
-            wrap: 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]',
-            icon: <AlertTriangle className="w-5 h-5 text-[#D97706] shrink-0 mt-0.5" />,
-          }
-        : {
-            wrap: 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]',
-            icon: <CheckCircle2 className="w-5 h-5 text-[#0F9D6E] shrink-0 mt-0.5" />,
-          };
+        ? 'bg-[#FDF8EE] border-[#EED8A8] text-[#7C5315]'
+        : tone === 'green'
+          ? 'bg-[#EFFAF4] border-[#BCE6D1] text-[#123D2B]'
+          : 'bg-[#F5F4EF] border-[#E4EAE6] text-[#202A25]';
+
+  const Icon =
+    tone === 'red' ? AlertCircle : tone === 'amber' ? AlertTriangle : CheckCircle2;
+  const iconColor =
+    tone === 'red'
+      ? 'text-[#DC2626]'
+      : tone === 'amber'
+        ? 'text-[#C28629]'
+        : tone === 'green'
+          ? 'text-[#16A36A]'
+          : 'text-[#5C6B63]';
 
   return (
-    <div
-      role={tone === 'red' ? 'alert' : 'status'}
-      className={`rounded-2xl border p-4 sm:p-5 flex items-start gap-3 ${styles.wrap}`}
-    >
-      {styles.icon}
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <div className="text-sm font-bold leading-snug">{title}</div>
-        {body && <p className="text-xs sm:text-sm leading-relaxed opacity-90">{body}</p>}
-        {children}
+    <div className={`rounded-2xl border p-4 sm:p-5 ${styles}`} role={tone === 'red' ? 'alert' : 'status'}>
+      <div className="flex items-start gap-3">
+        <Icon className={`w-5 h-5 shrink-0 mt-0.5 ${iconColor}`} />
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="font-bold text-sm sm:text-base leading-snug">{title}</div>
+          {body && <p className="text-xs sm:text-sm leading-relaxed opacity-90">{body}</p>}
+          {children}
+        </div>
       </div>
     </div>
   );

@@ -3134,11 +3134,8 @@ function resolveSingleSelectedItem(
     };
 
     const breakdownLines = [
-      `${food.somaliName}: ${measureTxt}${food.unitHintSo ? ` · ${food.unitHintSo}` : ''}`,
+      `${food.somaliName}: ${calc.totalGrams}g${food.unitHintSo ? ` · ${food.unitHintSo}` : ''}`,
     ];
-    if (food.dataQualityStatus !== 'reference') {
-      breakdownLines.push(`Tayada xogta: ${DATA_QUALITY_LABELS_SO[food.dataQualityStatus]} — miisaanka karsan ee gudaha weli lama cabbirin.`);
-    }
 
     return {
       key: entry.key,
@@ -3213,13 +3210,11 @@ function resolveSingleSelectedItem(
     };
   });
 
-  const breakdownLines = ingredientRows.map((row) => `${row.name}: ${row.measureTxt}`);
-  if (calc.starterNote) {
-    breakdownLines.push(`Khamiirka Canjeerada: ${calc.starterNote}`);
-  }
-  breakdownLines.push(`Karinta & Saliidda: ${calc.cookingMethod} (${calc.addedOilGrams}g saliid la cabbiray)`);
-  if (calc.dataQualityStatus !== 'reference') {
-    breakdownLines.push(`Tayada xogta: ${DATA_QUALITY_LABELS_SO[calc.dataQualityStatus]} — miisaanka karsan weli lama cabbirin.`);
+  const breakdownLines = ingredientRows
+    .filter((row) => row.id !== 'ground_maize_raw')
+    .map((row) => `${row.name}: ${row.grams}g`);
+  if (calc.addedOilGrams > 0) {
+    breakdownLines.push(`Saliidda karinta: ${calc.addedOilGrams}g (Saliid Saytuun ama saliid caadi ah)`);
   }
 
   return {

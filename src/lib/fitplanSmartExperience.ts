@@ -199,11 +199,8 @@ function computeLockedMealEntryForTargetKcal(
     };
 
     const breakdownLines = [
-      `${food.somaliName}: ${measureTxt} — Qadarka qorshaha FitPlan`,
+      `${food.somaliName}: ${calc.totalGrams}g — Qadarka qorshaha FitPlan`,
     ];
-    if (food.dataQualityStatus !== 'reference') {
-      breakdownLines.push(`Tayada xogta: ${DATA_QUALITY_LABELS_SO[food.dataQualityStatus]} — miisaanka karsan ee gudaha weli lama cabbirin.`);
-    }
 
     return {
       key: `food:${food.id}`,
@@ -270,12 +267,11 @@ function computeLockedMealEntryForTargetKcal(
     };
   });
 
-  const breakdownLines = ingredientRows.map((row) => `${row.name}: ${row.measureTxt}`);
-  if (scaledCalc.starterNote) {
-    breakdownLines.push(`Khamiirka: ${scaledCalc.starterNote}`);
-  }
-  if (scaledCalc.dataQualityStatus !== 'reference') {
-    breakdownLines.push(`Tayada xogta: ${DATA_QUALITY_LABELS_SO[scaledCalc.dataQualityStatus]} — miisaanka karsan weli lama cabbirin.`);
+  const breakdownLines = ingredientRows
+    .filter((row) => row.id !== 'ground_maize_raw')
+    .map((row) => `${row.name}: ${row.grams}g`);
+  if (scaledCalc.addedOilGrams > 0) {
+    breakdownLines.push(`Saliidda karinta: ${scaledCalc.addedOilGrams}g (Saliid Saytuun ama saliid caadi ah)`);
   }
 
   return {

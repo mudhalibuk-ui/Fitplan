@@ -1,63 +1,87 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
-  AlertCircle,
-  Bell,
-  ChevronRight,
+  Activity,
+  ArrowRight,
+  CheckCircle2,
   Clock,
   Droplets,
   Dumbbell,
-  LifeBuoy,
-  Scale,
-  TrendingUp,
+  Flame,
+  HelpCircle,
+  Lock,
+  Moon,
+  Plus,
   Utensils,
 } from 'lucide-react';
-import type { SyncedCatalogPlanSnapshot } from '../../lib/fitplanDomain';
+import type { SyncedCatalogPlanSnapshot, SyncedMealEntry } from '../../lib/fitplanDomain';
 import type {
   AdaptedDailyWorkoutPlan,
   CustomerProgressSummary,
   DailyCheckinValidationResult,
   DashboardHeroContext,
   ExtendedDayTrackerEntry,
+  ReplaceableMealSlot,
   WeeklyProgressSummary,
 } from '../../lib/fitplanSmartExperience';
-import type { AppLanguage, CustomerNavTab, SavedUnlockedBook } from '../../lib/customerStore';
-import { ProgressBar, ProgressRing, SemanticBanner, WellnessCard } from './ui';
+import type {
+  AppLanguage,
+  CustomerNavTab,
+  SavedUnlockedBook,
+} from '../../lib/customerStore';
+import { deriveNutritionTargetsFromBook } from '../../lib/customerStore';
+import { resolveSomaliFoodImage, resolveWorkoutPreviewImage } from '../../lib/somaliFoodImages';
+import { FoodPhotoFrame, ProgressBar, ProgressRing, SemanticBanner, WellnessCard } from './ui';
 import { DashboardHeroBanner } from './DashboardHeroBanner';
 import { WeeklyProgressSection } from './WeeklyProgressSection';
+
+type DerivedNutritionTargets = ReturnType<typeof deriveNutritionTargetsFromBook>;
 
 interface DashboardViewProps {
   lang: AppLanguage;
   book: SavedUnlockedBook | null;
+  customerName?: string;
+  subscriptionLabel?: string;
+  subscriptionActive?: boolean;
   todayDayNum: number;
   todayDateIso: string;
   todayTracker: ExtendedDayTrackerEntry;
   snapshot: SyncedCatalogPlanSnapshot;
-  targets: {
-    targetCalories: number;
-    proteinGrams: number;
-    carbsGrams: number;
-    fatGrams: number;
-    waterTargetGlasses: number;
-    waterTargetMl: number;
-    totalDays: number;
-  };
+  targets: DerivedNutritionTargets;
   hero: DashboardHeroContext;
   weeklyProgress: WeeklyProgressSummary;
   onChangeWeekOffset: (nextOffset: number) => void;
   adaptedWorkout: AdaptedDailyWorkoutPlan;
+  workoutTitleSo?: string;
+  workoutTitleEn?: string;
+  workoutLocation?: string | null;
   validation: DailyCheckinValidationResult;
   progress: CustomerProgressSummary;
-  nextActivity: { labelSo: string; labelEn: string; time: string; tab: CustomerNavTab };
+  nextActivity: { labelSo: string; labelEn: string; time: string } | null;
   onNavigate: (tab: CustomerNavTab, sectionId?: string) => void;
+  onOpenMealSlot: (slot: ReplaceableMealSlot) => void;
   onQuickWaterAdd: () => void;
   onOpenSupport: () => void;
   onOpenClassicOnboarding: () => void;
   onExportPdf: () => void;
 }
 
+const MEAL_PREVIEW_SLOTS: Array<{
+  slot: ReplaceableMealSlot;
+  labelSo: string;
+  labelEn: string;
+  defaultTime: string;
+}> = [
+  { slot: 'breakfast', labelSo: 'Quraac', labelEn: 'Breakfast', defaultTime: '07:30 – 08:30 AM' },
+  { slot: 'lunch', labelSo: 'Qado', labelEn: 'Lunch', defaultTime: '01:00 – 02:00 PM' },
+  { slot: 'dinner', labelSo: 'Casho', labelEn: 'Dinner', defaultTime: '07:00 – 08:30 PM' },
+];
+
 export function DashboardView({
   lang,
   book,
+  customerName,
+  subscriptionLabel,
+  subscriptionActive = true,
   todayTracker,
   snapshot,
   targets,
@@ -65,344 +89,649 @@ export function DashboardView({
   weeklyProgress,
   onChangeWeekOffset,
   adaptedWorkout,
+  workoutTitleSo,
+  workoutTitleEn,
+  workoutLocation,
   validation,
-  progress,
-  nextActivity,
   onNavigate,
+  onOpenMealSlot,
   onQuickWaterAdd,
   onOpenSupport,
   onOpenClassicOnboarding,
   onExportPdf,
 }: DashboardViewProps) {
   const so = lang === 'so';
-  const noDataText = so ? 'Xog lama hayo' : 'No data recorded';
 
-  const plannedMealsCount = Math.max(
-    1,
-    snapshot.daySlots.filter((s) => !s.isEmpty).length || snapshot.frequency,
-  );
-  const completedMealsCount =
-    (todayTracker.breakfast ? 1 : 0) +
-    (todayTracker.lunch ? 1 : 0) +
-    (todayTracker.dinner ? 1 : 0) +
-    (todayTracker.snacks ? 1 : 0);
-  const remainingMealsCount = Math.max(0, plannedMealsCount - completedMealsCount);
-  const mealsPct = Math.min(100, Math.round((completedMealsCount / plannedMealsCount) * 100));
+  // Build real meal slot previews (Quraac, Qado, Casho) from existing snapshot
+  const mealPreviews = useMemo(() => {
+    return MEAL_PREVIEW_SLOTS.map((meta) => {
+      const ds = snapshot.daySlots?.find((s) => s.slotType === meta.slot);
+      const fallbackPool =
+        meta.slot === 'breakfast'
+          ? snapshot.pools.breakfast[0]
+          : meta.slot === 'lunch'
+            ? snapshot.pools.lunch[0]
+            : snapshot.pools.dinner[0];
+      const entry: SyncedMealEntry | null = ds?.items?.[0] || fallbackPool || null;
+      const doneKey = meta.slot === 'snack' ? 'snacks' : meta.slot;
+      const eaten = Boolean(todayTracker[doneKey]);
+      const consumedRecord = todayTracker.consumedMeals?.[meta.slot];
+      const img = resolveSomaliFoodImage(entry, meta.slot);
 
-  const waterGlasses = Math.max(0, Number(todayTracker.waterGlasses) || 0);
-  const waterDoneMl = waterGlasses * 250;
-  const waterRemainingMl = Math.max(0, targets.waterTargetMl - waterDoneMl);
-  const waterPct = Math.min(100, Math.round((waterDoneMl / Math.max(250, targets.waterTargetMl)) * 100));
+      return {
+        ...meta,
+        timeRange: ds?.timeRange || meta.defaultTime,
+        entry,
+        eaten,
+        consumedRecord,
+        img,
+      };
+    });
+  }, [snapshot, todayTracker]);
+
+  // Compute REAL daily consumed Calories, Protein, Carbs, and Fat from existing tracker + snapshot
+  const consumedSummary = useMemo(() => {
+    let kcal = 0;
+    let protein = 0;
+    let carbs = 0;
+    let fat = 0;
+
+    const slotsToCheck: ReplaceableMealSlot[] = ['breakfast', 'lunch', 'dinner', 'snack'];
+    for (const slot of slotsToCheck) {
+      const rec = todayTracker.consumedMeals?.[slot];
+      if (rec && rec.consumedGrams > 0) {
+        kcal += rec.consumedKcal || 0;
+        protein += rec.consumedProteinG || 0;
+        carbs += rec.consumedCarbsG || 0;
+        fat += rec.consumedFatG || 0;
+        continue;
+      }
+      const doneKey = slot === 'snack' ? 'snacks' : slot;
+      if (todayTracker[doneKey]) {
+        const ds = snapshot.daySlots?.find((s) => s.slotType === slot);
+        const entry =
+          ds?.items?.[0] ||
+          (slot === 'breakfast'
+            ? snapshot.pools.breakfast[0]
+            : slot === 'lunch'
+              ? snapshot.pools.lunch[0]
+              : slot === 'dinner'
+                ? snapshot.pools.dinner[0]
+                : snapshot.pools.snacks[0]);
+        if (entry) {
+          kcal += entry.kcalApprox || 0;
+          protein += entry.pGrams || 0;
+          carbs += entry.cGrams || 0;
+          fat += entry.fGrams || 0;
+        }
+      }
+    }
+
+    return {
+      kcal: Math.round(kcal),
+      protein: Math.round(protein),
+      carbs: Math.round(carbs),
+      fat: Math.round(fat),
+    };
+  }, [snapshot, todayTracker]);
+
+  const nutritionCards = [
+    {
+      id: 'calories',
+      labelSo: 'Kalooriyo',
+      labelEn: 'Daily Calories',
+      unit: 'kcal',
+      target: Math.max(1, Math.round(targets.targetCalories)),
+      consumed: consumedSummary.kcal,
+      tone: 'green' as const,
+      accentBg: 'bg-[#EFFAF4]',
+      accentText: 'text-[#123D2B]',
+    },
+    {
+      id: 'protein',
+      labelSo: 'Borotiin',
+      labelEn: 'Protein',
+      unit: 'g',
+      target: Math.max(1, Math.round(targets.proteinGrams)),
+      consumed: consumedSummary.protein,
+      tone: 'deep' as const,
+      accentBg: 'bg-[#F5F4EF]',
+      accentText: 'text-[#123D2B]',
+    },
+    {
+      id: 'carbs',
+      labelSo: 'Karbohaydrayt',
+      labelEn: 'Carbohydrates',
+      unit: 'g',
+      target: Math.max(1, Math.round(targets.carbsGrams)),
+      consumed: consumedSummary.carbs,
+      tone: 'gold' as const,
+      accentBg: 'bg-[#FDF8EE]',
+      accentText: 'text-[#7C5315]',
+    },
+    {
+      id: 'fat',
+      labelSo: 'Dufan',
+      labelEn: 'Fat',
+      unit: 'g',
+      target: Math.max(1, Math.round(targets.fatGrams)),
+      consumed: consumedSummary.fat,
+      tone: 'green' as const,
+      accentBg: 'bg-[#EFFAF4]',
+      accentText: 'text-[#123D2B]',
+    },
+  ];
+
+  // Daily habits real values
+  const mealsDoneCount = [todayTracker.breakfast, todayTracker.lunch, todayTracker.dinner].filter(
+    Boolean,
+  ).length;
+  const waterGlasses = todayTracker.waterGlasses || 0;
+  const waterMl = waterGlasses * 250;
+  const waterPct =
+    targets.waterTargetGlasses > 0
+      ? Math.min(100, Math.round((waterGlasses / targets.waterTargetGlasses) * 100))
+      : 0;
+  const sleepHours = todayTracker.dailyCheckin?.sleepHours ?? todayTracker.sleepHours ?? 0;
+  const sleepPct = sleepHours > 0 ? Math.min(100, Math.round((sleepHours / 8) * 100)) : 0;
 
   const workoutStatus =
     todayTracker.workoutLog?.status ||
     todayTracker.dailyCheckin?.workoutStatus ||
     (todayTracker.workout ? 'completed' : 'pending');
-  const workoutDone = workoutStatus === 'completed';
-
-  const recoveryRaw = todayTracker.dailyCheckin?.recoveryStatus || null;
-  const recoveryText =
-    recoveryRaw === 'good'
-      ? so ? 'Wanaagsan' : 'Good'
-      : recoveryRaw === 'moderate'
-        ? so ? 'Dhexdhexaad' : 'Moderate'
-        : recoveryRaw === 'poor'
-          ? so ? 'Hooseysa — nasasho mudan' : 'Low — rest advised'
-          : noDataText;
-
-  const sleepHours = Number(todayTracker.dailyCheckin?.sleepHours ?? todayTracker.sleepHours ?? 0);
-  const recentRows = progress.historyRows.slice(0, 4);
+  const workoutCompleted = workoutStatus === 'completed';
+  const workoutSkipped = workoutStatus === 'skipped';
+  const workoutRest =
+    workoutStatus === 'rest_day' || adaptedWorkout.adaptationMode === 'recovery_day';
+  const workoutPreviewImg = resolveWorkoutPreviewImage(workoutLocation, workoutRest);
+  const activityPct = Math.round(
+    (validation.completedCount / Math.max(1, validation.requiredCount)) * 100,
+  );
 
   return (
-    <div className="space-y-6">
-      {/* 2. DYNAMIC FITPLAN HERO BANNER */}
+    <div className="space-y-6 sm:space-y-7">
+      {/* A. WELCOME SECTION (Customer name, Somali greeting, date, avatar, subscription status) */}
       <DashboardHeroBanner
         lang={lang}
         hero={hero}
+        customerName={customerName}
+        subscriptionLabel={subscriptionLabel}
+        subscriptionActive={subscriptionActive}
         onNavigate={onNavigate}
         onExportPdf={onExportPdf}
       />
 
-      {/* High-visibility compact jump alert when required check-in fields are incomplete */}
+      {/* Red Missing-Information Warning (auto-clears when required daily check-in fields are filled) */}
       {validation.showRedWarning && (
-        <div
-          role="alert"
-          className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        <SemanticBanner
+          tone="red"
+          title={so ? validation.headlineSo : validation.headlineEn}
+          body={so ? validation.bodySo : validation.bodyEn}
         >
-          <div className="flex items-start gap-2.5 min-w-0">
-            <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
-            <div className="text-xs sm:text-sm text-[#7F1D1D]">
-              <strong className="font-extrabold">
-                {so ? validation.headlineSo : validation.headlineEn}
-              </strong>{' '}
-              <span className="text-[#991B1B]">
-                — {so
-                  ? `${validation.missingRequiredFields.length} xog oo waajib ah ayaa maanta kaa dhiman.`
-                  : `${validation.missingRequiredFields.length} required daily fields are still missing.`}
-              </span>
+          <ul className="mt-2 space-y-1 text-xs sm:text-sm list-none">
+            {validation.missingRequiredFields.slice(0, 4).map((m) => (
+              <li key={m.fieldKey} className="font-medium">
+                · {so ? m.messageSo : m.messageEn}
+              </li>
+            ))}
+          </ul>
+          <div className="pt-3 flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={() =>
+                onNavigate('maanta', validation.missingRequiredFields[0]?.sectionId)
+              }
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs sm:text-sm font-bold transition whitespace-nowrap"
+            >
+              {so ? 'Buuxi Xogta Maanta' : 'Complete Today’s Check-In'}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSupport}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-[#FCA5A5] text-[#991B1B] hover:bg-[#FEF2F2] text-xs sm:text-sm font-bold transition whitespace-nowrap"
+            >
+              {so ? 'La xiriir FitPlan' : 'Contact FitPlan'}
+            </button>
+          </div>
+        </SemanticBanner>
+      )}
+
+      {/* Unlinked Profile Banner (Preserves onboarding & pricing access without blocking app) */}
+      {!book && (
+        <WellnessCard className="bg-[#F5F4EF] border-[#E4EAE6] p-4">
+          <div className="flex flex-col gap-3">
+            <div className="space-y-1">
+              <div className="text-sm font-bold text-[#123D2B]">
+                {so ? 'Xisaabtaada weli lama xirin qorshe shakhsi ah' : 'No personal plan linked yet'}
+              </div>
+              <p className="text-xs text-[#5C6B63]">
+                {so
+                  ? 'Buuxi su’aalaha onboarding-ka si FitPlan kuugu sameeyo qorshahaaga gaarka ah ($5 · $10 · $15).'
+                  : 'Complete onboarding to unlock your personalized plan and QR Pass ($5 · $10 · $15).'}
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={onOpenClassicOnboarding}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#123D2B] hover:bg-[#0D2E20] text-white text-xs sm:text-sm font-bold whitespace-nowrap transition"
+            >
+              {so ? 'Bilow Onboarding' : 'Start Onboarding'}
+            </button>
+          </div>
+        </WellnessCard>
+      )}
+
+      {/* B. DAILY NUTRITION SUMMARY — 4 Attractive Macro Cards (Target / Consumed / Remaining) */}
+      <section aria-label={so ? 'Soo koobidda nafaqada maanta' : 'Daily Nutrition Summary'} className="space-y-3.5">
+        <div className="flex items-end justify-between gap-3">
+          <div>
+            <h2 className="text-xs font-extrabold tracking-[0.14em] uppercase text-[#16A36A]">
+              {so ? 'NAFAQADA MAANTA' : 'DAILY NUTRITION SUMMARY'}
+            </h2>
+            <p className="text-base sm:text-lg font-extrabold text-[#123D2B] mt-0.5">
+              {so ? 'Kalooriyo & Nafaqada Maalinlaha ah' : 'Calories & Macronutrients'}
+            </p>
           </div>
           <button
             type="button"
-            onClick={() =>
-              onNavigate('maanta', validation.missingRequiredFields[0]?.sectionId)
-            }
-            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold whitespace-nowrap self-start sm:self-auto transition"
+            onClick={() => onNavigate('cuntada')}
+            className="text-xs font-bold text-[#16A36A] hover:text-[#123D2B] inline-flex items-center gap-1 whitespace-nowrap"
           >
-            {so ? 'Dhammaystir Maanta →' : 'Complete Today →'}
+            <span>{so ? 'Eeg Cuntada' : 'Open Meal Plan'}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
-      )}
 
-      {/* 3. TODAY'S NUTRITION AND WORKOUT SUMMARY */}
-      <section aria-label={so ? 'Soo koobidda cuntada iyo jimicsiga maanta' : 'Today’s Nutrition and Workout Summary'} className="space-y-4">
-        {/* Compact Daily Target Strip */}
-        <WellnessCard className="py-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 gap-3">
+          {nutritionCards.map((card) => {
+            const pct = Math.min(100, Math.round((card.consumed / card.target) * 100));
+            const remaining = Math.max(0, card.target - card.consumed);
+            return (
+              <WellnessCard key={card.id} className="flex flex-col justify-between gap-3 p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B63] truncate">
+                      {so ? card.labelSo : card.labelEn}
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1 font-mono-tabular">
+                      <span className="text-xl font-extrabold text-[#123D2B]">
+                        {card.consumed}
+                      </span>
+                      <span className="text-[10px] font-semibold text-[#5C6B63] truncate">
+                        / {card.target}
+                      </span>
+                    </div>
+                  </div>
+                  <ProgressRing percent={pct} size={44} strokeWidth={4.5} tone={card.tone} />
+                </div>
+
+                <div className="space-y-2">
+                  <ProgressBar percent={pct} tone={card.tone} heightClass="h-1.5" />
+                  <div className="grid grid-cols-2 gap-1.5 text-[10px] font-mono-tabular">
+                    <div className="rounded-lg bg-[#F8FAF8] px-2 py-1.5 min-w-0">
+                      <div className="text-[#5C6B63] truncate">{so ? 'Yoolka' : 'Target'}</div>
+                      <div className="font-bold text-[#202A25] truncate">
+                        {card.target} {card.unit}
+                      </div>
+                    </div>
+                    <div className={`rounded-lg ${card.accentBg} px-2 py-1.5 min-w-0`}>
+                      <div className="text-[#5C6B63] truncate">{so ? 'Hadhay' : 'Left'}</div>
+                      <div className={`font-bold ${card.accentText} truncate`}>
+                        {remaining} {card.unit}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </WellnessCard>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* E. TODAY'S MEALS PREVIEW — 3 Visually Distinct Meal Cards (Quraac, Qado, Casho) */}
+      <section aria-label={so ? 'Cuntooyinka Maanta' : 'Today’s Meals'} className="space-y-3.5">
+        <div className="flex items-end justify-between gap-3">
+          <div>
+            <h2 className="text-xs font-extrabold tracking-[0.14em] uppercase text-[#16A36A]">
+              {so ? 'CUNTOOYINKA MAANTA' : 'TODAY’S MEALS'}
+            </h2>
+            <p className="text-base sm:text-lg font-extrabold text-[#123D2B] mt-0.5">
+              {so ? 'Quraac, Qado iyo Casho' : 'Breakfast, Lunch & Dinner'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('cuntada')}
+            className="text-xs font-bold text-[#16A36A] hover:text-[#123D2B] inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            <span>{so ? 'Dhammaan Cuntooyinka' : 'Full Meal Menu'}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3.5">
+          {mealPreviews.map(({ slot, labelSo, labelEn, timeRange, entry, eaten, img }) => (
+            <article
+              key={slot}
+              className="rounded-2xl bg-white border border-[#E4EAE6] shadow-[0_2px_12px_rgba(18,61,43,0.05)] overflow-hidden flex flex-col group transition hover:border-[#16A36A]/45"
+            >
+              {/* Authentic Somali Meal Photo */}
+              <div className="relative aspect-[16/10] w-full overflow-hidden">
+                <FoodPhotoFrame
+                  src={img.src}
+                  alt={so ? img.altSo : img.altEn}
+                  className="w-full h-full"
+                  imgClassName="transition-transform duration-500 group-hover:scale-[1.03]"
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-gradient-to-t from-[#123D2B]/75 via-transparent to-transparent"
+                />
+                <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2 text-white">
+                  <div>
+                    <div className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-[#E8B86D]">
+                      {so ? labelSo : labelEn}
+                    </div>
+                    <div className="text-[11px] text-white/90 font-mono-tabular">{timeRange}</div>
+                  </div>
+                  {eaten && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-[#16A36A] text-white px-2.5 py-1 rounded-lg">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{so ? 'La cunay' : 'Done'}</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Card Body */}
+              <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <h3 className="text-base font-extrabold text-[#123D2B] leading-snug line-clamp-2">
+                    {entry ? entry.title : so ? 'Cunto dooro' : 'Choose a meal'}
+                  </h3>
+                  {entry ? (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-tabular text-[#5C6B63]">
+                      <span className="font-bold text-[#202A25]">{entry.totalGrams} g</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1 font-bold text-[#16A36A]">
+                        <Flame className="w-3.5 h-3.5" />
+                        {entry.kcalApprox} kcal
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#5C6B63]">
+                      {so
+                        ? 'Taabo si aad uga doorato liiska cuntooyinka Soomaaliga.'
+                        : 'Tap to choose from the Somali food catalog.'}
+                    </p>
+                  )}
+                </div>
+
+                {entry && (
+                  <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#F8FAF8] border border-[#EDF2EE] p-2 text-center font-mono-tabular text-[11px]">
+                    <div>
+                      <div className="text-[#5C6B63]">{so ? 'Borotiin' : 'Protein'}</div>
+                      <div className="font-bold text-[#123D2B]">{entry.pGrams}g</div>
+                    </div>
+                    <div>
+                      <div className="text-[#5C6B63]">{so ? 'Karb' : 'Carbs'}</div>
+                      <div className="font-bold text-[#123D2B]">{entry.cGrams}g</div>
+                    </div>
+                    <div>
+                      <div className="text-[#5C6B63]">{so ? 'Dufan' : 'Fat'}</div>
+                      <div className="font-bold text-[#123D2B]">{entry.fGrams}g</div>
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onOpenMealSlot(slot)}
+                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[#F5F4EF] hover:bg-[#123D2B] text-[#123D2B] hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+                >
+                  <span>
+                    {entry
+                      ? so
+                        ? `Fur ${labelSo}`
+                        : `Open ${labelEn}`
+                      : so
+                        ? `Dooro ${labelSo}`
+                        : `Choose ${labelEn}`}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* C & D. DAILY HABITS + TODAY'S STATIC WORKOUT (Stacked Mobile Cards) */}
+      <div className="space-y-5">
+        {/* C. Daily Habits (Water, Sleep, Daily Activity, Meal Completion) */}
+        <WellnessCard className="space-y-4 p-4">
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <div className="text-xs text-[#64748B]">
-                {so ? 'Bartilmaameedka Kalooriga' : 'Daily Calorie Target'}
-              </div>
-              <div className="text-lg sm:text-xl font-bold text-[#0F2438] font-mono-tabular mt-0.5">
-                {targets.targetCalories} kcal
-              </div>
+              <h2 className="text-[11px] font-extrabold tracking-[0.12em] uppercase text-[#16A36A]">
+                {so ? 'CAADOOYINKA MAANTA' : 'DAILY HABITS'}
+              </h2>
+              <p className="text-sm font-extrabold text-[#123D2B] mt-0.5">
+                {so ? 'Biyo, Hurdo & Cunto' : 'Hydration, Sleep & Meals'}
+              </p>
             </div>
-            <div>
-              <div className="text-xs text-[#64748B]">
-                {so ? 'Bartilmaameedka Borotiinka' : 'Daily Protein Target'}
+            <button
+              type="button"
+              onClick={() => onNavigate('maanta')}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F5F4EF] hover:bg-[#EAE8DF] text-[#123D2B] text-xs font-bold whitespace-nowrap transition"
+            >
+              {so ? 'Cusboonaysii' : 'Log Today'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            {/* Water */}
+            <div className="rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] p-3 flex flex-col justify-between gap-2.5 min-w-0">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#123D2B] min-w-0">
+                  <Droplets className="w-3.5 h-3.5 text-[#16A36A] shrink-0" />
+                  <span className="truncate">{so ? 'Biyo' : 'Water'}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onQuickWaterAdd}
+                  className="min-h-[28px] px-2 py-0.5 rounded-lg bg-[#16A36A] hover:bg-[#128A59] text-white text-[10px] font-bold inline-flex items-center gap-0.5 shrink-0 transition"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>250ml</span>
+                </button>
               </div>
-              <div className="text-lg sm:text-xl font-bold text-[#0F2438] font-mono-tabular mt-0.5">
-                {targets.proteinGrams} g
+              <div className="font-mono-tabular">
+                <div className="text-lg font-extrabold text-[#123D2B] leading-tight">
+                  {(waterMl / 1000).toFixed(2)} L
+                </div>
+                <div className="text-[10px] text-[#5C6B63] truncate">
+                  / {(targets.waterTargetMl / 1000).toFixed(1)} L · {waterGlasses} {so ? 'koob' : 'cups'}
+                </div>
               </div>
+              <ProgressBar percent={waterPct} tone="green" heightClass="h-1.5" />
             </div>
-            <div>
-              <div className="text-xs text-[#64748B]">{so ? 'Hurdada Maanta' : 'Sleep Logged'}</div>
-              <div className="text-lg sm:text-xl font-bold text-[#0F2438] font-mono-tabular mt-0.5">
-                {sleepHours > 0 ? `${sleepHours} h` : noDataText}
+
+            {/* Sleep */}
+            <div className="rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] p-3 flex flex-col justify-between gap-2.5 min-w-0">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#123D2B] min-w-0">
+                  <Moon className="w-3.5 h-3.5 text-[#123D2B] shrink-0" />
+                  <span className="truncate">{so ? 'Hurdo' : 'Sleep'}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('maanta', 'checkin-section-sleep')}
+                  className="text-[10px] font-bold text-[#16A36A] hover:underline shrink-0"
+                >
+                  {so ? 'Geli' : 'Edit'}
+                </button>
               </div>
+              <div className="font-mono-tabular">
+                <div className="text-lg font-extrabold text-[#123D2B] leading-tight">
+                  {sleepHours > 0 ? `${sleepHours} h` : '—'}
+                </div>
+                <div className="text-[10px] text-[#5C6B63] truncate">
+                  {sleepHours > 0
+                    ? so
+                      ? '/ 8 saac yool'
+                      : '/ 8 hrs goal'
+                    : so
+                      ? 'Weli lama gelin'
+                      : 'Not logged'}
+                </div>
+              </div>
+              <ProgressBar percent={sleepPct} tone="deep" heightClass="h-1.5" />
             </div>
-            <div>
-              <div className="text-xs text-[#64748B]">{so ? 'Soo Kabashada' : 'Recovery'}</div>
-              <div className="text-base sm:text-lg font-bold text-[#0F2438] mt-0.5 truncate">
-                {recoveryText}
+
+            {/* Meal Completion */}
+            <div className="rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] p-3 flex flex-col justify-between gap-2.5 min-w-0">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#123D2B] min-w-0">
+                  <Utensils className="w-3.5 h-3.5 text-[#16A36A] shrink-0" />
+                  <span className="truncate">{so ? 'Cuntada' : 'Meals'}</span>
+                </div>
+                <span className="text-[11px] font-bold font-mono-tabular text-[#16A36A] shrink-0">
+                  {mealsDoneCount}/3
+                </span>
               </div>
+              <div className="text-[11px] text-[#5C6B63] leading-snug">
+                {mealsDoneCount === 3
+                  ? so
+                    ? '3-da waqti waa la dhammeeyey.'
+                    : 'All 3 meals done.'
+                  : so
+                    ? `${3 - mealsDoneCount} waqti ayaa haray.`
+                    : `${3 - mealsDoneCount} meal(s) left.`}
+              </div>
+              <ProgressBar percent={(mealsDoneCount / 3) * 100} tone="green" heightClass="h-1.5" />
+            </div>
+
+            {/* Daily Activity / Check-in Progress */}
+            <div className="rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] p-3 flex flex-col justify-between gap-2.5 min-w-0">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#123D2B] min-w-0">
+                  <Activity className="w-3.5 h-3.5 text-[#D49A45] shrink-0" />
+                  <span className="truncate">{so ? 'Xogta Maanta' : 'Activity'}</span>
+                </div>
+                <span className="text-[11px] font-bold font-mono-tabular text-[#123D2B] shrink-0">
+                  {validation.completedCount}/{validation.requiredCount}
+                </span>
+              </div>
+              <div className="text-[11px] text-[#5C6B63] leading-snug">
+                {validation.isComplete
+                  ? so
+                    ? 'Xogta maanta way dhammaystiran tahay.'
+                    : 'Daily check-in complete.'
+                  : so
+                    ? 'Buuxi xogta dhiman maanta.'
+                    : 'Complete daily check-in.'}
+              </div>
+              <ProgressBar percent={activityPct} tone="gold" heightClass="h-1.5" />
             </div>
           </div>
         </WellnessCard>
 
-        {/* Four Daily Summary Cards: Cuntada, Biyaha, Jimicsiga, Miisaanka */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Cuntada */}
-          <WellnessCard className="flex flex-col justify-between gap-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-sm font-bold text-[#0F2438]">
-                  <Utensils className="w-4 h-4 text-[#0F9D6E]" />
-                  <span>{so ? 'Cuntada Maanta' : 'Today’s Meals'}</span>
-                </div>
-                <div className="text-2xl font-extrabold text-[#0F2438] font-mono-tabular">
-                  {completedMealsCount} / {plannedMealsCount}
-                </div>
-                <div className="text-xs text-[#64748B]">
-                  {so
-                    ? `La qorsheeyey: ${plannedMealsCount} · Dhammaystay: ${completedMealsCount} · Haray: ${remainingMealsCount}`
-                    : `Planned: ${plannedMealsCount} · Completed: ${completedMealsCount} · Remaining: ${remainingMealsCount}`}
-                </div>
-              </div>
-              <ProgressRing percent={mealsPct} color="#0F9D6E" />
-            </div>
-            <div className="space-y-3">
-              <ProgressBar percent={mealsPct} tone="green" />
-              <div className="flex items-center justify-between gap-2 text-xs text-[#475569]">
-                <span className="font-mono-tabular">
-                  {Math.round(snapshot.dailyTotals.kcal)} kcal · {snapshot.dailyTotals.proteinG}g P
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('cuntada')}
-                  className="min-h-[40px] px-3 py-1.5 rounded-lg text-[#0F9D6E] hover:bg-[#ECFDF5] font-bold transition whitespace-nowrap"
-                >
-                  {so ? 'Beddel / Arag Cuntada →' : 'View / Swap Meals →'}
-                </button>
-              </div>
-            </div>
-          </WellnessCard>
-
-          {/* Biyaha */}
-          <WellnessCard className="flex flex-col justify-between gap-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-sm font-bold text-[#0F2438]">
-                  <Droplets className="w-4 h-4 text-[#0284C7]" />
-                  <span>{so ? 'Biyaha Maanta' : 'Today’s Water'}</span>
-                </div>
-                <div className="text-2xl font-extrabold text-[#0F2438] font-mono-tabular">
-                  {(waterDoneMl / 1000).toFixed(2)} L
-                  <span className="text-sm font-medium text-[#64748B]">
-                    {' '}/ {(targets.waterTargetMl / 1000).toFixed(1)} L
-                  </span>
-                </div>
-                <div className="text-xs text-[#64748B]">
-                  {waterRemainingMl > 0
+        {/* D. Today's Static Prescribed Workout Card */}
+        <WellnessCard className="p-0 overflow-hidden flex flex-col">
+          <div className="relative h-44 w-full overflow-hidden bg-[#123D2B]">
+            <img
+              src={workoutPreviewImg}
+              alt={so ? workoutTitleSo || 'Jimicsiga Maanta' : workoutTitleEn || 'Today’s Workout'}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover object-center"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-t from-[#123D2B]/90 via-[#123D2B]/40 to-transparent"
+            />
+            <div className="absolute top-3.5 left-4 right-4 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#F5E1B9] bg-[#123D2B]/80 border border-[#E8B86D]/40 px-2.5 py-1 rounded-lg backdrop-blur-xs">
+                <Lock className="w-3 h-3 text-[#E8B86D]" />
+                <span>{so ? 'Jadwal Go’an (FitPlan)' : 'Fixed Schedule'}</span>
+              </span>
+              <span
+                className={`text-[11px] font-bold px-2.5 py-1 rounded-lg ${
+                  workoutCompleted
+                    ? 'bg-[#16A36A] text-white'
+                    : workoutSkipped
+                      ? 'bg-[#D97706] text-white'
+                      : 'bg-white/90 text-[#123D2B]'
+                }`}
+              >
+                {workoutCompleted
+                  ? so
+                    ? 'La dhammeeyey'
+                    : 'Completed'
+                  : workoutSkipped
                     ? so
-                      ? `Kuu haray: ${(waterRemainingMl / 1000).toFixed(2)} L (${waterGlasses}/${targets.waterTargetGlasses} koob)`
-                      : `Remaining: ${(waterRemainingMl / 1000).toFixed(2)} L (${waterGlasses}/${targets.waterTargetGlasses} cups)`
-                    : so
-                      ? 'Bartilmaameedka biyaha maanta waad gaartay!'
-                      : 'Today’s water target reached!'}
-                </div>
-              </div>
-              <ProgressRing percent={waterPct} color="#0284C7" />
+                      ? 'La dhaafay'
+                      : 'Skipped'
+                    : workoutRest
+                      ? so
+                        ? 'Nasasho'
+                        : 'Recovery'
+                      : so
+                        ? 'Diyaar'
+                        : 'Scheduled'}
+              </span>
             </div>
-            <div className="space-y-3">
-              <ProgressBar percent={waterPct} tone={waterPct >= 100 ? 'green' : 'navy'} />
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={onQuickWaterAdd}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F2438] hover:bg-[#1A3752] text-white text-xs font-bold transition whitespace-nowrap"
-                >
-                  {so ? '+ Ku dar 1 Koob (250ml)' : '+ Add 1 Cup (250ml)'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('maanta', 'checkin-section-water')}
-                  className="min-h-[40px] px-3 py-1.5 rounded-lg text-[#475569] hover:text-[#0F2438] text-xs font-semibold whitespace-nowrap"
-                >
-                  {so ? 'Faahfaahin →' : 'Details →'}
-                </button>
+            <div className="absolute bottom-3.5 left-4 right-4 text-white">
+              <div className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-[#E8B86D]">
+                {so ? 'JIMICSIGA MAANTA' : 'TODAY’S WORKOUT'}
               </div>
+              <h3 className="text-lg font-extrabold leading-tight mt-0.5">
+                {so
+                  ? workoutTitleSo || adaptedWorkout.intensityLabelSo
+                  : workoutTitleEn || adaptedWorkout.intensityLabelEn}
+              </h3>
             </div>
-          </WellnessCard>
+          </div>
 
-          {/* Jimicsiga */}
-          <WellnessCard className="flex flex-col justify-between gap-4">
+          <div className="p-5 flex-1 flex flex-col justify-between gap-4">
             <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm font-bold text-[#0F2438]">
-                  <Dumbbell className="w-4 h-4 text-[#0F9D6E]" />
-                  <span>{so ? 'Jimicsiga Maanta' : 'Today’s Workout'}</span>
-                </div>
-                <span className="text-xs font-semibold text-[#475569]">
-                  {workoutDone
-                    ? so ? 'La dhammeeyey' : 'Completed'
-                    : workoutStatus === 'skipped'
-                      ? so ? 'La dhaafay' : 'Skipped'
-                      : so ? 'Weli dhiman' : 'Planned'}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono-tabular text-[#5C6B63]">
+                <span className="inline-flex items-center gap-1.5 font-bold text-[#123D2B]">
+                  <Clock className="w-3.5 h-3.5 text-[#16A36A]" />
+                  {adaptedWorkout.adjustedDurationMin} {so ? 'daqiiqo' : 'min'}
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-bold text-[#123D2B]">
+                  <Dumbbell className="w-3.5 h-3.5 text-[#16A36A]" />
+                  {adaptedWorkout.exercises.length} {so ? 'jimicsi' : 'exercises'}
                 </span>
               </div>
-              <div className="text-lg font-bold text-[#0F2438]">
-                {so ? adaptedWorkout.intensityLabelSo : adaptedWorkout.intensityLabelEn}
-              </div>
-              <p className="text-xs text-[#475569] leading-relaxed">
+              <p className="text-xs text-[#5C6B63] leading-relaxed">
                 {so ? adaptedWorkout.explanationSo : adaptedWorkout.explanationEn}
               </p>
             </div>
-            <div className="pt-2 border-t border-[#E8ECEA] flex items-center justify-between gap-2 text-xs">
-              <span className="text-[#64748B] font-mono-tabular">
-                {adaptedWorkout.adjustedDurationMin} {so ? 'daqiiqo' : 'min'} · {so ? 'Soo kabasho:' : 'Recovery:'} {recoveryText}
-              </span>
-              <button
-                type="button"
-                onClick={() => onNavigate('jimicsiga')}
-                className="min-h-[40px] px-3 py-1.5 rounded-lg text-[#0F9D6E] hover:bg-[#ECFDF5] font-bold whitespace-nowrap"
-              >
-                {workoutDone
-                  ? so ? 'Eeg Xogta →' : 'View Log →'
-                  : so ? 'Bilow Jimicsiga →' : 'Start Workout →'}
-              </button>
-            </div>
-          </WellnessCard>
 
-          {/* Miisaanka */}
-          <WellnessCard className="flex flex-col justify-between gap-4">
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-sm font-bold text-[#0F2438]">
-                <Scale className="w-4 h-4 text-[#0F2438]" />
-                <span>{so ? 'Miisaanka' : 'Weight'}</span>
-              </div>
-              {progress.currentWeightKg !== null ? (
-                <>
-                  <div className="flex items-baseline gap-3">
-                    <span className="text-2xl font-extrabold text-[#0F2438] font-mono-tabular">
-                      {progress.currentWeightKg} kg
-                    </span>
-                    {progress.weightChangeKg !== null && (
-                      <span className="text-xs font-bold text-[#0F9D6E] font-mono-tabular">
-                        {progress.weightChangeKg > 0 ? `+${progress.weightChangeKg}` : progress.weightChangeKg} kg
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-[#64748B] font-mono-tabular">
-                    {so ? 'Bilowga:' : 'Start:'} {progress.startingWeightKg ?? '—'} kg
-                    {progress.targetWeightKg ? ` · ${so ? 'Yoolka:' : 'Target:'} ${progress.targetWeightKg} kg` : ''}
-                  </div>
-                </>
-              ) : (
-                <p className="text-xs sm:text-sm text-[#64748B] leading-relaxed">
-                  {so
-                    ? 'Xog lama hayo — miisaankaagu ma aha mid maalin walba khasab ah, waad geli kartaa marka aad diyaar tahay.'
-                    : 'No weight recorded yet — daily weigh-ins are optional whenever convenient.'}
-                </p>
-              )}
-            </div>
-            <div className="pt-2 border-t border-[#E8ECEA] flex items-center justify-between gap-2 text-xs">
-              <span className="text-[#64748B]">
-                {progress.loggedDaysCount > 0
+            <button
+              type="button"
+              onClick={() => onNavigate('jimicsiga')}
+              className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#123D2B] hover:bg-[#0D2E20] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition"
+            >
+              <span>
+                {workoutCompleted
                   ? so
-                    ? `${progress.loggedDaysCount} maalmood oo la kaydiyey`
-                    : `${progress.loggedDaysCount} days recorded`
-                  : noDataText}
+                    ? 'Eeg Faahfaahinta Jimicsiga'
+                    : 'View Completed Workout'
+                  : so
+                    ? 'Bilow Jimicsiga Maanta'
+                    : 'Open Today’s Workout'}
               </span>
-              <button
-                type="button"
-                onClick={() => onNavigate('horumarkayga')}
-                className="min-h-[40px] px-3 py-1.5 rounded-lg text-[#0F9D6E] hover:bg-[#ECFDF5] font-bold whitespace-nowrap"
-              >
-                {so ? 'Arag Horumarka →' : 'View Progress →'}
-              </button>
-            </div>
-          </WellnessCard>
-        </div>
-      </section>
-
-      {/* 4. DAILY REMINDERS AND NEXT SCHEDULED ACTIVITY */}
-      <WellnessCard className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5 min-w-0">
-          <div className="w-11 h-11 rounded-xl bg-[#ECFDF5] text-[#0F9D6E] flex items-center justify-center shrink-0">
-            <Clock className="w-5 h-5" />
+              <ArrowRight className="w-4 h-4 text-[#E8B86D]" />
+            </button>
           </div>
-          <div className="min-w-0">
-            <div className="text-xs font-medium text-[#64748B]">
-              {so ? 'Hawlaha xiga & Xusuusinta maanta' : 'Daily reminders & next scheduled activity'} ·{' '}
-              <span className="font-mono-tabular font-semibold text-[#0F2438]">{nextActivity.time}</span>
-            </div>
-            <div className="text-base font-bold text-[#0F2438] mt-0.5 truncate">
-              {so ? nextActivity.labelSo : nextActivity.labelEn}
-            </div>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate('profile', 'reminders-section')}
-            className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#E2E8F0] text-[#0F2438] hover:bg-[#F7F8F5] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Bell className="w-4 h-4 text-[#475569]" />
-            <span>{so ? 'Xusuusinta' : 'Reminders'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate(nextActivity.tab)}
-            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F2438] text-white hover:bg-[#19354F] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <span>{so ? 'Hadda arag' : 'View now'}</span>
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-      </WellnessCard>
+        </WellnessCard>
+      </div>
 
-      {/* 5. WEEKLY PROGRESS (HORUMARKA TODDOBAADKA) */}
+      {/* Weekly Progress Overview (Preserves existing Mon–Sun real-data strip & chart) */}
       <WeeklyProgressSection
         lang={lang}
         weekly={weeklyProgress}
@@ -410,147 +739,18 @@ export function DashboardView({
         onNavigate={onNavigate}
       />
 
-      {/* 6. IMPORTANT CHECK-IN WARNINGS & PROFILE LINKING */}
-      <div className="space-y-4">
-        {validation.showRedWarning && (
-          <SemanticBanner
-            tone="red"
-            title={so ? validation.headlineSo : validation.headlineEn}
-            body={so ? validation.bodySo : validation.bodyEn}
-          >
-            <ul className="mt-2 space-y-1 text-xs sm:text-sm">
-              {validation.missingRequiredFields.map((item) => (
-                <li key={item.fieldKey}>· {so ? item.messageSo : item.messageEn}</li>
-              ))}
-            </ul>
-            <div className="pt-3 flex flex-wrap gap-2.5">
-              <button
-                type="button"
-                onClick={() =>
-                  onNavigate('maanta', validation.missingRequiredFields[0]?.sectionId)
-                }
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs sm:text-sm font-bold transition whitespace-nowrap"
-              >
-                {so ? 'Dib ugu noqo foomka' : 'Return to check-in form'}
-              </button>
-              <button
-                type="button"
-                onClick={onOpenSupport}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-[#FCA5A5] text-[#991B1B] hover:bg-[#FEF2F2] text-xs sm:text-sm font-bold transition whitespace-nowrap"
-              >
-                {so ? 'La xiriir FitPlan' : 'Contact FitPlan'}
-              </button>
-            </div>
-          </SemanticBanner>
-        )}
-
-        {!book && (
-          <SemanticBanner
-            tone="amber"
-            title={so ? 'Xogtaada shakhsiga ah weli lama diiwaangelin' : 'Your personal profile is not linked yet'}
-            body={
-              so
-                ? 'FitPlan ma sameeyo tirooyin been abuur ah. Bilow qiimeynta 2-daqiiqo ah ama soo celi QR Pass-kaaga si aad u aragto miisaankaaga bilowga, tirada maalmaha qorshahaaga, iyo jadwalkaaga buuxa.'
-                : 'FitPlan never invents progress data. Complete your 2-minute setup or restore your QR Pass to sync your starting weight, plan duration, and full schedule.'
-            }
-          >
-            <div className="pt-2 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={onOpenClassicOnboarding}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F2438] text-white text-xs sm:text-sm font-bold whitespace-nowrap"
-              >
-                {so ? 'Bilow Qiimeynta / Soo Celi Pass' : 'Start Setup / Restore Pass'}
-              </button>
-            </div>
-          </SemanticBanner>
-        )}
-      </div>
-
-      {/* 7. RECENT ACTIVITY AND PROGRESS */}
-      <WellnessCard className="space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-bold text-[#0F2438]">
-            <TrendingUp className="w-4 h-4 text-[#0F9D6E]" />
-            <span>{so ? 'Dhaqdhaqaaqii & Horumarkii Ugu Dambeeyey' : 'Recent Activity & Progress'}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('horumarkayga')}
-            className="min-h-[38px] px-3 py-1 rounded-lg text-xs font-bold text-[#0F9D6E] hover:bg-[#ECFDF5] whitespace-nowrap"
-          >
-            {so ? 'Taariikhda Oo Dhan →' : 'Full History →'}
-          </button>
-        </div>
-
-        {recentRows.length > 0 ? (
-          <div className="divide-y divide-[#EEF2F0]">
-            {recentRows.map((row) => (
-              <div
-                key={`recent-${row.dayNum}-${row.dateIso}`}
-                className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-              >
-                <div>
-                  <span className="font-bold text-[#0F2438] font-mono-tabular">{row.dateIso}</span>
-                  <span className="text-[#64748B] ml-2">
-                    {so ? `Maalinta ${row.dayNum}aad` : `Day ${row.dayNum}`}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-3 text-[#475569] font-mono-tabular">
-                  <span>
-                    {so ? 'Cunto:' : 'Meals:'} {row.mealsCompletedCount}
-                  </span>
-                  <span>
-                    {so ? 'Biyo:' : 'Water:'} {(row.waterGlasses * 0.25).toFixed(1)}L
-                  </span>
-                  <span>
-                    {row.workoutStatus === 'completed'
-                      ? so ? 'Jimicsi ✓' : 'Workout ✓'
-                      : row.workoutStatus === 'skipped'
-                        ? so ? 'La dhaafay' : 'Skipped'
-                        : '—'}
-                  </span>
-                  {row.weightKg !== null && <span>{row.weightKg} kg</span>}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-xs sm:text-sm text-[#64748B]">
-            {noDataText} —{' '}
-            {so
-              ? 'Marka aad diiwaangeliso cuntadaada, biyaha, ama jimicsigaaga, taariikhdaada dhabta ah ayaa halkan ka muuqan doonta.'
-              : 'Once you log meals, water, or workouts, your real daily activity history will appear here.'}
-          </p>
-        )}
-      </WellnessCard>
-
-      {/* 8. CUSTOMER SUPPORT ENTRY */}
-      <WellnessCard className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#F8FAF9]">
-        <div className="flex items-start gap-3.5 min-w-0">
-          <div className="w-11 h-11 rounded-xl bg-[#0F2438] text-white flex items-center justify-center shrink-0">
-            <LifeBuoy className="w-5 h-5 text-[#34D399]" />
-          </div>
-          <div className="space-y-0.5">
-            <div className="text-sm font-bold text-[#0F2438]">
-              {so ? 'Caawimaad & Taageerada FitPlan' : 'FitPlan Customer Support'}
-            </div>
-            <p className="text-xs text-[#475569] leading-relaxed">
-              {so
-                ? 'Ma qabtaa su’aal ku saabsan qorshahaaga cuntada, jimicsiga, ama QR Pass-kaaga? Kooxda FitPlan way kaa caawin kartaa.'
-                : 'Questions about your meal plan, daily workout, or QR Pass? Reach FitPlan support anytime.'}
-            </p>
-          </div>
-        </div>
+      {/* Quiet Support Entry Point */}
+      <div className="flex items-center justify-between pt-1 text-xs text-[#5C6B63]">
+        <span>FitPlan Somalia</span>
         <button
           type="button"
           onClick={onOpenSupport}
-          className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-[#CBD5E1] hover:border-[#0F2438] text-[#0F2438] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+          className="inline-flex items-center gap-1.5 font-bold text-[#123D2B] hover:text-[#16A36A] min-h-[40px] px-2 transition"
         >
-          <span>{so ? 'La xiriir FitPlan' : 'Contact FitPlan'}</span>
-          <ChevronRight className="w-4 h-4" />
+          <HelpCircle className="w-4 h-4" />
+          <span>{so ? 'Caawimaad / La xiriir FitPlan' : 'Help / Contact FitPlan'}</span>
         </button>
-      </WellnessCard>
+      </div>
     </div>
   );
 }

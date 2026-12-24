@@ -14,9 +14,9 @@ interface SectionHeroBannerProps {
 }
 
 /**
- * Cohesive FitPlan photographic section banner used across Maanta, Cuntada,
- * Jimicsiga, Horumarkayga, and Profile tabs. Features high-contrast navy scrim,
- * warm amber highlight badge, graceful gradient fallback, and FitPlan green footer bar.
+ * FitPlan Premium photographic section header banner.
+ * Uses Deep Green (#123D2B) editorial scrim, warm Gold (#E8B86D) highlight accent,
+ * Primary Green (#16A36A) footer rule, and crisp high-contrast typography.
  */
 export function SectionHeroBanner({
   lang,
@@ -40,15 +40,14 @@ export function SectionHeroBanner({
   return (
     <section
       aria-label={title}
-      className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0B1C2E] via-[#12314A] to-[#0E4A3E] text-white shadow-[0_14px_36px_-16px_rgba(15,36,56,0.38)]"
+      className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0E3122] via-[#123D2B] to-[#1A543B] text-white shadow-[0_14px_34px_-16px_rgba(18,61,43,0.38)]"
     >
-      {/* Background Photograph + Loading Shimmer + Graceful Fallback */}
       {!imgFailed && asset.url && (
         <>
           {!imgLoaded && (
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-r from-[#0B1C2E] via-[#153149] to-[#0F2438] animate-pulse"
+              className="absolute inset-0 bg-gradient-to-r from-[#0E3122] via-[#154632] to-[#123D2B]"
             />
           )}
           <img
@@ -56,6 +55,7 @@ export function SectionHeroBanner({
             alt={so ? asset.altSo : asset.altEn}
             loading="eager"
             decoding="async"
+            referrerPolicy="no-referrer"
             onLoad={() => setImgLoaded(true)}
             onError={() => setImgFailed(true)}
             className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-500 ${
@@ -65,16 +65,15 @@ export function SectionHeroBanner({
         </>
       )}
 
-      {/* Dark Navy Translucent Overlay for High Contrast */}
+      {/* Deep Green editorial scrim for WCAG AAA readability */}
       <div
         aria-hidden="true"
-        className="absolute inset-0 bg-gradient-to-b from-[#0A192A]/90 via-[#0F2438]/82 to-[#0A192A]/92 md:bg-gradient-to-r md:from-[#0A192A]/95 md:via-[#0F2438]/82 md:to-[#0F2438]/32"
+        className="absolute inset-0 bg-gradient-to-b from-[#0E3122]/88 via-[#123D2B]/82 to-[#0E3122]/94"
       />
 
-      {/* Content */}
-      <div className="relative z-10 px-5 py-5 sm:px-7 sm:py-6 lg:px-8 lg:py-7 min-h-[178px] sm:min-h-[205px] flex flex-col justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
-          <span className="font-extrabold tracking-[0.13em] uppercase text-[#34D399]">
+      <div className="relative z-10 px-4 py-4 min-h-[146px] flex flex-col justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+          <span className="font-extrabold tracking-[0.12em] uppercase text-[#E8B86D]">
             {eyebrow}
           </span>
           {amberBadge && (
@@ -82,38 +81,38 @@ export function SectionHeroBanner({
               <span aria-hidden="true" className="text-white/30">
                 ·
               </span>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-[#F59E0B]/18 border border-[#F59E0B]/40 text-[#FCD34D] font-bold font-mono-tabular">
+              <span className="font-semibold text-[#F5F4EF] font-mono-tabular">
                 {amberBadge}
               </span>
             </>
           )}
         </div>
 
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl">
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight text-white [text-wrap:balance]">
+        <div className="flex flex-col gap-3">
+          <div className="space-y-1">
+            <h1 className="text-xl font-extrabold tracking-tight leading-tight text-white [text-wrap:balance]">
               {title}
             </h1>
             {subtitle && (
-              <p className="text-xs sm:text-sm text-slate-200 leading-relaxed max-w-xl">
+              <p className="text-xs text-[#E4ECE7] leading-relaxed">
                 {subtitle}
               </p>
             )}
             {metaLine && (
-              <div className="pt-1 text-xs font-semibold text-emerald-200">{metaLine}</div>
+              <div className="pt-0.5 text-[11px] font-semibold text-[#A7E6C8]">{metaLine}</div>
             )}
           </div>
 
           {actions && (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>
+            <div className="flex flex-wrap items-center gap-2">{actions}</div>
           )}
         </div>
       </div>
 
-      {/* Signature Thin FitPlan Green Bottom Accent Line */}
+      {/* Subtle gold-to-green hairline accent */}
       <div
         aria-hidden="true"
-        className="relative z-10 h-1 w-full bg-gradient-to-r from-[#0F9D6E] via-[#10B981] to-[#34D399]"
+        className="relative z-10 h-1 w-full bg-gradient-to-r from-[#E8B86D] via-[#16A36A] to-[#123D2B]"
       />
     </section>
   );

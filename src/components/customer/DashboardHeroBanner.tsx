@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   CalendarDays,
+  Crown,
   Dumbbell,
   FileDown,
   Utensils,
@@ -12,13 +13,30 @@ import type { AppLanguage, CustomerNavTab } from '../../lib/customerStore';
 interface DashboardHeroBannerProps {
   lang: AppLanguage;
   hero: DashboardHeroContext;
+  customerName?: string;
+  subscriptionLabel?: string;
+  subscriptionActive?: boolean;
   onNavigate: (tab: CustomerNavTab, sectionId?: string) => void;
   onExportPdf: () => void;
+}
+
+function getInitials(name: string): string {
+  const cleaned = name
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^A-Za-zÀ-ÖØ-öø-ÿ\s]/g, ' ')
+    .trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'FP';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export function DashboardHeroBanner({
   lang,
   hero,
+  customerName,
+  subscriptionLabel,
+  subscriptionActive = true,
   onNavigate,
   onExportPdf,
 }: DashboardHeroBannerProps) {
@@ -32,6 +50,8 @@ export function DashboardHeroBanner({
   }, [hero.imageUrl]);
 
   const showPhoto = Boolean(hero.imageUrl) && !imgFailed;
+  const displayName = customerName?.trim() || (so ? 'Macmiil' : 'Member');
+  const initials = getInitials(displayName);
 
   const triggerAction = (action: DashboardHeroAction) => {
     if (action.target === 'pdf') {
@@ -43,16 +63,16 @@ export function DashboardHeroBanner({
 
   return (
     <section
-      aria-label={so ? 'Bogga hore ee FitPlan' : 'FitPlan Daily Hero Banner'}
-      className={`relative overflow-hidden rounded-3xl ${hero.fallbackGradientClass} text-white shadow-[0_16px_42px_-16px_rgba(15,36,56,0.42)]`}
+      aria-label={so ? 'Bogga hore ee FitPlan' : 'FitPlan Daily Welcome Banner'}
+      className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0E3122] via-[#123D2B] to-[#1A543B] text-white shadow-[0_18px_40px_-18px_rgba(18,61,43,0.45)]"
     >
-      {/* Background Photograph with Graceful Gradient Fallback & Loading Shimmer */}
+      {/* Background Photograph */}
       {showPhoto && hero.imageUrl && (
         <>
           {!imgLoaded && (
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-r from-[#0B1C2E] via-[#143049] to-[#0E2438] animate-pulse"
+              className="absolute inset-0 bg-gradient-to-r from-[#0E3122] via-[#154632] to-[#123D2B]"
             />
           )}
           <img
@@ -60,6 +80,7 @@ export function DashboardHeroBanner({
             alt={so ? hero.imageAltSo : hero.imageAltEn}
             loading="eager"
             decoding="async"
+            referrerPolicy="no-referrer"
             onLoad={() => setImgLoaded(true)}
             onError={() => setImgFailed(true)}
             className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-500 ${
@@ -69,69 +90,82 @@ export function DashboardHeroBanner({
         </>
       )}
 
-      {/* Dark Navy Translucent Scrim for WCAG AAA Text Legibility Across All Devices */}
+      {/* Rich Deep Green Mobile Scrim */}
       <div
         aria-hidden="true"
-        className="absolute inset-0 bg-gradient-to-b from-[#0A192A]/90 via-[#0F2438]/82 to-[#0A192A]/92 md:bg-gradient-to-r md:from-[#0A192A]/95 md:via-[#0F2438]/82 md:to-[#0F2438]/30"
+        className="absolute inset-0 bg-gradient-to-b from-[#0E3122]/90 via-[#123D2B]/84 to-[#0E3122]/94"
       />
 
-      {/* Subtle Ambient Emerald Highlight */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#0F9D6E]/15 blur-3xl"
-      />
+      {/* Foreground Content */}
+      <div className="relative z-10 px-4 py-5 flex flex-col justify-between min-h-[218px] gap-4">
+        {/* Top Row: Customer Avatar + Date + Subscription Status */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              aria-hidden="true"
+              className="w-10 h-10 rounded-xl bg-[#E8B86D]/20 border border-[#E8B86D]/50 text-[#F5E1B9] font-extrabold text-xs flex items-center justify-center shrink-0"
+            >
+              {initials}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <span className="font-extrabold tracking-[0.1em] uppercase text-[#E8B86D]">
+                  FITPLAN
+                </span>
+                <span aria-hidden="true" className="text-white/30">
+                  ·
+                </span>
+                <span className="font-bold font-mono-tabular text-[#F5F4EF] truncate">
+                  {so ? hero.dayCounterLabelSo : hero.dayCounterLabelEn}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 text-[11px] text-[#D3E3DA] mt-0.5">
+                <CalendarDays className="w-3 h-3 text-[#E8B86D] shrink-0" />
+                <span className="truncate">
+                  {so ? hero.formattedDateSo : hero.formattedDateEn}
+                </span>
+              </div>
+            </div>
+          </div>
 
-      {/* Foreground Hero Content */}
-      <div className="relative z-10 px-5 py-6 sm:px-8 sm:py-8 lg:px-10 lg:py-9 flex flex-col justify-between min-h-[258px] sm:min-h-[296px] lg:min-h-[322px] gap-6">
-        {/* Top Metadata Row: FITPLAN APP + Amber Day Counter + Date */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
-          <span className="font-extrabold tracking-[0.14em] uppercase text-[#34D399]">
-            FITPLAN APP
-          </span>
-
-          <span aria-hidden="true" className="text-white/30">
-            ·
-          </span>
-
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F59E0B]/18 border border-[#F59E0B]/40 text-[#FCD34D] font-bold font-mono-tabular">
-            <span>{so ? hero.dayCounterLabelSo : hero.dayCounterLabelEn}</span>
-          </span>
-
-          <span className="inline-flex items-center gap-1.5 text-slate-200 font-medium">
-            <CalendarDays className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-            <span>{so ? hero.formattedDateSo : hero.formattedDateEn}</span>
-          </span>
+          {/* Subscription Status */}
+          {subscriptionLabel && (
+            <div className="inline-flex items-center gap-1 text-[10px] font-bold text-[#F5E1B9] bg-white/10 border border-[#E8B86D]/35 px-2.5 py-1 rounded-lg backdrop-blur-xs shrink-0 max-w-[140px]">
+              <Crown className={`w-3 h-3 shrink-0 ${subscriptionActive ? 'text-[#E8B86D]' : 'text-white/60'}`} />
+              <span className="truncate">{subscriptionLabel}</span>
+            </div>
+          )}
         </div>
 
-        {/* Center Heading & Context-Aware Motivational Copy */}
-        <div className="max-w-2xl space-y-2.5">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-emerald-200/95">
+        {/* Personalized Somali Greeting & Focus Copy */}
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#9CE5C0]">
             {hero.focus === 'workout' ? (
-              <Dumbbell className="w-3.5 h-3.5 text-[#34D399]" />
+              <Dumbbell className="w-3.5 h-3.5 text-[#E8B86D]" />
             ) : (
-              <Utensils className="w-3.5 h-3.5 text-[#34D399]" />
+              <Utensils className="w-3.5 h-3.5 text-[#E8B86D]" />
             )}
             <span>{so ? hero.focusBadgeSo : hero.focusBadgeEn}</span>
           </div>
 
-          <h1 className="text-2xl sm:text-3xl lg:text-[38px] font-extrabold tracking-tight leading-[1.15] text-white [text-wrap:balance]">
+          <h1 className="text-xl font-extrabold tracking-tight leading-[1.2] text-white [text-wrap:balance]">
             {so ? hero.greetingSo : hero.greetingEn}
           </h1>
 
-          <p className="text-sm sm:text-base text-slate-200 leading-relaxed max-w-xl">
+          <p className="text-xs text-[#DCE8E1] leading-relaxed">
             {so ? hero.motivationalMessageSo : hero.motivationalMessageEn}
           </p>
         </div>
 
-        {/* Action Row: Single Prominent Primary CTA + Clean Secondary Links */}
-        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
+        {/* Primary Action + Secondary Actions */}
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
           <button
             type="button"
             onClick={() => triggerAction(hero.primaryAction)}
-            className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] active:bg-[#0B7753] text-white font-bold text-sm inline-flex items-center gap-2 shadow-sm transition whitespace-nowrap"
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#16A36A] hover:bg-[#128A59] active:bg-[#0F764C] text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm transition whitespace-nowrap"
           >
             <span>{so ? hero.primaryAction.labelSo : hero.primaryAction.labelEn}</span>
-            <ArrowRight className="w-4 h-4 shrink-0" />
+            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
           </button>
 
           {hero.secondaryActions.map((act) => (
@@ -139,20 +173,20 @@ export function DashboardHeroBanner({
               key={act.id}
               type="button"
               onClick={() => triggerAction(act)}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-white font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5 backdrop-blur-xs transition whitespace-nowrap"
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-white/10 hover:bg-white/18 border border-white/20 text-white font-semibold text-xs inline-flex items-center gap-1.5 backdrop-blur-xs transition whitespace-nowrap"
             >
-              {act.id === 'pdf_book' && <FileDown className="w-4 h-4 shrink-0 text-emerald-300" />}
-              {act.id === 'view_workout' && <Dumbbell className="w-4 h-4 shrink-0 text-emerald-300" />}
+              {act.id === 'pdf_book' && <FileDown className="w-3.5 h-3.5 shrink-0 text-[#E8B86D]" />}
+              {act.id === 'view_workout' && <Dumbbell className="w-3.5 h-3.5 shrink-0 text-[#E8B86D]" />}
               <span>{so ? act.labelSo : act.labelEn}</span>
             </button>
           ))}
         </div>
       </div>
 
-      {/* Thin FitPlan Green Bottom Accent Line */}
+      {/* Warm Gold -> Primary Green Accent Hairline */}
       <div
         aria-hidden="true"
-        className="relative z-10 h-1 w-full bg-gradient-to-r from-[#0F9D6E] via-[#10B981] to-[#34D399]"
+        className="relative z-10 h-1 w-full bg-gradient-to-r from-[#E8B86D] via-[#16A36A] to-[#123D2B]"
       />
     </section>
   );

@@ -485,9 +485,9 @@
         try {
           localStorage.setItem('fitplan_food_catalog_v1', JSON.stringify(ev.data.saved));
         } catch (_e) {}
-        // IMPORTANT: Once the Book is prepared/paid, its static meal & workout plan
-        // NEVER changes due to dynamic meal swaps made inside the App.
-        if (state && state.isPaid && state.frozenBookPlan) {
+        // IMPORTANT: Once the Book is prepared/paid OR the 5-Part Clinical Compound Quiz is active,
+        // stale food catalog snapshots from localStorage MUST NEVER overwrite the customer's quiz meals!
+        if (state && ((state.isPaid && state.frozenBookPlan) || (state.compoundMeals && state.compoundMeals.useClinicalBuilder))) {
           return;
         }
         state.foodCatalogPlan = ev.data.saved;
@@ -523,6 +523,7 @@
 
     function getSavedFoodCatalogState() {
       if (state && state.isDemoReadOnly) return null;
+      if (state && (state.isPaid || (state.compoundMeals && state.compoundMeals.useClinicalBuilder))) return null;
       if (state && state.foodCatalogPlan && state.foodCatalogPlan.resolvedPlanSnapshot) {
         return state.foodCatalogPlan;
       }
@@ -539,6 +540,7 @@
     }
 
     function getActiveSyncedCatalogSnapshot() {
+      if (state && (state.isPaid || (state.compoundMeals && state.compoundMeals.useClinicalBuilder))) return null;
       const saved = getSavedFoodCatalogState();
       return (saved && saved.resolvedPlanSnapshot) ? saved.resolvedPlanSnapshot : null;
     }
@@ -4080,41 +4082,36 @@
 
     const SOMALI_PLATE_RECIPES = {
       canjeero_whole_wheat: {
-        status: 'provisional_measurements_required',
-        cookingMethod: 'Dubid bir (0g saliid) + khamiirka galleyda & biyaha (qamadi kuma jiro khamiirka)',
-        oilAssumption: '0g saliid birta canjeerada; +6g saliid yar oo kaliya ukunta/suugada',
+        status: 'estimated_reference',
+        cookingMethod: 'Canjeero qamadi la dubay + ukun la dubay (saliid yar)',
+        oilAssumption: 'Saliidda karinta: ugu badnaan 1 qaaddo yar (5ml)',
         items: [
-          { id: 'whole_wheat_flour_raw', g: 45 },
-          { id: 'ground_maize_raw', g: 12 },
+          { id: 'canjeero_whole_wheat', g: 140 },
           { id: 'ukun', g: 100 },
-          { id: 'suugo', g: 70 },
           { id: 'khudaar', g: 80 },
-          { id: 'saliid', g: 6 }
+          { id: 'saliid', g: 5 }
         ]
       },
       canjeero_white_wheat: {
-        status: 'provisional_measurements_required',
-        cookingMethod: 'Dubid bir (0g saliid) + khamiirka galleyda & biyaha (qamadi kuma jiro khamiirka)',
-        oilAssumption: '0g saliid birta canjeerada; +6g saliid yar oo kaliya ukunta/suugada',
+        status: 'estimated_reference',
+        cookingMethod: 'Canjeero bur la dubay + ukun la dubay (saliid yar)',
+        oilAssumption: 'Saliidda karinta: ugu badnaan 1 qaaddo yar (5ml)',
         items: [
-          { id: 'white_wheat_flour_raw', g: 45 },
-          { id: 'ground_maize_raw', g: 12 },
+          { id: 'canjeero_white_wheat', g: 140 },
           { id: 'ukun', g: 100 },
-          { id: 'suugo', g: 70 },
           { id: 'khudaar', g: 80 },
-          { id: 'saliid', g: 6 }
+          { id: 'saliid', g: 5 }
         ]
       },
       canjeero_eggs: {
-        status: 'provisional_measurements_required',
-        cookingMethod: 'Dubid bir (0g saliid) + khamiirka galleyda & biyaha (50/50 bur qamadi) + ukun/suugo',
-        oilAssumption: '0g saliid birta canjeerada; ~1.5 qaaddo yar (6g) saliid karinta ukunta & suugada',
+        status: 'estimated_reference',
+        cookingMethod: 'Canjeero qamadi la dubay + ukun la dubay (saliid yar)',
+        oilAssumption: 'Saliidda karinta: ugu badnaan 1 qaaddo yar (5ml)',
         items: [
-          { id: 'canjeero_mixed_wheat', g: 130 },
+          { id: 'canjeero_mixed_wheat', g: 140 },
           { id: 'ukun', g: 100 },
-          { id: 'suugo', g: 70 },
           { id: 'khudaar', g: 80 },
-          { id: 'saliid', g: 6 }
+          { id: 'saliid', g: 5 }
         ]
       },
       bread_eggs_dinner: {

@@ -122,17 +122,16 @@ interface CustomerAppShellProps {
   demoBookPlanSnapshot?: BookPlanSnapshot | null;
 }
 
-const NAV_ITEMS: Array<{
+const PRIMARY_NAV_ITEMS: Array<{
   id: CustomerNavTab;
   labelSo: string;
   labelEn: string;
   shortSo: string;
   Icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'hoyga', labelSo: 'Hoyga', labelEn: 'Home', shortSo: 'Hoyga', Icon: Home },
-  { id: 'maanta', labelSo: 'Maanta', labelEn: 'Today', shortSo: 'Maanta', Icon: CalendarCheck },
-  { id: 'cuntada', labelSo: 'Cuntada', labelEn: 'Meals', shortSo: 'Cuntada', Icon: Utensils },
-  { id: 'jimicsiga', labelSo: 'Jimicsiga', labelEn: 'Workout', shortSo: 'Jimicsi', Icon: Dumbbell },
+  { id: 'hoyga', labelSo: 'Bogga Hore', labelEn: 'Home', shortSo: 'Bogga Hore', Icon: Home },
+  { id: 'cuntada', labelSo: 'Cuntadayda', labelEn: 'Meals', shortSo: 'Cuntadayda', Icon: Utensils },
+  { id: 'jimicsiga', labelSo: 'Jimicsi', labelEn: 'Workout', shortSo: 'Jimicsi', Icon: Dumbbell },
   { id: 'horumarkayga', labelSo: 'Horumarkayga', labelEn: 'Progress', shortSo: 'Horumar', Icon: TrendingUp },
   { id: 'profile', labelSo: 'Profile', labelEn: 'Profile', shortSo: 'Profile', Icon: User },
 ];
@@ -156,6 +155,7 @@ export function CustomerAppShell({
   const [activeTab, setActiveTab] = useState<CustomerNavTab>('hoyga');
   const [focusSectionId, setFocusSectionId] = useState<string | undefined>(undefined);
   const [pendingSwapSlot, setPendingSwapSlot] = useState<ReplaceableMealSlot | null>(null);
+  const [focusedMealSlot, setFocusedMealSlot] = useState<ReplaceableMealSlot | null>(null);
   const [lang, setLang] = useState<AppLanguage>(() => (isDemoMode ? 'so' : loadLanguagePreference()));
   const [book, setBook] = useState<SavedUnlockedBook | null>(() =>
     isDemoMode ? buildDemoBook() : loadSavedBook(),
@@ -1022,352 +1022,375 @@ export function CustomerAppShell({
   };
 
   const so = lang === 'so';
+  const customerDisplayName =
+    effectiveBook?.profile?.fullName?.trim() || (so ? 'Macmiilka FitPlan' : 'FitPlan Member');
+  const subscriptionLabel = isDemoMode
+    ? so
+      ? 'Xubin Demo (Tusaale)'
+      : 'Demo Member'
+    : book?.passInfo?.passCode
+      ? so
+        ? `Xubin Firfircoon · ${book.selectedPlan || '3m'}`
+        : `Active Plan · ${book.selectedPlan || '3m'}`
+      : so
+        ? 'Xisaab Aan La Xirin'
+        : 'Unlinked Account';
 
   return (
-    <div className="min-h-screen bg-[#F7F8F5] text-[#0F2438] flex flex-col">
-      {/* Demo Mode Top Bar with Back to Home & Demo Book shortcut */}
-      {isDemoMode && (
-        <div className="bg-[#0F1E2E] text-white border-b border-emerald-500/30">
-          <div className="max-w-6xl mx-auto px-3 sm:px-6 min-h-[44px] py-1.5 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => (onBackToHome ? onBackToHome() : onOpenClassicView('home'))}
-              className="min-h-[34px] px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>{so ? 'Ku noqo Bogga Hore' : 'Back to Home'}</span>
-            </button>
-            <div className="hidden sm:flex items-center gap-2 text-[11px] font-semibold text-emerald-300 truncate">
-              <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-extrabold uppercase tracking-wider text-[10px]">
+    <div className="min-h-screen bg-[#E9EFEA] flex justify-center">
+      <div className="w-full max-w-[430px] min-h-screen bg-[#F8FAF8] text-[#202A25] flex flex-col relative shadow-[0_20px_60px_-15px_rgba(18,61,43,0.22)] border-x border-[#DCE5DF]/80">
+        {/* Demo Mode Top Bar with Back to Home & Demo Book shortcut */}
+        {isDemoMode && (
+          <div className="bg-[#0E3122] text-white border-b border-[#E8B86D]/30">
+            <div className="px-3 min-h-[42px] py-1.5 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => (onBackToHome ? onBackToHome() : onOpenClassicView('home'))}
+                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{so ? 'Bogga Hore' : 'Home'}</span>
+              </button>
+              <span className="px-2 py-0.5 rounded bg-[#E8B86D]/20 text-[#E8B86D] font-extrabold uppercase tracking-wider text-[10px]">
                 DEMO
               </span>
-              <span className="truncate">
-                {so
-                  ? 'Xog tusaale ah (Axmed Maxamed) · Akhris kaliya — waxba lama kaydinayo'
-                  : 'Sample data (Axmed Maxamed) · View-only — nothing is saved'}
-              </span>
+              <button
+                type="button"
+                onClick={() => onOpenClassicView('book')}
+                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#16A36A] hover:bg-[#128A59] text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>{so ? 'Buugga Demo' : 'Demo Book'}</span>
+              </button>
             </div>
+          </div>
+        )}
+
+        {/* Mobile App Top Header (Always Active) */}
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E4EAE6]">
+          <div className="px-3.5 h-14 flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => onOpenClassicView('book')}
-              className="min-h-[34px] px-3 py-1 rounded-lg bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+              onClick={() => handleNavigate('hoyga')}
+              className="flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>{so ? 'Arag Buugga Demo' : 'View Demo Book'}</span>
+              <span className="w-8 h-8 rounded-xl bg-[#123D2B] text-[#E8B86D] font-extrabold text-sm flex items-center justify-center shadow-xs">
+                FP
+              </span>
+              <div className="text-left leading-tight">
+                <div className="text-[15px] font-extrabold tracking-tight text-[#123D2B]">
+                  FitPlan
+                </div>
+                <div className="text-[10px] font-medium text-[#5C6B63]">
+                  {so ? 'Somalia' : 'Somalia'}
+                </div>
+              </div>
             </button>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleNavigate('maanta')}
+                className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap transition ${
+                  activeTab === 'maanta'
+                    ? 'bg-[#123D2B] border-[#123D2B] text-white'
+                    : validation.showRedWarning
+                      ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                      : 'bg-[#F5F4EF] border-[#E4EAE6] text-[#123D2B]'
+                }`}
+              >
+                <CalendarCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>{so ? 'Maanta' : 'Check-In'}</span>
+                {validation.showRedWarning && (
+                  <span className="font-mono-tabular text-[10px]">
+                    {validation.completedCount}/{validation.requiredCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenClassicView(isDemoMode ? 'book' : 'pdf')}
+                className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap transition"
+              >
+                {isDemoMode ? <BookOpen className="w-3.5 h-3.5" /> : <FileDown className="w-3.5 h-3.5" />}
+                <span>{isDemoMode ? (so ? 'Buugga' : 'Book') : 'PDF'}</span>
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        </header>
 
-      {/* Top Bar (3-zone contract on desktop, compact 52px on mobile) */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E2E8F0]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Clean single-line brand mark */}
-          <button
-            type="button"
-            onClick={() => handleNavigate('hoyga')}
-            className="text-lg font-extrabold tracking-tight text-[#0F2438] whitespace-nowrap shrink-0"
-          >
-            FitPlan
-          </button>
+        {/* In-App Due Reminder Banner (Deduplicated per day, with 5m Snooze) */}
+        {activeNotification && (
+          <div className="bg-[#123D2B] text-white border-b-2 border-[#E8B86D]">
+            <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs min-w-0">
+                <Bell className="w-4 h-4 text-[#E8B86D] shrink-0" />
+                <div className="min-w-0">
+                  <strong className="mr-1">
+                    {so ? activeNotification.titleSo : activeNotification.titleEn}:
+                  </strong>
+                  <span className="text-[#DCE8E1]">
+                    {so ? activeNotification.bodySo : activeNotification.bodyEn}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleSnoozeNotification(activeNotification)}
+                  className="min-h-[32px] px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold whitespace-nowrap"
+                >
+                  {so ? '5 daq' : '5m'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveNotification(null)}
+                  aria-label={so ? 'Xir xusuusinta' : 'Dismiss reminder'}
+                  className="min-h-[32px] min-w-[32px] rounded-lg hover:bg-white/10 flex items-center justify-center shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
-          {/* Zone 2: Clean single-line navigation links (desktop) */}
-          <nav
-            aria-label="Primary Navigation"
-            className="hidden lg:flex items-center gap-6 text-sm font-semibold text-[#475569]"
-          >
-            {NAV_ITEMS.map((item) => {
-              const active = activeTab === item.id;
+        {/* Mobile Main Content Workspace */}
+        <main className="flex-1 min-w-0 w-full px-3.5 pt-4 pb-24">
+          {activeTab === 'hoyga' && (
+            <DashboardView
+              lang={lang}
+              book={effectiveBook}
+              customerName={customerDisplayName}
+              subscriptionLabel={subscriptionLabel}
+              subscriptionActive={Boolean(isDemoMode || book?.passInfo?.passCode)}
+              todayDayNum={todayDayNum}
+              todayDateIso={todayDateIso}
+              todayTracker={todayTracker}
+              snapshot={snapshot}
+              targets={targets}
+              hero={heroContext}
+              weeklyProgress={weeklyProgress}
+              onChangeWeekOffset={setWeekOffset}
+              adaptedWorkout={adaptedWorkout}
+              workoutTitleSo={baseWorkout.sessionTitleSo}
+              workoutTitleEn={baseWorkout.sessionTitleEn}
+              workoutLocation={effectiveBook?.profile?.location || null}
+              validation={validation}
+              progress={progress}
+              nextActivity={nextActivity}
+              onNavigate={handleNavigate}
+              onOpenMealSlot={(slot) => {
+                setFocusedMealSlot(slot);
+                handleNavigate('cuntada');
+              }}
+              onQuickWaterAdd={handleQuickWaterAdd}
+              onOpenSupport={() => handleNavigate('profile', 'support-section')}
+              onOpenClassicOnboarding={() => onOpenClassicView('onboarding')}
+              onExportPdf={() => onOpenClassicView(isDemoMode ? 'book' : 'pdf')}
+            />
+          )}
+
+          {activeTab === 'maanta' && (
+            <TodayCheckinView
+              lang={lang}
+              todayDayNum={todayDayNum}
+              todayDateIso={todayDateIso}
+              todayTracker={todayTracker}
+              snapshot={snapshot}
+              waterTargetGlasses={targets.waterTargetGlasses}
+              waterTargetMl={targets.waterTargetMl}
+              validation={validation}
+              focusSectionId={focusSectionId}
+              onUpdateTracker={handleUpdateTodayTracker}
+              onOpenMealReplacement={(slot) => {
+                setPendingSwapSlot(slot);
+                setFocusedMealSlot(slot);
+                handleNavigate('cuntada');
+              }}
+              onOpenSupport={() => handleNavigate('profile', 'support-section')}
+              onOpenGoogleSleep={
+                !isDemoMode && onOpenGoogleSleep
+                  ? () =>
+                      onOpenGoogleSleep({
+                        startIsoDate: book?.profile?.startDate || undefined,
+                        endIsoDate: todayDateIso,
+                      })
+                  : undefined
+              }
+              googleSleepConnected={googleSleepConnected}
+              googleSleepEmail={googleSleepEmail}
+            />
+          )}
+
+          {activeTab === 'cuntada' && (
+            <SmartMealPlanView
+              lang={lang}
+              todayDateIso={todayDateIso}
+              todayTracker={todayTracker}
+              catalogState={catalogState}
+              snapshot={snapshot}
+              recentReplacements={recentReplacements}
+              initialSwapSlot={pendingSwapSlot}
+              initialActiveMealSlot={focusedMealSlot}
+              onClearInitialSwapSlot={() => setPendingSwapSlot(null)}
+              onSelectInitialMode={handleSelectInitialMode}
+              onConfirmSwitchMode={handleConfirmSwitchMode}
+              onApplyMyFoodChoiceReplacement={handleApplyMyFoodChoiceReplacement}
+              onClearMyFoodChoiceSlot={handleClearMyFoodChoiceSlot}
+              onApplyAutomaticFeedbackReplacement={handleApplyAutomaticFeedbackReplacement}
+              onToggleMealEaten={handleToggleMealEaten}
+              onChangeFrequency={handleChangeFrequency}
+              onOpenFullCatalogPrefs={() => {
+                if (isDemoMode) {
+                  return;
+                }
+                onOpenFoodCatalogModal({
+                  targetCalories: targets.targetCalories,
+                  proteinGrams: targets.proteinGrams,
+                  carbsGrams: targets.carbsGrams,
+                  fatGrams: targets.fatGrams,
+                });
+              }}
+              onExportPdf={() => onOpenClassicView(isDemoMode ? 'book' : 'pdf')}
+              onOpenClassicBook={() => onOpenClassicView('book')}
+              bookPlanActive={bookPlanActive}
+              overriddenSlots={overriddenSlots}
+              onResetSlotToBook={handleResetMealSlotToBook}
+              userGoal={String(effectiveBook?.profile?.goal || 'fitness')}
+              isPregnant={
+                effectiveBook?.profile?.gender === 'dumar' &&
+                effectiveBook?.profile?.femaleStatus === 'pregnant'
+              }
+              isBreastfeeding={
+                effectiveBook?.profile?.gender === 'dumar' &&
+                effectiveBook?.profile?.femaleStatus === 'breastfeeding'
+              }
+            />
+          )}
+
+          {activeTab === 'jimicsiga' && (
+            <SmartWorkoutView
+              lang={lang}
+              todayDayNum={todayDayNum}
+              todayDateIso={todayDateIso}
+              workoutLocation={effectiveBook?.profile?.location || null}
+              trainerGender={effectiveBook?.profile?.gender === 'dumar' ? 'dumar' : 'rag'}
+              sessionTitleSo={baseWorkout.sessionTitleSo}
+              sessionTitleEn={baseWorkout.sessionTitleEn}
+              todayTracker={todayTracker}
+              adaptedWorkout={adaptedWorkout}
+              concerningSymptoms={concerningSymptoms}
+              onToggleConcerningSymptoms={setConcerningSymptoms}
+              onUpdateTracker={handleUpdateTodayTracker}
+              isFromBook={baseWorkout.source === 'book'}
+              bookTimeRange={baseWorkout.timeRangeText}
+              bookSafetyNote={baseWorkout.safetyNote}
+              onOpen3DViewer={(exerciseIdx = 0) => {
+                onOpen3DModal({
+                  dayNum: todayDayNum,
+                  sessionName: so ? baseWorkout.sessionTitleSo : baseWorkout.sessionTitleEn,
+                  gender: effectiveBook?.profile?.gender === 'dumar' ? 'dumar' : 'rag',
+                  activeIndex: exerciseIdx,
+                  exercises: adaptedWorkout.exercises.map((ex, idx) => ({
+                    index: idx,
+                    title: ex.name,
+                    reps: `${ex.sets} sets × ${ex.reps}`,
+                    setsReps: `${ex.sets} × ${ex.reps}`,
+                    restPeriod: `${ex.restSec}s`,
+                    cue: so
+                      ? 'Si tartiib ah u samee adigoo neefsashadaada xakameynaya.'
+                      : 'Perform with controlled form and steady breathing.',
+                    instruction: so
+                      ? `${ex.name}: Samee ${ex.sets} wareeg oo min ${ex.reps} ah, u naso ${ex.restSec} ilbiriqsi.`
+                      : `${ex.name}: Complete ${ex.sets} sets of ${ex.reps}, resting ${ex.restSec}s between sets.`,
+                    steps: [
+                      so ? 'Isu diyaari booska saxda ah ee jirka.' : 'Set your starting posture safely.',
+                      so ? `Samee ${ex.reps} si deggan oo aan degdeg lahayn.` : `Perform ${ex.reps} with smooth control.`,
+                      so ? `Naso ${ex.restSec} ilbiriqsi ka hor wareegga xiga.` : `Rest ${ex.restSec}s before the next set.`,
+                    ],
+                    muscles: ['core', 'legs'],
+                    focusAreas: [so ? baseWorkout.sessionTitleSo : baseWorkout.sessionTitleEn],
+                    defaultSec: Math.max(30, ex.restSec),
+                    poseKey: (ex.poseKey || 'squat') as ExercisePoseKey,
+                  })),
+                  exerciseDone: todayTracker.exerciseDone || {},
+                  workoutDone: Boolean(todayTracker.workout),
+                });
+              }}
+            />
+          )}
+
+          {activeTab === 'horumarkayga' && (
+            <ProgressHistoryView
+              lang={lang}
+              progress={progress}
+              weeklyProgress={weeklyProgress}
+              onChangeWeekOffset={setWeekOffset}
+              onNavigate={handleNavigate}
+              waterTargetGlasses={targets.waterTargetGlasses}
+            />
+          )}
+
+          {activeTab === 'profile' && (
+            <ProfileRemindersView
+              lang={lang}
+              onChangeLang={handleChangeLang}
+              book={book}
+              supportConfig={supportConfig}
+              reminders={reminders}
+              onChangeReminders={handleChangeReminders}
+              isOnline={isOnline}
+              hasPendingSync={hasPendingSync}
+              isSyncing={isSyncing}
+              onSyncNow={() => void runServerSync(allTrackers)}
+              onOpenClassicHome={() => onOpenClassicView('home')}
+              onOpenClassicOnboarding={() => onOpenClassicView('onboarding')}
+              onOpenClassicBook={() => onOpenClassicView('book')}
+              onOpenQrCheckin={() =>
+                onOpenQrCheckin(book?.passInfo?.passCode, book?.passInfo?.passToken)
+              }
+              onOpenAdmin={onOpenAdmin}
+              onTestAlarm={handleTestAlarm}
+              focusSectionId={focusSectionId}
+            />
+          )}
+        </main>
+
+        {/* Mobile Bottom Navigation Bar — Always Active (5 Primary Tabs) */}
+        <nav
+          aria-label="Mobile Navigation"
+          className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 bg-white/95 backdrop-blur-md border-t border-x border-[#E4EAE6] shadow-[0_-4px_20px_rgba(18,61,43,0.08)]"
+        >
+          <div className="grid grid-cols-5 h-[62px]">
+            {PRIMARY_NAV_ITEMS.map(({ id, shortSo, labelEn, Icon }) => {
+              const active = activeTab === id;
               return (
                 <button
-                  key={item.id}
+                  key={id}
                   type="button"
-                  onClick={() => handleNavigate(item.id)}
-                  className={`py-1 whitespace-nowrap shrink-0 transition border-b-2 ${
-                    active
-                      ? 'text-[#0F2438] border-[#0F9D6E] font-bold'
-                      : 'border-transparent hover:text-[#0F2438]'
+                  onClick={() => handleNavigate(id)}
+                  className={`flex flex-col items-center justify-center gap-1 min-h-[48px] transition relative ${
+                    active ? 'text-[#123D2B] font-extrabold' : 'text-[#5C6B63] font-medium'
                   }`}
                 >
-                  {so ? item.labelSo : item.labelEn}
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-b-full bg-[#16A36A]"
+                    />
+                  )}
+                  <Icon className={`w-5 h-5 ${active ? 'text-[#16A36A]' : ''}`} />
+                  <span className="text-[10px] leading-none truncate max-w-[74px]">
+                    {so ? shortSo : labelEn}
+                  </span>
                 </button>
               );
             })}
-          </nav>
-
-          {/* Zone 3: Single primary action */}
-          <button
-            type="button"
-            onClick={() => onOpenClassicView(isDemoMode ? 'book' : 'pdf')}
-            className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
-          >
-            {isDemoMode ? <BookOpen className="w-4 h-4" /> : <FileDown className="w-4 h-4" />}
-            <span>
-              {isDemoMode
-                ? so
-                  ? 'Buugga Demo'
-                  : 'Demo Book'
-                : so
-                  ? 'Buugga PDF'
-                  : 'Offline PDF'}
-            </span>
-          </button>
-        </div>
-      </header>
-
-      {/* In-App Due Reminder Banner (Deduplicated per day, with 5m Snooze) */}
-      {activeNotification && (
-        <div className="bg-[#0F2438] text-white border-b-2 border-[#10B981]">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 text-xs sm:text-sm min-w-0">
-              <Bell className="w-4 h-4 text-[#10B981] shrink-0 animate-pulse" />
-              <div className="min-w-0">
-                <strong className="mr-1.5">
-                  {so ? activeNotification.titleSo : activeNotification.titleEn}:
-                </strong>
-                <span className="text-slate-200">
-                  {so ? activeNotification.bodySo : activeNotification.bodyEn}
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => handleSnoozeNotification(activeNotification)}
-                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold whitespace-nowrap"
-              >
-                {so ? '5 daq dib' : 'Snooze 5m'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveNotification(null)}
-                aria-label={so ? 'Xir xusuusinta' : 'Dismiss reminder'}
-                className="min-h-[36px] min-w-[36px] rounded-lg hover:bg-white/10 flex items-center justify-center shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
           </div>
-        </div>
-      )}
-
-      {/* Main Content Area (padded for fixed mobile bottom tab bar) */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 pb-24 lg:pb-12">
-        {activeTab === 'hoyga' && (
-          <DashboardView
-            lang={lang}
-            book={book}
-            todayDayNum={todayDayNum}
-            todayDateIso={todayDateIso}
-            todayTracker={todayTracker}
-            snapshot={snapshot}
-            targets={targets}
-            hero={heroContext}
-            weeklyProgress={weeklyProgress}
-            onChangeWeekOffset={setWeekOffset}
-            adaptedWorkout={adaptedWorkout}
-            validation={validation}
-            progress={progress}
-            nextActivity={nextActivity}
-            onNavigate={handleNavigate}
-            onQuickWaterAdd={handleQuickWaterAdd}
-            onOpenSupport={() => handleNavigate('profile', 'support-section')}
-            onOpenClassicOnboarding={() => onOpenClassicView('onboarding')}
-            onExportPdf={() => onOpenClassicView(isDemoMode ? 'book' : 'pdf')}
-          />
-        )}
-
-        {activeTab === 'maanta' && (
-          <TodayCheckinView
-            lang={lang}
-            todayDayNum={todayDayNum}
-            todayDateIso={todayDateIso}
-            todayTracker={todayTracker}
-            snapshot={snapshot}
-            waterTargetGlasses={targets.waterTargetGlasses}
-            waterTargetMl={targets.waterTargetMl}
-            validation={validation}
-            focusSectionId={focusSectionId}
-            onUpdateTracker={handleUpdateTodayTracker}
-            onOpenMealReplacement={(slot) => {
-              setPendingSwapSlot(slot);
-              handleNavigate('cuntada');
-            }}
-            onOpenSupport={() => handleNavigate('profile', 'support-section')}
-            onOpenGoogleSleep={
-              !isDemoMode && onOpenGoogleSleep
-                ? () =>
-                    onOpenGoogleSleep({
-                      startIsoDate: book?.profile?.startDate || undefined,
-                      endIsoDate: todayDateIso,
-                    })
-                : undefined
-            }
-            googleSleepConnected={googleSleepConnected}
-            googleSleepEmail={googleSleepEmail}
-          />
-        )}
-
-        {activeTab === 'cuntada' && (
-          <SmartMealPlanView
-            lang={lang}
-            todayDateIso={todayDateIso}
-            todayTracker={todayTracker}
-            catalogState={catalogState}
-            snapshot={snapshot}
-            recentReplacements={recentReplacements}
-            initialSwapSlot={pendingSwapSlot}
-            onClearInitialSwapSlot={() => setPendingSwapSlot(null)}
-            onSelectInitialMode={handleSelectInitialMode}
-            onConfirmSwitchMode={handleConfirmSwitchMode}
-            onApplyMyFoodChoiceReplacement={handleApplyMyFoodChoiceReplacement}
-            onClearMyFoodChoiceSlot={handleClearMyFoodChoiceSlot}
-            onApplyAutomaticFeedbackReplacement={handleApplyAutomaticFeedbackReplacement}
-            onToggleMealEaten={handleToggleMealEaten}
-            onChangeFrequency={handleChangeFrequency}
-            onOpenFullCatalogPrefs={() => {
-              if (isDemoMode) {
-                return;
-              }
-              onOpenFoodCatalogModal({
-                targetCalories: targets.targetCalories,
-                proteinGrams: targets.proteinGrams,
-                carbsGrams: targets.carbsGrams,
-                fatGrams: targets.fatGrams,
-              });
-            }}
-            onExportPdf={() => onOpenClassicView(isDemoMode ? 'book' : 'pdf')}
-            onOpenClassicBook={() => onOpenClassicView('book')}
-            bookPlanActive={bookPlanActive}
-            overriddenSlots={overriddenSlots}
-            onResetSlotToBook={handleResetMealSlotToBook}
-            userGoal={String(effectiveBook?.profile?.goal || 'fitness')}
-            isPregnant={
-              effectiveBook?.profile?.gender === 'dumar' &&
-              effectiveBook?.profile?.femaleStatus === 'pregnant'
-            }
-            isBreastfeeding={
-              effectiveBook?.profile?.gender === 'dumar' &&
-              effectiveBook?.profile?.femaleStatus === 'breastfeeding'
-            }
-          />
-        )}
-
-        {activeTab === 'jimicsiga' && (
-          <SmartWorkoutView
-            lang={lang}
-            todayDayNum={todayDayNum}
-            todayDateIso={todayDateIso}
-            workoutLocation={effectiveBook?.profile?.location || null}
-            sessionTitleSo={baseWorkout.sessionTitleSo}
-            sessionTitleEn={baseWorkout.sessionTitleEn}
-            todayTracker={todayTracker}
-            adaptedWorkout={adaptedWorkout}
-            concerningSymptoms={concerningSymptoms}
-            onToggleConcerningSymptoms={setConcerningSymptoms}
-            onUpdateTracker={handleUpdateTodayTracker}
-            isFromBook={baseWorkout.source === 'book'}
-            bookTimeRange={baseWorkout.timeRangeText}
-            bookSafetyNote={baseWorkout.safetyNote}
-            onOpen3DViewer={() => {
-              onOpen3DModal({
-                dayNum: todayDayNum,
-                sessionName: so ? baseWorkout.sessionTitleSo : baseWorkout.sessionTitleEn,
-                gender: book?.profile?.gender === 'dumar' ? 'dumar' : 'rag',
-                activeIndex: 0,
-                exercises: adaptedWorkout.exercises.map((ex, idx) => ({
-                  index: idx,
-                  title: ex.name,
-                  reps: `${ex.sets} sets × ${ex.reps}`,
-                  setsReps: `${ex.sets} × ${ex.reps}`,
-                  restPeriod: `${ex.restSec}s`,
-                  cue: so
-                    ? 'Si tartiib ah u samee adigoo neefsashadaada xakameynaya.'
-                    : 'Perform with controlled form and steady breathing.',
-                  instruction: so
-                    ? `${ex.name}: Samee ${ex.sets} wareeg oo min ${ex.reps} ah, u naso ${ex.restSec} ilbiriqsi.`
-                    : `${ex.name}: Complete ${ex.sets} sets of ${ex.reps}, resting ${ex.restSec}s between sets.`,
-                  steps: [
-                    so ? 'Isu diyaari booska saxda ah ee jirka.' : 'Set your starting posture safely.',
-                    so ? `Samee ${ex.reps} si deggan oo aan degdeg lahayn.` : `Perform ${ex.reps} with smooth control.`,
-                    so ? `Naso ${ex.restSec} ilbiriqsi ka hor wareegga xiga.` : `Rest ${ex.restSec}s before the next set.`,
-                  ],
-                  muscles: ['core', 'legs'],
-                  focusAreas: [so ? baseWorkout.sessionTitleSo : baseWorkout.sessionTitleEn],
-                  defaultSec: Math.max(30, ex.restSec),
-                  poseKey: (ex.poseKey || 'squat') as ExercisePoseKey,
-                })),
-                exerciseDone: todayTracker.exerciseDone || {},
-                workoutDone: Boolean(todayTracker.workout),
-              });
-            }}
-          />
-        )}
-
-        {activeTab === 'horumarkayga' && (
-          <ProgressHistoryView
-            lang={lang}
-            progress={progress}
-            waterTargetGlasses={targets.waterTargetGlasses}
-          />
-        )}
-
-        {activeTab === 'profile' && (
-          <ProfileRemindersView
-            lang={lang}
-            onChangeLang={handleChangeLang}
-            book={book}
-            supportConfig={supportConfig}
-            reminders={reminders}
-            onChangeReminders={handleChangeReminders}
-            isOnline={isOnline}
-            hasPendingSync={hasPendingSync}
-            isSyncing={isSyncing}
-            onSyncNow={() => void runServerSync(allTrackers)}
-            onOpenClassicHome={() => onOpenClassicView('home')}
-            onOpenClassicOnboarding={() => onOpenClassicView('onboarding')}
-            onOpenClassicBook={() => onOpenClassicView('book')}
-            onOpenQrCheckin={() =>
-              onOpenQrCheckin(book?.passInfo?.passCode, book?.passInfo?.passToken)
-            }
-            onOpenAdmin={onOpenAdmin}
-            onTestAlarm={handleTestAlarm}
-            focusSectionId={focusSectionId}
-          />
-        )}
-      </main>
-
-      {/* Mobile Bottom Tab Bar (Thumb-zone navigation, 60px height — aggregate sticky height <= 15% of mobile viewport) */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E2E8F0]"
-      >
-        <div className="grid grid-cols-6 h-[60px]">
-          {NAV_ITEMS.map(({ id, shortSo, labelEn, Icon }) => {
-            const active = activeTab === id;
-            const showIncomplete = id === 'maanta' && validation.showRedWarning;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => handleNavigate(id)}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition ${
-                  active
-                    ? 'text-[#0F9D6E] font-bold'
-                    : showIncomplete
-                      ? 'text-[#DC2626] font-semibold'
-                      : 'text-[#64748B]'
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-                <span className="text-[10px] leading-none truncate max-w-[58px]">
-                  {so ? shortSo : labelEn}{showIncomplete ? ' !' : ''}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+        </nav>
+      </div>
     </div>
   );
 }

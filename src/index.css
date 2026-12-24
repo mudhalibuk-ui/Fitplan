@@ -1,10 +1,24 @@
 @import "tailwindcss";
 
+:root {
+  --fp-deep-green: #123D2B;
+  --fp-primary-green: #16A36A;
+  --fp-warm-white: #F5F4EF;
+  --fp-gold: #E8B86D;
+  --fp-dark-text: #202A25;
+  --fp-light-bg: #F8FAF8;
+  --fp-border: #E4EAE6;
+  --fp-muted: #5C6B63;
+}
+
 @layer base {
+  html,
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: #F7F8F5;
-    color: #0F2438;
+    background-color: #F8FAF8;
+    color: #202A25;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
 
   .font-mono-tabular {

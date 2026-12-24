@@ -284,18 +284,18 @@ export function TodayCheckinView({
         id="checkin-section-meals"
         className={missingSet.has('meals') ? 'border-[#FCA5A5] ring-1 ring-[#FECACA]' : ''}
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E8ECEA]">
+        <div className="flex flex-col gap-2 pb-4 border-b border-[#E8ECEA]">
           <div>
             <div className="flex items-center gap-2">
-              <Utensils className="w-4 h-4 text-[#0F9D6E]" />
-              <h2 className="text-base sm:text-lg font-bold text-[#0F2438]">
+              <Utensils className="w-4 h-4 text-[#16A36A]" />
+              <h2 className="text-base sm:text-lg font-bold text-[#123D2B]">
                 {so ? '1. Cuntada Maanta' : '1. Today’s Meals'}
               </h2>
               <span className="text-xs font-semibold text-[#DC2626]">
                 {so ? '(Muhiim)' : '(Required)'}
               </span>
             </div>
-            <div className="text-xs font-bold text-[#0F9D6E] mt-1">
+            <div className="text-xs font-bold text-[#16A36A] mt-1">
               {snapshot.selectionMode === 'automatic'
                 ? so
                   ? 'FITPLAN AYAA CUNTADA DOORTAY'
@@ -304,7 +304,7 @@ export function TodayCheckinView({
                   ? 'ADIGA AYAA CUNTADA DOORTAY'
                   : 'YOU CHOOSE YOUR MEALS'}
             </div>
-            <p className="text-xs text-[#64748B] mt-0.5">
+            <p className="text-xs text-[#5C6B63] mt-0.5">
               {so
                 ? 'Qadarka qorshaha FitPlan wuu xiran yahay. Hoos waxaad ku qori kartaa qadarka aad dhab ahaan cuntay si sax ah.'
                 : 'FitPlan’s prescribed portion is locked. Log the actual grams you consumed below without changing the prescribed plan.'}
@@ -320,17 +320,17 @@ export function TodayCheckinView({
 
             return (
               <div key={slot} className="py-4 first:pt-1 last:pb-1 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="flex flex-col gap-3">
                   <div className="space-y-1 min-w-0">
-                    <div className="text-xs font-semibold text-[#64748B]">
+                    <div className="text-xs font-semibold text-[#5C6B63]">
                       {so ? SLOT_LABELS[slot].so : SLOT_LABELS[slot].en} · {timeRange}
                     </div>
                     {entry ? (
                       <>
-                        <div className="text-base font-bold text-[#0F2438]">{entry.title}</div>
+                        <div className="text-base font-bold text-[#123D2B]">{entry.title}</div>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#475569] font-mono-tabular">
-                          <span className="inline-flex items-center gap-1 font-semibold text-[#0F2438]">
-                            <Lock className="w-3.5 h-3.5 text-[#0F9D6E]" />
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#123D2B]">
+                            <Lock className="w-3.5 h-3.5 text-[#16A36A]" />
                             {so ? 'Qadarka qorshaha FitPlan:' : 'FitPlan Prescribed:'} {entry.totalGrams} g
                           </span>
                           <span>·</span>
@@ -351,7 +351,7 @@ export function TodayCheckinView({
                       <button
                         type="button"
                         onClick={() => onOpenMealReplacement(slot)}
-                        className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F7F8F5] text-[#0F2438] text-xs font-bold whitespace-nowrap"
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAF8] text-[#123D2B] text-xs font-bold whitespace-nowrap"
                       >
                         {entry
                           ? so
@@ -366,7 +366,7 @@ export function TodayCheckinView({
                         <button
                           type="button"
                           onClick={() => onOpenMealReplacement(slot)}
-                          className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#FFFBEB] text-[#0F2438] text-xs font-bold whitespace-nowrap"
+                          className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#FFFBEB] text-[#123D2B] text-xs font-bold whitespace-nowrap"
                         >
                           {so ? 'Ma heli karo?' : 'Not available?'}
                         </button>
@@ -384,8 +384,8 @@ export function TodayCheckinView({
                         }}
                         className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition ${
                           isChecked
-                            ? 'bg-[#0F9D6E] text-white'
-                            : 'bg-[#0F2438] text-white hover:bg-[#19354F]'
+                            ? 'bg-[#16A36A] text-white'
+                            : 'bg-[#123D2B] text-white hover:bg-[#19354F]'
                         }`}
                       >
                         <Check className="w-4 h-4" />
@@ -397,15 +397,15 @@ export function TodayCheckinView({
 
                 {/* Clearly separated Actual Consumed Grams input (tracking only, never edits prescribed plan!) */}
                 {entry && (
-                  <div className="rounded-xl bg-[#F7F8F5] px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="rounded-xl bg-[#F8FAF8] px-3 py-3 flex flex-col gap-2.5">
                     <div>
                       <label
                         htmlFor={`consumed-grams-${slot}`}
-                        className="text-xs font-bold text-[#0F2438] block"
+                        className="text-xs font-bold text-[#123D2B] block"
                       >
                         {so ? 'Qadarka aad dhab ahaan cuntay (garaam):' : 'Actual amount consumed (grams):'}
                       </label>
-                      <span className="text-[11px] text-[#64748B]">
+                      <span className="text-[11px] text-[#5C6B63]">
                         {so
                           ? 'Kani waa diiwaangelintaada dhabta ah — ma beddelayo qadarka qorshaha FitPlan.'
                           : 'For your personal tracking only — never overrides FitPlan’s prescribed portion.'}
@@ -422,11 +422,11 @@ export function TodayCheckinView({
                         onChange={(e) =>
                           handleConsumedGramsChange(slot, entry, Math.max(0, Number(e.target.value) || 0))
                         }
-                        className="w-24 min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-center text-sm font-bold font-mono-tabular text-[#0F2438]"
+                        className="w-24 min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-center text-sm font-bold font-mono-tabular text-[#123D2B]"
                       />
                       <span className="text-xs font-semibold text-[#475569]">g</span>
                       {consumedRec && (
-                        <span className="text-xs font-mono-tabular text-[#0F9D6E] font-semibold whitespace-nowrap">
+                        <span className="text-xs font-mono-tabular text-[#16A36A] font-semibold whitespace-nowrap">
                           = {consumedRec.consumedKcal} kcal
                         </span>
                       )}
@@ -444,16 +444,16 @@ export function TodayCheckinView({
         id="checkin-section-water"
         className={missingSet.has('water') ? 'border-[#FCA5A5] ring-1 ring-[#FECACA]' : ''}
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-col gap-3.5">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Droplets className="w-4 h-4 text-[#0284C7]" />
-              <h2 className="text-base sm:text-lg font-bold text-[#0F2438]">
+              <h2 className="text-base sm:text-lg font-bold text-[#123D2B]">
                 {so ? '2. Biyaha Maanta' : '2. Water Intake'}
               </h2>
               <span className="text-xs font-semibold text-[#DC2626]">{so ? '(Muhiim)' : '(Required)'}</span>
             </div>
-            <p className="text-xs text-[#64748B]">
+            <p className="text-xs text-[#5C6B63]">
               {so
                 ? `Bartilmaameedkaaga: ${(waterTargetMl / 1000).toFixed(1)} L (${waterTargetGlasses} koob × 250ml).`
                 : `Your daily target: ${(waterTargetMl / 1000).toFixed(1)} L (${waterTargetGlasses} cups × 250ml).`}
@@ -470,15 +470,15 @@ export function TodayCheckinView({
                 })
               }
               aria-label={so ? 'Ka jar 1 koob' : 'Remove 1 cup'}
-              className="min-h-[44px] min-w-[44px] rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F7F8F5] flex items-center justify-center text-[#0F2438]"
+              className="min-h-[44px] min-w-[44px] rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAF8] flex items-center justify-center text-[#123D2B]"
             >
               <Minus className="w-4 h-4" />
             </button>
             <div className="text-center min-w-[110px]">
-              <div className="text-xl font-extrabold text-[#0F2438] font-mono-tabular">
+              <div className="text-xl font-extrabold text-[#123D2B] font-mono-tabular">
                 {checkin.waterGlasses} {so ? 'koob' : 'cups'}
               </div>
-              <div className="text-xs text-[#64748B] font-mono-tabular">
+              <div className="text-xs text-[#5C6B63] font-mono-tabular">
                 {((checkin.waterGlasses * 250) / 1000).toFixed(2)} L
               </div>
             </div>
@@ -491,7 +491,7 @@ export function TodayCheckinView({
                 })
               }
               aria-label={so ? 'Ku dar 1 koob' : 'Add 1 cup'}
-              className="min-h-[44px] min-w-[44px] rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] flex items-center justify-center text-white"
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-[#16A36A] hover:bg-[#128A59] flex items-center justify-center text-white"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -506,12 +506,12 @@ export function TodayCheckinView({
       >
         <div className="space-y-3">
           <div className="flex items-center gap-2">
-            <h2 className="text-base sm:text-lg font-bold text-[#0F2438]">
+            <h2 className="text-base sm:text-lg font-bold text-[#123D2B]">
               {so ? '3. Xaaladda Jimicsiga Maanta' : '3. Today’s Workout Status'}
             </h2>
             <span className="text-xs font-semibold text-[#DC2626]">{so ? '(Muhiim)' : '(Required)'}</span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 gap-2">
             {(
               [
                 { id: 'completed', so: 'Waan dhammeeyey', en: 'Completed' },
@@ -527,8 +527,8 @@ export function TodayCheckinView({
                   onClick={() => patchCheckin({ workoutStatus: opt.id })}
                   className={`min-h-[46px] px-4 py-2.5 rounded-xl border text-sm font-bold transition ${
                     active
-                      ? 'bg-[#0F9D6E] border-[#0F9D6E] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#0F2438] hover:bg-[#F7F8F5]'
+                      ? 'bg-[#16A36A] border-[#16A36A] text-white'
+                      : 'bg-white border-[#CBD5E1] text-[#123D2B] hover:bg-[#F8FAF8]'
                   }`}
                 >
                   {so ? opt.so : opt.en}
@@ -551,12 +551,12 @@ export function TodayCheckinView({
         <div className="space-y-5">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-base sm:text-lg font-bold text-[#0F2438]">
+              <h2 className="text-base sm:text-lg font-bold text-[#123D2B]">
                 {so ? '4. Daalka, Tamarta & Soo Kabashada' : '4. Fatigue, Energy & Recovery'}
               </h2>
               <span className="text-xs font-semibold text-[#DC2626]">{so ? '(Muhiim)' : '(Required)'}</span>
             </div>
-            <p className="text-xs text-[#64748B] mt-1">
+            <p className="text-xs text-[#5C6B63] mt-1">
               {so
                 ? 'FitPlan wuxuu xogtan u adeegsadaa inuu si badbaado leh kuugu habeeyo culeyska jimicsiga.'
                 : 'FitPlan uses this feedback to safely adjust your workout intensity and recovery.'}
@@ -565,7 +565,7 @@ export function TodayCheckinView({
 
           {/* Fatigue 1-5 */}
           <div className="space-y-2">
-            <div className="text-xs font-bold text-[#0F2438]">
+            <div className="text-xs font-bold text-[#123D2B]">
               {so ? 'Ma dareemaysaa daal? (1 = Daal ma jiro, 5 = Daal daran)' : 'Fatigue level (1 = None, 5 = Severe)'}
             </div>
             <div className="grid grid-cols-5 gap-2">
@@ -576,8 +576,8 @@ export function TodayCheckinView({
                   onClick={() => patchCheckin({ fatigueLevel: lvl })}
                   className={`min-h-[44px] rounded-xl border text-sm font-bold font-mono-tabular transition ${
                     checkin.fatigueLevel === lvl
-                      ? 'bg-[#0F2438] border-[#0F2438] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#0F2438] hover:bg-[#F7F8F5]'
+                      ? 'bg-[#123D2B] border-[#123D2B] text-white'
+                      : 'bg-white border-[#CBD5E1] text-[#123D2B] hover:bg-[#F8FAF8]'
                   }`}
                 >
                   {lvl}
@@ -588,10 +588,10 @@ export function TodayCheckinView({
 
           {/* Recovery Status */}
           <div className="space-y-2">
-            <div className="text-xs font-bold text-[#0F2438]">
+            <div className="text-xs font-bold text-[#123D2B]">
               {so ? 'Sidee tahay soo kabashadaadu?' : 'How is your recovery today?'}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 gap-2">
               {(
                 [
                   { id: 'good', so: 'Wanaagsan (Diyaar)', en: 'Good (Ready)' },
@@ -605,8 +605,8 @@ export function TodayCheckinView({
                   onClick={() => patchCheckin({ recoveryStatus: opt.id })}
                   className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-bold transition ${
                     checkin.recoveryStatus === opt.id
-                      ? 'bg-[#0F9D6E] border-[#0F9D6E] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#0F2438] hover:bg-[#F7F8F5]'
+                      ? 'bg-[#16A36A] border-[#16A36A] text-white'
+                      : 'bg-white border-[#CBD5E1] text-[#123D2B] hover:bg-[#F8FAF8]'
                   }`}
                 >
                   {so ? opt.so : opt.en}
@@ -616,7 +616,7 @@ export function TodayCheckinView({
           </div>
 
           {/* Optional Energy & Soreness quick scales */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#E8ECEA]">
+          <div className="grid grid-cols-1 gap-4 pt-2 border-t border-[#E8ECEA]">
             <div className="space-y-2">
               <div className="text-xs font-semibold text-[#475569]">
                 {so ? 'Sidee tamartaadu tahay? (1–5)' : 'Energy level (1–5)'}
@@ -629,8 +629,8 @@ export function TodayCheckinView({
                     onClick={() => patchCheckin({ energyLevel: lvl })}
                     className={`min-h-[40px] rounded-lg border text-xs font-bold font-mono-tabular ${
                       checkin.energyLevel === lvl
-                        ? 'bg-[#0F2438] border-[#0F2438] text-white'
-                        : 'bg-white border-[#CBD5E1] text-[#0F2438]'
+                        ? 'bg-[#123D2B] border-[#123D2B] text-white'
+                        : 'bg-white border-[#CBD5E1] text-[#123D2B]'
                     }`}
                   >
                     {lvl}
@@ -650,8 +650,8 @@ export function TodayCheckinView({
                     onClick={() => patchCheckin({ sorenessLevel: lvl })}
                     className={`min-h-[40px] rounded-lg border text-xs font-bold font-mono-tabular ${
                       checkin.sorenessLevel === lvl
-                        ? 'bg-[#0F2438] border-[#0F2438] text-white'
-                        : 'bg-white border-[#CBD5E1] text-[#0F2438]'
+                        ? 'bg-[#123D2B] border-[#123D2B] text-white'
+                        : 'bg-white border-[#CBD5E1] text-[#123D2B]'
                     }`}
                   >
                     {lvl}
@@ -668,11 +668,11 @@ export function TodayCheckinView({
         id="checkin-section-sleep"
         className={missingSet.has('sleep') ? 'border-[#FCA5A5] ring-1 ring-[#FECACA]' : ''}
       >
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 gap-5">
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <Moon className="w-4 h-4 text-[#0F2438]" />
-              <h2 className="text-base font-bold text-[#0F2438]">
+              <Moon className="w-4 h-4 text-[#123D2B]" />
+              <h2 className="text-base font-bold text-[#123D2B]">
                 {so ? '5. Hurdada' : '5. Sleep'}
               </h2>
               <span className="text-xs font-semibold text-[#DC2626]">{so ? '(Muhiim)' : '(Required)'}</span>
@@ -689,7 +689,7 @@ export function TodayCheckinView({
                   const v = Number(e.target.value);
                   patchCheckin({ sleepHours: Number.isFinite(v) && v > 0 ? v : null });
                 }}
-                className="w-28 min-h-[44px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-sm font-bold font-mono-tabular text-[#0F2438]"
+                className="w-28 min-h-[44px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-sm font-bold font-mono-tabular text-[#123D2B]"
               />
               <span className="text-xs font-semibold text-[#475569]">{so ? 'saacadood' : 'hours'}</span>
             </div>
@@ -707,8 +707,8 @@ export function TodayCheckinView({
                   onClick={() => patchCheckin({ sleepQuality: q.id })}
                   className={`min-h-[40px] px-3 py-1.5 rounded-lg border text-xs font-semibold ${
                     checkin.sleepQuality === q.id
-                      ? 'bg-[#0F2438] border-[#0F2438] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#0F2438]'
+                      ? 'bg-[#123D2B] border-[#123D2B] text-white'
+                      : 'bg-white border-[#CBD5E1] text-[#123D2B]'
                   }`}
                 >
                   {so ? q.so : q.en}
@@ -723,7 +723,7 @@ export function TodayCheckinView({
                   className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-2 transition ${
                     googleSleepConnected
                       ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#065F46] hover:bg-[#D1FAE5]'
-                      : 'bg-white border-[#CBD5E1] text-[#0F2438] hover:border-[#0F9D6E]'
+                      : 'bg-white border-[#CBD5E1] text-[#123D2B] hover:border-[#16A36A]'
                   }`}
                 >
                   <Moon className="w-3.5 h-3.5 shrink-0" />
@@ -749,10 +749,10 @@ export function TodayCheckinView({
           {/* Optional Weight (never required daily) */}
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-[#0F2438]">
+              <h2 className="text-base font-bold text-[#123D2B]">
                 {so ? 'Miisaanka Maanta' : 'Today’s Weight'}
               </h2>
-              <span className="text-xs font-medium text-[#64748B]">
+              <span className="text-xs font-medium text-[#5C6B63]">
                 {so ? '(Ikhtiyaari — khasab ma aha)' : '(Optional)'}
               </span>
             </div>
@@ -768,11 +768,11 @@ export function TodayCheckinView({
                   const v = Number(e.target.value);
                   patchCheckin({ weightKg: Number.isFinite(v) && v > 25 ? v : null });
                 }}
-                className="w-32 min-h-[44px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-sm font-bold font-mono-tabular text-[#0F2438]"
+                className="w-32 min-h-[44px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-sm font-bold font-mono-tabular text-[#123D2B]"
               />
               <span className="text-xs font-semibold text-[#475569]">kg</span>
             </div>
-            <p className="text-xs text-[#64748B] leading-relaxed">
+            <p className="text-xs text-[#5C6B63] leading-relaxed">
               {so
                 ? 'Isbeddelka yar ee maalinlaha ah ee miisaanku waa caadi (biyo & cunto) — waxba kama dhigna inuu dufanku kordhay ama yaraaday.'
                 : 'Small daily weight fluctuations are normal water shifts, not fat gain or loss.'}
@@ -782,15 +782,15 @@ export function TodayCheckinView({
       </WellnessCard>
 
       {/* Primary Save Button */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-        <p className="text-xs text-[#64748B]">
+      <div className="flex flex-col gap-3 pt-1">
+        <p className="text-xs text-[#5C6B63]">
           {so
             ? 'Marka aad buuxiso dhammaan 6-da qodob ee muhiimka ah, digniinta cas si otomaatig ah ayay u baxdaa.'
             : 'Once all 6 required fields are completed, the red warning clears automatically.'}
         </p>
         <button
           type="submit"
-          className="min-h-[48px] px-6 py-3 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition whitespace-nowrap"
+          className="min-h-[48px] px-6 py-3 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition whitespace-nowrap"
         >
           <Save className="w-4 h-4" />
           <span>{so ? 'Kaydi Xogta Maanta' : 'Save Daily Check-In'}</span>
