@@ -1241,6 +1241,15 @@ export function CustomerAppShell({
             bookPlanActive={bookPlanActive}
             overriddenSlots={overriddenSlots}
             onResetSlotToBook={handleResetMealSlotToBook}
+            userGoal={String(effectiveBook?.profile?.goal || 'fitness')}
+            isPregnant={
+              effectiveBook?.profile?.gender === 'dumar' &&
+              effectiveBook?.profile?.femaleStatus === 'pregnant'
+            }
+            isBreastfeeding={
+              effectiveBook?.profile?.gender === 'dumar' &&
+              effectiveBook?.profile?.femaleStatus === 'breastfeeding'
+            }
           />
         )}
 

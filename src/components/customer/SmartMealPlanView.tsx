@@ -45,6 +45,13 @@ import type { SavedFoodCatalogState } from '../SomaliFoodCatalogModal';
 import type { AppLanguage } from '../../lib/customerStore';
 import { SemanticBanner, WellnessCard } from './ui';
 import { SectionHeroBanner } from './SectionHeroBanner';
+import { CompoundMealBuilderModal } from './CompoundMealBuilderModal';
+import {
+  getClinicalSweetenerAndOilRule,
+  solvedCompoundToSyncedMealEntry,
+  type CompoundMealSlot,
+  type SolvedCompoundMeal,
+} from '../../lib/clinicalCompoundMeals';
 
 interface SmartMealPlanViewProps {
   lang: AppLanguage;
@@ -73,6 +80,10 @@ interface SmartMealPlanViewProps {
   /** Slots the customer dynamically swapped in the App for today (Book remains unchanged). */
   overriddenSlots?: Partial<Record<ReplaceableMealSlot, boolean>>;
   onResetSlotToBook?: (slot: ReplaceableMealSlot) => void;
+  /** Customer clinical profile context for sugar/oil/honey & mass-gain shake prescriptions. */
+  userGoal?: string;
+  isPregnant?: boolean;
+  isBreastfeeding?: boolean;
 }
 
 const SLOT_TITLES: Record<ReplaceableMealSlot, { so: string; en: string }> = {
@@ -120,6 +131,9 @@ export function SmartMealPlanView({
   bookPlanActive = false,
   overriddenSlots = {},
   onResetSlotToBook,
+  userGoal = 'fitness',
+  isPregnant = false,
+  isBreastfeeding = false,
 }: SmartMealPlanViewProps) {
   const so = lang === 'so';
   const activeMode: ActiveMealPlanningMode = toActiveMealPlanningMode(
@@ -138,6 +152,18 @@ export function SmartMealPlanView({
   const [swapFilterCat, setSwapFilterCat] = useState<CatalogCategoryKey>('all');
   const [myChoiceSuccess, setMyChoiceSuccess] = useState<MyFoodChoiceSlotResultSuccess | null>(null);
   const [myChoiceError, setMyChoiceError] = useState<ReplaceMealFoodFailure | null>(null);
+
+  // Simple 5-part Clinical Compound Plate Builder modal (works cleanly in both modes!)
+  const [compoundTarget, setCompoundTarget] = useState<{
+    slot: CompoundMealSlot;
+    slotIndex: number;
+    targetKcal: number;
+  } | null>(null);
+  const [compoundToast, setCompoundToast] = useState<string>('');
+  const clinicalRule = useMemo(
+    () => getClinicalSweetenerAndOilRule(userGoal, isPregnant, isBreastfeeding),
+    [userGoal, isPregnant, isBreastfeeding],
+  );
 
   // Automatic feedback modal state (NEVER opened in My Food Choice mode)
   const [autoFeedbackTarget, setAutoFeedbackTarget] = useState<{
@@ -233,6 +259,88 @@ export function SmartMealPlanView({
     } else {
       setMyChoiceError(res);
     }
+  };
+
+  // Clinical 5-Part Compound Plate Builder: apply solved doctor-calculated plate dynamically for today
+  const handleApplyCompoundMeal = (solved: SolvedCompoundMeal) => {
+    if (!compoundTarget) return;
+    const newEntry = solvedCompoundToSyncedMealEntry(solved, compoundTarget.slotIndex);
+    const prevSlot = snapshot.daySlots.find((ds) => ds.slotIndex === compoundTarget.slotIndex);
+    const prevEntry = prevSlot?.items[0] || null;
+
+    const updatedDaySlots = snapshot.daySlots.map((ds) =>
+      ds.slotIndex === compoundTarget.slotIndex
+        ? {
+            ...ds,
+            items: [newEntry],
+            isEmpty: false,
+            emptyReason: undefined,
+          }
+        : ds,
+    );
+
+    const allMealEntries = updatedDaySlots.flatMap((ds) => ds.items);
+    const dailyTotals = {
+      kcal: Math.round(allMealEntries.reduce((s, e) => s + (e.kcalApprox || 0), 0)),
+      proteinG: Math.round(allMealEntries.reduce((s, e) => s + (e.pGrams || 0), 0) * 10) / 10,
+      carbsG: Math.round(allMealEntries.reduce((s, e) => s + (e.cGrams || 0), 0) * 10) / 10,
+      fatG: Math.round(allMealEntries.reduce((s, e) => s + (e.fGrams || 0), 0) * 10) / 10,
+      fiberG: Math.round(allMealEntries.reduce((s, e) => s + (e.fiberGrams || 0), 0) * 10) / 10,
+      totalGrams: Math.round(allMealEntries.reduce((s, e) => s + (e.totalGrams || 0), 0)),
+      addedOilGrams: Math.round(allMealEntries.reduce((s, e) => s + (e.addedOilGrams || 0), 0)),
+    };
+
+    const updatedSnapshot: SyncedCatalogPlanSnapshot = {
+      ...snapshot,
+      daySlots: updatedDaySlots,
+      dailyTotals,
+      pools: {
+        ...snapshot.pools,
+        breakfast:
+          compoundTarget.slot === 'breakfast' ? [newEntry] : snapshot.pools.breakfast,
+        lunch: compoundTarget.slot === 'lunch' ? [newEntry] : snapshot.pools.lunch,
+        dinner: compoundTarget.slot === 'dinner' ? [newEntry] : snapshot.pools.dinner,
+      },
+    };
+
+    const record: MealReplacementRecord = {
+      dateIso: todayDateIso,
+      slot: compoundTarget.slot,
+      slotIndex: compoundTarget.slotIndex,
+      mode: activeMode,
+      feedbackType: 'manual_choice',
+      reason: 'Dhis Saxanka (5 Qaybood)',
+      previousTitle: prevEntry?.title || SLOT_TITLES[compoundTarget.slot].so,
+      newTitle: newEntry.title,
+      newId: newEntry.id,
+      newKind: newEntry.kind,
+      prescribedGrams: newEntry.totalGrams,
+      kcalApprox: newEntry.kcalApprox,
+      replacedAt: new Date().toISOString(),
+    };
+
+    const res: MyFoodChoiceSlotResultSuccess = {
+      ok: true,
+      prescribedGramsLocked: true,
+      replacedEntry: newEntry,
+      previousEntry: prevEntry,
+      targetSlotKcal: compoundTarget.targetKcal,
+      remainingDailyKcal: Math.max(0, snapshot.goalSummary.targetCalories - dailyTotals.kcal),
+      updatedSnapshot,
+      updatedSelectedItems: catalogState.customSelectedItems || catalogState.selectedItems || [],
+      record,
+      confirmationSo: `Saxankaaga cusub (${newEntry.title}) waa la kaydiyey.`,
+      confirmationEn: `Your new clinical plate (${newEntry.title}) has been saved.`,
+      warnings: newEntry.warnings,
+    };
+
+    onApplyMyFoodChoiceReplacement(res);
+    setCompoundToast(
+      so
+        ? `${newEntry.title}: ${newEntry.kcalApprox} kcal · P ${newEntry.pGrams}g · C ${newEntry.cGrams}g · F ${newEntry.fGrams}g. Waxaa si dynamic ah loogu kaydiyey App-ka — Buuggaaga asalka ah lama beddelin.`
+        : `${newEntry.title}: ${newEntry.kcalApprox} kcal · P ${newEntry.pGrams}g · C ${newEntry.cGrams}g · F ${newEntry.fGrams}g. Saved dynamically in your App — your static Book remains unchanged.`,
+    );
+    setCompoundTarget(null);
   };
 
   // My Food Choice: clear slot back to empty ("Cunto dooro.")
@@ -647,6 +755,75 @@ export function SmartMealPlanView({
         />
       )}
 
+      {compoundToast && (
+        <SemanticBanner
+          tone="green"
+          title={so ? 'Saxankaaga 5-ta Qaybood Waa La Kaydiyey' : 'Clinical 5-Part Plate Applied'}
+          body={compoundToast}
+        />
+      )}
+
+      {/* Clinical Daily Oil, Sugar, Honey & Mass-Gain Shake Summary Strip */}
+      <WellnessCard className="space-y-2.5 bg-[#F7F8F5] border-[#E2E8F0]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-extrabold text-[#0F2438]">
+            {so
+              ? 'Xadka Saliidda, Sonkorta & Malabka ee Qorshahaaga'
+              : 'Your Prescribed Oil, Sugar & Honey Limits'}
+          </div>
+          <span className="text-[11px] font-bold text-[#0F9D6E]">
+            {so ? 'Qorshe Cilmiyeysan' : 'Clinical Guidance'}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs text-[#334155]">
+          <div className="rounded-xl bg-white border border-[#E8ECEA] p-3">
+            <div className="text-[11px] font-bold text-[#64748B]">
+              {so ? 'Saliidda (Hal Nooc oo Xaddidan)' : 'Cooking Oil (Controlled)'}
+            </div>
+            <div className="font-bold text-[#0F2438] mt-0.5">{clinicalRule.oilCapLabelSo}</div>
+            <div className="text-[11px] text-[#64748B] mt-0.5">
+              {so ? 'Saliid Saytuun ama Saliid Caadi ah' : 'Olive oil or regular cooking oil'}
+            </div>
+          </div>
+          <div className="rounded-xl bg-white border border-[#E8ECEA] p-3">
+            <div className="text-[11px] font-bold text-[#64748B]">
+              {so ? 'Sonkorta Cabitaanka' : 'Drink Sugar'}
+            </div>
+            <div className="font-bold text-[#0F2438] mt-0.5">
+              {clinicalRule.sugarTeaspoonsPerCup === 0
+                ? so
+                  ? 'Sonkor la’aan (0g)'
+                  : 'No sugar (0g)'
+                : so
+                  ? `Ugu badnaan ${clinicalRule.sugarTeaspoonsPerCup} qaaddo yar (${clinicalRule.sugarGramsPerCup}g)`
+                  : `Max ${clinicalRule.sugarTeaspoonsPerCup} tsp (${clinicalRule.sugarGramsPerCup}g)`}
+            </div>
+            <div className="text-[11px] text-[#64748B] mt-0.5">
+              {so ? `Malab: ${clinicalRule.honeyLabelSo}` : `Honey: ${clinicalRule.honeyGramsRecommended}g`}
+            </div>
+          </div>
+          <div className="rounded-xl bg-white border border-[#E8ECEA] p-3">
+            <div className="text-[11px] font-bold text-[#64748B]">
+              {so ? 'Cabitaan Borotiin Badan (Shakes)' : 'High-Protein Shakes'}
+            </div>
+            <div className="font-bold text-[#0F2438] mt-0.5">
+              {String(userGoal).toLowerCase() === 'gain' && !isPregnant
+                ? so
+                  ? 'Haa — Ku dar 1 Mass-Gain Shake maalin kasta'
+                  : 'Yes — Add 1 Mass-Gain Shake daily'
+                : so
+                  ? 'Biyo / Shaah / Caano (Shake waa miisaan kordhin)'
+                  : 'Water / Tea / Milk (Shakes reserved for gain)'}
+            </div>
+            <div className="text-[11px] text-[#64748B] mt-0.5">
+              {so
+                ? 'Taabo “Dhis Saxanka” si aad u xulato 5-ta qaybood'
+                : 'Tap “Build Plate” to customize all 5 parts'}
+            </div>
+          </div>
+        </div>
+      </WellnessCard>
+
       {/* MEAL SLOT CARDS (Strictly Mode-Separated Controls) */}
       <div className="space-y-4">
         {snapshot.daySlots.map((slotObj) => {
@@ -722,22 +899,34 @@ export function SmartMealPlanView({
                     <button
                       type="button"
                       onClick={() => {
-                        setPickerTarget({ slot: slotObj.slotType, slotIndex: slotObj.slotIndex });
-                        setSwapFilterCat(slotObj.slotType);
-                        setSwapQuery('');
-                        setMyChoiceError(null);
+                        if (slotObj.slotType === 'breakfast' || slotObj.slotType === 'lunch' || slotObj.slotType === 'dinner') {
+                          setCompoundTarget({
+                            slot: slotObj.slotType,
+                            slotIndex: slotObj.slotIndex,
+                            targetKcal: slotObj.targetKcal,
+                          });
+                        } else {
+                          setPickerTarget({ slot: slotObj.slotType, slotIndex: slotObj.slotIndex });
+                          setSwapFilterCat(slotObj.slotType);
+                          setSwapQuery('');
+                          setMyChoiceError(null);
+                        }
                       }}
                       className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
                     >
                       <ArrowLeftRight className="w-4 h-4" />
                       <span>
-                        {entry
+                        {slotObj.slotType === 'breakfast' || slotObj.slotType === 'lunch' || slotObj.slotType === 'dinner'
                           ? so
-                            ? 'Beddel Cuntada'
-                            : 'Change Food'
-                          : so
-                            ? 'Dooro Cunto'
-                            : 'Choose Food'}
+                            ? 'Dhis Saxanka (5 Qaybood)'
+                            : 'Build Plate (5 Parts)'
+                          : entry
+                            ? so
+                              ? 'Beddel Cuntada'
+                              : 'Change Food'
+                            : so
+                              ? 'Dooro Cunto'
+                              : 'Choose Food'}
                       </span>
                     </button>
                     {entry && (
@@ -832,6 +1021,23 @@ export function SmartMealPlanView({
                         <Check className="w-4 h-4" />
                         <span>{so ? 'Waan cunay' : eaten ? 'Eaten' : 'I ate this'}</span>
                       </button>
+
+                      {(slotObj.slotType === 'breakfast' || slotObj.slotType === 'lunch' || slotObj.slotType === 'dinner') && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCompoundTarget({
+                              slot: slotObj.slotType as CompoundMealSlot,
+                              slotIndex: slotObj.slotIndex,
+                              targetKcal: slotObj.targetKcal,
+                            })
+                          }
+                          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F9D6E] hover:bg-[#0D8A60] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                        >
+                          <ArrowLeftRight className="w-4 h-4" />
+                          <span>{so ? 'Dhis Saxanka (5 Qaybood)' : 'Build Plate'}</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -1282,6 +1488,40 @@ export function SmartMealPlanView({
             </div>
           </div>
         </div>
+      )}
+
+      {/* SIMPLE 5-PART CLINICAL COMPOUND PLATE BUILDER */}
+      {compoundTarget && (
+        <CompoundMealBuilderModal
+          lang={lang}
+          slot={compoundTarget.slot}
+          targetKcal={compoundTarget.targetKcal}
+          targetProteinG={Math.round(
+            (snapshot.goalSummary.proteinGrams || 110) *
+              (compoundTarget.slot === 'lunch' ? 0.38 : compoundTarget.slot === 'breakfast' ? 0.31 : 0.31),
+          )}
+          targetFatG={Math.round(
+            (snapshot.goalSummary.fatGrams || 55) *
+              (compoundTarget.slot === 'lunch' ? 0.36 : 0.32),
+          )}
+          goal={userGoal}
+          isPregnant={isPregnant}
+          isBreastfeeding={isBreastfeeding}
+          onClose={() => setCompoundTarget(null)}
+          onApply={handleApplyCompoundMeal}
+          onSwitchToFullCatalog={
+            isMyFoodChoice
+              ? () => {
+                  const t = compoundTarget;
+                  setCompoundTarget(null);
+                  setPickerTarget({ slot: t.slot, slotIndex: t.slotIndex });
+                  setSwapFilterCat(t.slot);
+                  setSwapQuery('');
+                  setMyChoiceError(null);
+                }
+              : undefined
+          }
+        />
       )}
     </div>
   );
