@@ -8,6 +8,7 @@ import {
   Globe,
   HelpCircle,
   Home,
+  Moon,
   QrCode,
   RefreshCw,
   Shield,
@@ -41,6 +42,9 @@ interface ProfileRemindersViewProps {
   onOpenQrCheckin: () => void;
   onOpenAdmin: () => void;
   onTestAlarm?: () => Promise<{ notifStatus: string; soundPlayed: boolean }>;
+  onOpenGoogleSleep?: () => void;
+  googleSleepConnected?: boolean;
+  googleSleepEmail?: string;
   focusSectionId?: string;
 }
 
@@ -61,6 +65,9 @@ export function ProfileRemindersView({
   onOpenQrCheckin,
   onOpenAdmin,
   onTestAlarm,
+  onOpenGoogleSleep,
+  googleSleepConnected = false,
+  googleSleepEmail = '',
   focusSectionId,
 }: ProfileRemindersViewProps) {
   const so = lang === 'so';
@@ -274,6 +281,52 @@ export function ProfileRemindersView({
             </button>
           )}
         </div>
+
+        {/* Google Sleep / Fit Integration */}
+        {onOpenGoogleSleep && (
+          <div className="rounded-xl bg-[#F5F4EF] border border-[#E4EAE6] p-3.5 flex flex-col gap-2.5">
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-[#123D2B] text-[#E8B86D] flex items-center justify-center shrink-0">
+                <Moon className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-[#123D2B]">
+                  {so ? 'Google Sleep / Google Fit' : 'Google Sleep / Google Fit'}
+                </div>
+                <div className="text-[11px] text-[#5C6B63] leading-snug">
+                  {googleSleepConnected
+                    ? googleSleepEmail ||
+                      (so
+                        ? 'Waa ku xiran yahay — warbixinta hurdada si otomaatig ah ayaa loo akhriyaa.'
+                        : 'Connected — sleep reports sync automatically.')
+                    : so
+                      ? 'Ku xir Google Fit si warbixinta hurdadaada maalinlaha ah si otomaatig ah looga soo akhriyo.'
+                      : 'Connect Google Fit to read your nightly sleep reports automatically.'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenGoogleSleep}
+              className={`w-full min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-2 transition ${
+                googleSleepConnected
+                  ? 'bg-[#EFFAF4] border border-[#16A36A] text-[#123D2B] hover:bg-[#DCF5E7]'
+                  : 'bg-[#16A36A] hover:bg-[#128A59] text-white'
+              }`}
+            >
+              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {googleSleepConnected
+                  ? so
+                    ? 'Cusboonaysii / Maamul Google Sleep'
+                    : 'Sync / Manage Google Sleep'
+                  : so
+                    ? 'Ku Xir Google Sleep'
+                    : 'Connect Google Sleep'}
+              </span>
+            </button>
+          </div>
+        )}
 
         {/* Existing FitPlan Flows: Original Home, Onboarding/Pricing, Classic Book, QR Check-In */}
         <div className="flex flex-wrap gap-2.5 pt-1">

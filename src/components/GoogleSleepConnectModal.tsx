@@ -129,19 +129,19 @@ export function GoogleSleepConnectModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md rounded-3xl bg-[#152639] border border-slate-700 p-6 shadow-2xl text-[#F8FAFC] space-y-5">
-        <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-700/70">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#123D2B]/55 backdrop-blur-xs p-0 sm:p-4">
+      <div className="w-full max-w-[430px] rounded-t-3xl sm:rounded-3xl bg-white border border-[#E4EAE6] p-5 pb-7 sm:p-6 shadow-2xl text-[#202A25] space-y-4">
+        <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-[#EDF2EE]">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-[#10B981] shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-[#123D2B] text-[#E8B86D] flex items-center justify-center shrink-0">
               <Moon className="w-5 h-5" />
             </div>
             <div>
-              <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#10B981]">
-                Google Fit · Hurdada Maalinlaha Ah
+              <div className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#16A36A]">
+                Google Sleep · Google Fit
               </div>
-              <h3 className="text-lg font-extrabold text-white leading-snug">
-                Ku Xir Xisaabinta Hurdada Otomaatig
+              <h3 className="text-base font-extrabold text-[#123D2B] leading-snug">
+                Ku Xir Warbixinta Hurdada Otomaatig
               </h3>
             </div>
           </div>
@@ -149,35 +149,35 @@ export function GoogleSleepConnectModal({
             type="button"
             onClick={onClose}
             aria-label="Xir"
-            className="min-h-[38px] min-w-[38px] rounded-xl bg-[#0F1E2E] border border-slate-700 flex items-center justify-center text-slate-300 hover:text-white transition"
+            className="min-h-[38px] min-w-[38px] rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] flex items-center justify-center text-[#5C6B63] hover:text-[#123D2B] transition shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-          Marka aad oggolaansho siiso <strong>Google Fit</strong>, FitPlan wuxuu si otomaatig ah u akhriyeyaa saacadaha aad seexatay habeenkii wuxuuna saxayaa diiwaankaaga hurdada maalinlaha ah.
+        <p className="text-xs text-[#5C6B63] leading-relaxed">
+          Marka aad oggolaansho siiso <strong className="text-[#123D2B]">Google Fit / Google Sleep</strong>, FitPlan wuxuu si otomaatig ah u akhriyeyaa saacadaha aad seexatay habeenkii wuxuuna ku soo bandhigayaa warbixintaada hurdada maalinlaha ah.
         </p>
 
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-200 text-xs font-semibold">
+          <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-xs font-semibold leading-relaxed">
             {errorMsg}
           </div>
         )}
 
         {emptyMsg && (
-          <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold leading-relaxed">
+          <div className="p-3 rounded-xl bg-[#FDF8EE] border border-[#EFE0BC] text-[#7C5315] text-xs font-semibold leading-relaxed">
             {emptyMsg}
           </div>
         )}
 
         {!token ? (
-          <div className="space-y-3">
+          <div className="space-y-3 pt-1">
             <button
               type="button"
               onClick={handleGoogleSignIn}
               disabled={isBusy}
-              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-[#1F1F1F] border border-[#747775]/40 font-semibold text-sm flex items-center justify-center gap-3 shadow-sm transition disabled:opacity-60"
+              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-white hover:bg-[#F8FAF8] text-[#1F1F1F] border border-[#CBD5E1] font-bold text-sm flex items-center justify-center gap-3 shadow-xs transition disabled:opacity-60"
             >
               <svg
                 version="1.1"
@@ -204,39 +204,39 @@ export function GoogleSleepConnectModal({
                 />
                 <path fill="none" d="M0 0h48v48H0z" />
               </svg>
-              <span>{isBusy ? 'Waxaa la xirayaa Google Fit...' : 'Sign in with Google'}</span>
+              <span>{isBusy ? 'Waxaa la xirayaa Google Sleep...' : 'Sign in with Google'}</span>
             </button>
-            <div className="text-[11px] text-slate-400 text-center">
+            <div className="text-[11px] text-[#5C6B63] text-center">
               Xogta hurdada oo keliya ayaa la akhriyaa iyadoo ogolaanshahaaga leh.
             </div>
           </div>
         ) : (
-          <div className="space-y-3">
-            <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35 flex items-center gap-2.5 text-xs">
-              <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+          <div className="space-y-3 pt-1">
+            <div className="p-3.5 rounded-xl bg-[#EFFAF4] border border-[#BCE6D1] flex items-center gap-2.5 text-xs">
+              <CheckCircle2 className="w-4 h-4 text-[#16A36A] shrink-0" />
               <div className="min-w-0">
-                <div className="font-extrabold text-[#10B981]">Google Fit Waa Ku Xiran Yahay</div>
-                {email && <div className="text-slate-300 truncate">{email}</div>}
+                <div className="font-extrabold text-[#123D2B]">Google Sleep Waa Ku Xiran Yahay</div>
+                {email && <div className="text-[#5C6B63] truncate">{email}</div>}
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-2.5">
+            <div className="flex flex-col gap-2">
               <button
                 type="button"
                 onClick={() => runSync(token, email)}
                 disabled={isBusy}
-                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-[#0F1E2E] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition disabled:opacity-60"
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition disabled:opacity-60"
               >
                 <RefreshCw className={`w-4 h-4 ${isBusy ? 'animate-spin' : ''}`} />
-                <span>{isBusy ? 'Waa la soo jiidayaa...' : 'Soo Jiid Hurdada Hadda'}</span>
+                <span>{isBusy ? 'Waa la soo jiidayaa...' : 'Soo Jiid Warbixinta Hurdada Hadda'}</span>
               </button>
               <button
                 type="button"
                 onClick={handleDisconnect}
                 disabled={isBusy}
-                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0F1E2E] border border-slate-600 hover:border-red-400 text-slate-300 hover:text-red-300 font-bold text-xs transition"
+                className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] hover:border-[#FCA5A5] text-[#5C6B63] hover:text-[#DC2626] font-bold text-xs transition"
               >
-                Ka Saar
+                Ka Saar Google Sleep
               </button>
             </div>
           </div>

@@ -2075,6 +2075,14 @@ export interface CustomerProgressSummary {
   workoutsCompleted: number;
   workoutConsistencyPct: number | null;
   avgSleepHours: number | null;
+  googleSleepDaysCount: number;
+  sleepHistory: Array<{
+    dayNum: number;
+    dateIso: string;
+    sleepHours: number;
+    sleepSource: 'google_fit' | 'manual';
+    sleepQuality: SleepQualityKey | null;
+  }>;
   recoverySummary: {
     goodDays: number;
     moderateDays: number;
@@ -2088,6 +2096,7 @@ export interface CustomerProgressSummary {
     waterGlasses: number;
     workoutStatus: string;
     sleepHours: number | null;
+    sleepSource: 'google_fit' | 'manual' | null;
     recoveryStatus: RecoveryStatusKey | null;
     weightKg: number | null;
     caloriesLogged: number | null;
@@ -2121,6 +2130,7 @@ export function computeCustomerProgressSummary(params: {
     .sort((a, b) => a.dayNum - b.dayNum);
 
   const weightHistory: CustomerProgressSummary['weightHistory'] = [];
+  const sleepHistory: CustomerProgressSummary['sleepHistory'] = [];
   const historyRows: CustomerProgressSummary['historyRows'] = [];
 
   let mealSlotsTotal = 0;
@@ -2136,6 +2146,7 @@ export function computeCustomerProgressSummary(params: {
   let workoutDaysTracked = 0;
   let sleepSum = 0;
   let sleepDays = 0;
+  let googleSleepDaysCount = 0;
   let goodDays = 0;
   let moderateDays = 0;
   let poorDays = 0;
@@ -2192,9 +2203,26 @@ export function computeCustomerProgressSummary(params: {
     }
 
     const sHours = Number(entry.dailyCheckin?.sleepHours ?? entry.sleepHours ?? 0);
-    if (Number.isFinite(sHours) && sHours > 0) {
-      sleepSum += sHours;
+    const validSleepHours = Number.isFinite(sHours) && sHours > 0 ? round1(sHours) : null;
+    const sleepSource: 'google_fit' | 'manual' | null =
+      validSleepHours !== null
+        ? entry.sleepSource === 'google_fit'
+          ? 'google_fit'
+          : 'manual'
+        : null;
+    if (validSleepHours !== null) {
+      sleepSum += validSleepHours;
       sleepDays++;
+      if (sleepSource === 'google_fit') {
+        googleSleepDaysCount++;
+      }
+      sleepHistory.push({
+        dayNum,
+        dateIso: computedDate,
+        sleepHours: validSleepHours,
+        sleepSource: sleepSource || 'manual',
+        sleepQuality: entry.dailyCheckin?.sleepQuality ?? null,
+      });
     }
 
     const rec = entry.dailyCheckin?.recoveryStatus || null;
@@ -2214,7 +2242,8 @@ export function computeCustomerProgressSummary(params: {
       mealsCompletedCount: mealsDone,
       waterGlasses: glasses,
       workoutStatus: wStatus,
-      sleepHours: sHours > 0 ? round1(sHours) : null,
+      sleepHours: validSleepHours,
+      sleepSource,
       recoveryStatus: rec,
       weightKg: validWeight,
       caloriesLogged: dayKcal,
@@ -2243,6 +2272,8 @@ export function computeCustomerProgressSummary(params: {
     workoutsCompleted,
     workoutConsistencyPct: workoutDaysTracked > 0 ? Math.round((workoutsCompleted / workoutDaysTracked) * 100) : null,
     avgSleepHours: sleepDays > 0 ? round1(sleepSum / sleepDays) : null,
+    googleSleepDaysCount,
+    sleepHistory: sleepHistory.reverse(),
     recoverySummary: {
       goodDays,
       moderateDays,

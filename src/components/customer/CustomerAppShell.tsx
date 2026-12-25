@@ -117,6 +117,10 @@ interface CustomerAppShellProps {
   onOpenGoogleSleep?: (opts?: { startIsoDate?: string; endIsoDate?: string }) => void;
   googleSleepConnected?: boolean;
   googleSleepEmail?: string;
+  demoGoogleSleepSync?: {
+    revision: number;
+    sleepByDate: Record<string, number>;
+  } | null;
   onOpenAdmin: () => void;
   /** Strictly in-memory frozen Demo Book snapshot forwarded from the read-only Book iframe. */
   demoBookPlanSnapshot?: BookPlanSnapshot | null;
@@ -149,6 +153,7 @@ export function CustomerAppShell({
   onOpenGoogleSleep,
   googleSleepConnected = false,
   googleSleepEmail = '',
+  demoGoogleSleepSync = null,
   onOpenAdmin,
   demoBookPlanSnapshot = null,
 }: CustomerAppShellProps) {
@@ -195,6 +200,98 @@ export function CustomerAppShell({
     setCatalogState(loadOrBuildCatalogState(freshBook));
     setAllTrackers(loadAllTrackers());
   }, [externalCatalogRevision, isDemoMode]);
+
+  // Apply real Google Sleep sync in-memory when user tests Google Sleep inside Demo mode
+  useEffect(() => {
+    if (!isDemoMode || !demoGoogleSleepSync) return;
+    const entries = Object.entries(demoGoogleSleepSync.sleepByDate || {}).sort(([a], [b]) =>
+      a.localeCompare(b),
+    );
+    if (entries.length === 0) return;
+    const nowIso = new Date().toISOString();
+    setAllTrackers((prevAll) => {
+      const next = { ...prevAll };
+      const startIso = book?.profile?.startDate || '';
+      let mapped = false;
+      if (startIso && /^\d{4}-\d{2}-\d{2}$/.test(startIso)) {
+        const [sy, sm, sd] = startIso.split('-').map(Number);
+        const startMs = new Date(sy, (sm || 1) - 1, sd || 1, 12, 0, 0).getTime();
+        for (const [dateKey, rawHrs] of entries) {
+          const hrs = Number(rawHrs);
+          if (!Number.isFinite(hrs) || hrs <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) continue;
+          const [dy, dm, dd] = dateKey.split('-').map(Number);
+          const dateMs = new Date(dy, (dm || 1) - 1, dd || 1, 12, 0, 0).getTime();
+          const dayNum = Math.round((dateMs - startMs) / 86400000) + 1;
+          if (dayNum < 1 || dayNum > 180) continue;
+          const key = String(dayNum);
+          const prev = next[key] || {};
+          const clampedHrs = Math.min(24, Math.round(hrs * 10) / 10);
+          next[key] = {
+            ...prev,
+            dateIso: dateKey,
+            sleep: true,
+            sleepHours: clampedHrs,
+            sleepSource: 'google_fit',
+            dailyCheckin: {
+              dateIso: dateKey,
+              mealsChecked: prev.dailyCheckin?.mealsChecked ?? Boolean(prev.breakfast || prev.lunch || prev.dinner),
+              waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
+              waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
+              workoutStatus: prev.dailyCheckin?.workoutStatus ?? (prev.workout ? 'completed' : 'pending'),
+              energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+              fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+              sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+              recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+              sleepHours: clampedHrs,
+              sleepQuality: prev.dailyCheckin?.sleepQuality ?? (clampedHrs >= 7 ? 'good' : clampedHrs >= 5.5 ? 'fair' : 'poor'),
+              weightKg: prev.dailyCheckin?.weightKg ?? null,
+              note: prev.dailyCheckin?.note ?? '',
+              updatedAt: nowIso,
+            },
+            updatedAt: nowIso,
+          };
+          mapped = true;
+        }
+      }
+      if (!mapped) {
+        const latest = entries[entries.length - 1];
+        if (latest) {
+          const [latestDate, rawHrs] = latest;
+          const hrs = Number(rawHrs);
+          if (Number.isFinite(hrs) && hrs > 0) {
+            const clampedHrs = Math.min(24, Math.round(hrs * 10) / 10);
+            const fallbackKey = String(getTodayDayIndex(book?.profile?.startDate, 90));
+            const prev = next[fallbackKey] || {};
+            next[fallbackKey] = {
+              ...prev,
+              dateIso: latestDate,
+              sleep: true,
+              sleepHours: clampedHrs,
+              sleepSource: 'google_fit',
+              dailyCheckin: {
+                dateIso: latestDate,
+                mealsChecked: prev.dailyCheckin?.mealsChecked ?? Boolean(prev.breakfast || prev.lunch || prev.dinner),
+                waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
+                waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
+                workoutStatus: prev.dailyCheckin?.workoutStatus ?? (prev.workout ? 'completed' : 'pending'),
+                energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+                fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+                sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+                recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+                sleepHours: clampedHrs,
+                sleepQuality: prev.dailyCheckin?.sleepQuality ?? (clampedHrs >= 7 ? 'good' : clampedHrs >= 5.5 ? 'fair' : 'poor'),
+                weightKg: prev.dailyCheckin?.weightKg ?? null,
+                note: prev.dailyCheckin?.note ?? '',
+                updatedAt: nowIso,
+              },
+              updatedAt: nowIso,
+            };
+          }
+        }
+      }
+      return next;
+    });
+  }, [demoGoogleSleepSync, isDemoMode, book?.profile?.startDate]);
 
   // Fetch real public support / payment config (never fabricate WhatsApp numbers)
   useEffect(() => {
@@ -1189,6 +1286,17 @@ export function CustomerAppShell({
               onOpenSupport={() => handleNavigate('profile', 'support-section')}
               onOpenClassicOnboarding={() => onOpenClassicView('onboarding')}
               onExportPdf={() => onOpenClassicView(isDemoMode ? 'book' : 'pdf')}
+              onOpenGoogleSleep={
+                onOpenGoogleSleep
+                  ? () =>
+                      onOpenGoogleSleep({
+                        startIsoDate: effectiveBook?.profile?.startDate || undefined,
+                        endIsoDate: todayDateIso,
+                      })
+                  : undefined
+              }
+              googleSleepConnected={googleSleepConnected}
+              googleSleepEmail={googleSleepEmail}
             />
           )}
 
@@ -1211,10 +1319,10 @@ export function CustomerAppShell({
               }}
               onOpenSupport={() => handleNavigate('profile', 'support-section')}
               onOpenGoogleSleep={
-                !isDemoMode && onOpenGoogleSleep
+                onOpenGoogleSleep
                   ? () =>
                       onOpenGoogleSleep({
-                        startIsoDate: book?.profile?.startDate || undefined,
+                        startIsoDate: effectiveBook?.profile?.startDate || undefined,
                         endIsoDate: todayDateIso,
                       })
                   : undefined
@@ -1330,6 +1438,17 @@ export function CustomerAppShell({
               onChangeWeekOffset={setWeekOffset}
               onNavigate={handleNavigate}
               waterTargetGlasses={targets.waterTargetGlasses}
+              onOpenGoogleSleep={
+                onOpenGoogleSleep
+                  ? () =>
+                      onOpenGoogleSleep({
+                        startIsoDate: effectiveBook?.profile?.startDate || undefined,
+                        endIsoDate: todayDateIso,
+                      })
+                  : undefined
+              }
+              googleSleepConnected={googleSleepConnected}
+              googleSleepEmail={googleSleepEmail}
             />
           )}
 
@@ -1353,6 +1472,17 @@ export function CustomerAppShell({
               }
               onOpenAdmin={onOpenAdmin}
               onTestAlarm={handleTestAlarm}
+              onOpenGoogleSleep={
+                onOpenGoogleSleep
+                  ? () =>
+                      onOpenGoogleSleep({
+                        startIsoDate: effectiveBook?.profile?.startDate || undefined,
+                        endIsoDate: todayDateIso,
+                      })
+                  : undefined
+              }
+              googleSleepConnected={googleSleepConnected}
+              googleSleepEmail={googleSleepEmail}
               focusSectionId={focusSectionId}
             />
           )}

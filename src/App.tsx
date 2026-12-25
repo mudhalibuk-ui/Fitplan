@@ -202,6 +202,10 @@ export default function App() {
     connected: Boolean(getInMemoryGoogleFitToken()),
     email: getCurrentGoogleFitUser()?.email || '',
   }));
+  const [demoGoogleSleepSync, setDemoGoogleSleepSync] = useState<{
+    revision: number;
+    sleepByDate: Record<string, number>;
+  } | null>(null);
   const [demoBookPlanSnapshot, setDemoBookPlanSnapshot] = useState<BookPlanSnapshot | null>(null);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -601,6 +605,7 @@ export default function App() {
             }}
             googleSleepConnected={googleSleepState.connected}
             googleSleepEmail={googleSleepState.email}
+            demoGoogleSleepSync={demoGoogleSleepSync}
             demoBookPlanSnapshot={demoBookPlanSnapshot}
           />
         </ViewErrorBoundary>
@@ -818,7 +823,13 @@ export default function App() {
             onClose={() => setGoogleSleepModalRange(null)}
             onSynced={({ result, email }) => {
               setGoogleSleepState({ connected: true, email });
-              if (!isDemoModeRef.current && Object.keys(result.sleepByDate || {}).length > 0) {
+              const syncedDates = Object.keys(result.sleepByDate || {});
+              if (isDemoModeRef.current && syncedDates.length > 0) {
+                setDemoGoogleSleepSync((prev) => ({
+                  revision: (prev?.revision || 0) + 1,
+                  sleepByDate: { ...result.sleepByDate },
+                }));
+              } else if (!isDemoModeRef.current && syncedDates.length > 0) {
                 const savedBook = loadSavedBook();
                 const targets = deriveNutritionTargetsFromBook(savedBook);
                 const startIso = savedBook?.profile?.startDate || '';
@@ -866,11 +877,12 @@ export default function App() {
                     };
                     changed = true;
                   }
-                } else {
-                  const latestDate = Object.keys(result.sleepByDate).sort().pop();
+                }
+                if (!changed) {
+                  const latestDate = syncedDates.sort().pop();
                   const hrs = latestDate ? Number(result.sleepByDate[latestDate]) : 0;
                   if (latestDate && Number.isFinite(hrs) && hrs > 0) {
-                    const dayNum = getTodayDayIndex(undefined, targets.totalDays);
+                    const dayNum = getTodayDayIndex(startIso || undefined, targets.totalDays);
                     const key = String(dayNum);
                     const prev = all[key] || {};
                     const clampedHrs = Math.min(24, Math.round(hrs * 10) / 10);

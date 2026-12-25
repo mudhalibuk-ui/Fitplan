@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Droplets, Lock, Minus, Moon, Plus, Save, Utensils } from 'lucide-react';
+import { Check, CheckCircle2, Droplets, Lock, Minus, Moon, Plus, Save, Utensils } from 'lucide-react';
 import type { SyncedCatalogPlanSnapshot, SyncedMealEntry } from '../../lib/fitplanDomain';
 import {
   calculateConsumedMealFromPlanned,
@@ -716,29 +716,39 @@ export function TodayCheckinView({
               ))}
             </div>
             {onOpenGoogleSleep && (
-              <div className="pt-2 border-t border-[#E8ECEA] space-y-1.5">
+              <div className="pt-2.5 border-t border-[#E8ECEA] space-y-2">
+                {todayTracker.sleepSource === 'google_fit' && (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#EFFAF4] border border-[#BCE6D1] text-[11px] font-bold text-[#123D2B]">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#16A36A]" />
+                    <span>
+                      {so
+                        ? 'Hurdada maanta waxaa laga soo akhriyey Google Sleep'
+                        : 'Today’s sleep was read from Google Sleep'}
+                    </span>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={onOpenGoogleSleep}
-                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-2 transition ${
+                  className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-2 transition ${
                     googleSleepConnected
-                      ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#065F46] hover:bg-[#D1FAE5]'
-                      : 'bg-white border-[#CBD5E1] text-[#123D2B] hover:border-[#16A36A]'
+                      ? 'bg-[#EFFAF4] border-[#16A36A] text-[#123D2B] hover:bg-[#DCF5E7]'
+                      : 'bg-[#123D2B] border-[#123D2B] text-white hover:bg-[#0D2E20]'
                   }`}
                 >
-                  <Moon className="w-3.5 h-3.5 shrink-0" />
+                  <Moon className="w-4 h-4 shrink-0 text-[#E8B86D]" />
                   <span>
                     {googleSleepConnected
                       ? so
-                        ? 'Cusboonaysii Google Fit Sleep'
-                        : 'Refresh Google Fit Sleep'
+                        ? 'Cusboonaysii Google Sleep / Fit'
+                        : 'Refresh Google Sleep / Fit'
                       : so
                         ? 'Ku Xir Google Sleep / Fit (Otomaatig)'
                         : 'Connect Google Sleep / Fit (Auto)'}
                   </span>
                 </button>
                 {googleSleepConnected && googleSleepEmail && (
-                  <div className="text-[11px] text-[#065F46] font-medium truncate">
+                  <div className="text-[11px] text-[#16A36A] font-semibold text-center truncate">
                     {so ? 'Ku xiran:' : 'Connected:'} {googleSleepEmail}
                   </div>
                 )}

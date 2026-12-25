@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { Calendar, Droplets, Dumbbell, Flame, Moon, Scale, Utensils } from 'lucide-react';
+import {
+  Calendar,
+  CheckCircle2,
+  Droplets,
+  Dumbbell,
+  Flame,
+  Moon,
+  RefreshCw,
+  Scale,
+  Utensils,
+} from 'lucide-react';
 import {
   resolveSectionHeroImage,
   type CustomerProgressSummary,
@@ -17,6 +27,9 @@ interface ProgressHistoryViewProps {
   onChangeWeekOffset?: (nextOffset: number) => void;
   onNavigate?: (tab: CustomerNavTab, sectionId?: string) => void;
   waterTargetGlasses: number;
+  onOpenGoogleSleep?: () => void;
+  googleSleepConnected?: boolean;
+  googleSleepEmail?: string;
 }
 
 export function ProgressHistoryView({
@@ -26,6 +39,9 @@ export function ProgressHistoryView({
   onChangeWeekOffset,
   onNavigate,
   waterTargetGlasses,
+  onOpenGoogleSleep,
+  googleSleepConnected = false,
+  googleSleepEmail = '',
 }: ProgressHistoryViewProps) {
   const so = lang === 'so';
   const [selectedDayNum, setSelectedDayNum] = useState<number | null>(
@@ -341,6 +357,144 @@ export function ProgressHistoryView({
         </WellnessCard>
       </div>
 
+      {/* Google Sleep Report Card — Reads & Displays Real Sleep Reports from Google Fit */}
+      <WellnessCard id="google-sleep-report" className="space-y-4 p-4">
+        <div className="flex items-start justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#123D2B] text-[#E8B86D] flex items-center justify-center shrink-0">
+              <Moon className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#16A36A]">
+                {so ? 'GOOGLE SLEEP · WARBIXINTA HURDADA' : 'GOOGLE SLEEP · SLEEP REPORT'}
+              </div>
+              <h2 className="text-base font-extrabold text-[#123D2B] leading-snug">
+                {so ? 'Warbixinta Hurdada' : 'Sleep Reports'}
+              </h2>
+            </div>
+          </div>
+          {googleSleepConnected ? (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EFFAF4] border border-[#BCE6D1] text-[10px] font-extrabold text-[#123D2B] shrink-0">
+              <CheckCircle2 className="w-3 h-3 text-[#16A36A]" />
+              <span>{so ? 'Ku Xiran' : 'Connected'}</span>
+            </span>
+          ) : (
+            <span className="px-2.5 py-1 rounded-lg bg-[#F5F4EF] border border-[#E4EAE6] text-[10px] font-bold text-[#5C6B63] shrink-0">
+              {so ? 'Lama Xirin' : 'Not Connected'}
+            </span>
+          )}
+        </div>
+
+        {/* Summary KPIs */}
+        <div className="grid grid-cols-3 gap-2 font-mono-tabular">
+          <div className="rounded-xl bg-[#F8FAF8] border border-[#EDF2EE] p-2.5">
+            <div className="text-[10px] font-semibold text-[#5C6B63] truncate">
+              {so ? 'Celcelis' : 'Average'}
+            </div>
+            <div className="text-base font-extrabold text-[#123D2B] mt-0.5">
+              {progress.avgSleepHours !== null ? `${progress.avgSleepHours} h` : '—'}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[#EFFAF4] border border-[#CDEBD9] p-2.5">
+            <div className="text-[10px] font-semibold text-[#5C6B63] truncate">
+              {so ? 'Google Sleep' : 'Google Fit'}
+            </div>
+            <div className="text-base font-extrabold text-[#123D2B] mt-0.5">
+              {progress.googleSleepDaysCount} {so ? 'hab' : 'nts'}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[#F5F4EF] border border-[#E7E5DC] p-2.5">
+            <div className="text-[10px] font-semibold text-[#5C6B63] truncate">
+              {so ? 'Yoolka' : 'Goal'}
+            </div>
+            <div className="text-base font-extrabold text-[#123D2B] mt-0.5">8.0 h</div>
+          </div>
+        </div>
+
+        {/* Connect / Refresh Google Sleep CTA */}
+        {onOpenGoogleSleep && (
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={onOpenGoogleSleep}
+              className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition ${
+                googleSleepConnected
+                  ? 'bg-[#123D2B] hover:bg-[#0D2E20] text-white'
+                  : 'bg-[#16A36A] hover:bg-[#128A59] text-white'
+              }`}
+            >
+              <RefreshCw className="w-4 h-4 shrink-0" />
+              <span>
+                {googleSleepConnected
+                  ? so
+                    ? 'Soo Jiid Warbixinta Hurdada (Google Sleep)'
+                    : 'Refresh Google Sleep Report'
+                  : so
+                    ? 'Ku Xir Google Sleep / Fit (Soo Akhri Hurdada)'
+                    : 'Connect Google Sleep / Fit'}
+              </span>
+            </button>
+            {googleSleepConnected && googleSleepEmail && (
+              <div className="text-[11px] text-[#5C6B63] text-center truncate">
+                {so ? 'Koontada ku xiran:' : 'Connected account:'} <strong>{googleSleepEmail}</strong>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Nightly Sleep Report List (Real recorded nights only — zero fake data) */}
+        {progress.sleepHistory.length > 0 ? (
+          <div className="space-y-2 pt-1">
+            <div className="text-[11px] font-bold text-[#5C6B63]">
+              {so ? 'Habeennadii Ugu Dambeeyey ee La Diiwaangeliyey' : 'Recent Recorded Nights'}
+            </div>
+            <div className="space-y-2">
+              {progress.sleepHistory.slice(0, 7).map((item) => {
+                const pct = Math.min(100, Math.round((item.sleepHours / 8) * 100));
+                const isGoogle = item.sleepSource === 'google_fit';
+                return (
+                  <div
+                    key={`${item.dayNum}-${item.dateIso}`}
+                    className="rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] p-2.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono-tabular font-bold text-[#123D2B]">
+                          {item.dateIso}
+                        </span>
+                        <span
+                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md ${
+                            isGoogle
+                              ? 'bg-[#EFFAF4] border border-[#BCE6D1] text-[#16A36A]'
+                              : 'bg-[#F5F4EF] border border-[#E4EAE6] text-[#5C6B63]'
+                          }`}
+                        >
+                          {isGoogle ? 'Google Sleep' : so ? 'Gacan' : 'Manual'}
+                        </span>
+                      </div>
+                      <span className="font-mono-tabular font-extrabold text-[#123D2B] shrink-0">
+                        {item.sleepHours} h
+                      </span>
+                    </div>
+                    <ProgressBar
+                      percent={pct}
+                      tone={isGoogle ? 'green' : 'deep'}
+                      heightClass="h-1.5"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] p-3.5 text-xs text-[#5C6B63] leading-relaxed">
+            {so
+              ? 'Weli ma jirto warbixin hurdo ah oo laga soo akhriyey Google Sleep. Taabo badhanka kore si aad ugu xirto Google Fit oo saacadaha hurdadaada si otomaatig ah loogu soo bandhigo halkan.'
+              : 'No sleep report synced from Google Sleep yet. Tap the button above to connect Google Fit and load your real sleep nights automatically.'}
+          </div>
+        )}
+      </WellnessCard>
+
       {/* Weekly Progress Breakdown (When available) */}
       {weeklyProgress && onChangeWeekOffset && onNavigate && (
         <WeeklyProgressSection
@@ -412,7 +566,14 @@ export function ProgressHistoryView({
                   </div>
                 </div>
                 <div className="rounded-xl bg-white border border-[#EDF2EE] p-3">
-                  <div className="text-[#5C6B63]">{so ? 'Hurdada' : 'Sleep'}</div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[#5C6B63]">{so ? 'Hurdada' : 'Sleep'}</span>
+                    {selectedRow.sleepSource === 'google_fit' && (
+                      <span className="text-[9px] font-extrabold text-[#16A36A] bg-[#EFFAF4] px-1.5 py-0.5 rounded">
+                        Google
+                      </span>
+                    )}
+                  </div>
                   <div className="text-sm font-extrabold text-[#123D2B] mt-0.5">
                     {selectedRow.sleepHours !== null ? `${selectedRow.sleepHours} h` : '—'}
                   </div>

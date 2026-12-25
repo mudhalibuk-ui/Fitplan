@@ -11,6 +11,7 @@ import {
   Lock,
   Moon,
   Plus,
+  RefreshCw,
   Utensils,
 } from 'lucide-react';
 import type { SyncedCatalogPlanSnapshot, SyncedMealEntry } from '../../lib/fitplanDomain';
@@ -63,6 +64,9 @@ interface DashboardViewProps {
   onOpenSupport: () => void;
   onOpenClassicOnboarding: () => void;
   onExportPdf: () => void;
+  onOpenGoogleSleep?: () => void;
+  googleSleepConnected?: boolean;
+  googleSleepEmail?: string;
 }
 
 const MEAL_PREVIEW_SLOTS: Array<{
@@ -99,6 +103,9 @@ export function DashboardView({
   onOpenSupport,
   onOpenClassicOnboarding,
   onExportPdf,
+  onOpenGoogleSleep,
+  googleSleepConnected = false,
+  googleSleepEmail = '',
 }: DashboardViewProps) {
   const so = lang === 'so';
 
@@ -572,8 +579,15 @@ export function DashboardView({
                 </button>
               </div>
               <div className="font-mono-tabular">
-                <div className="text-lg font-extrabold text-[#123D2B] leading-tight">
-                  {sleepHours > 0 ? `${sleepHours} h` : '—'}
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-lg font-extrabold text-[#123D2B] leading-tight">
+                    {sleepHours > 0 ? `${sleepHours} h` : '—'}
+                  </span>
+                  {todayTracker.sleepSource === 'google_fit' && (
+                    <span className="text-[9px] font-extrabold text-[#16A36A] bg-[#EFFAF4] border border-[#BCE6D1] px-1.5 py-0.5 rounded-md truncate">
+                      Google Sleep
+                    </span>
+                  )}
                 </div>
                 <div className="text-[10px] text-[#5C6B63] truncate">
                   {sleepHours > 0
@@ -634,6 +648,55 @@ export function DashboardView({
               <ProgressBar percent={activityPct} tone="gold" heightClass="h-1.5" />
             </div>
           </div>
+
+          {/* Direct Google Sleep Connect & Sync Strip */}
+          {onOpenGoogleSleep && (
+            <div className="rounded-xl bg-[#F5F4EF] border border-[#E4EAE6] p-3 flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-[#123D2B] text-[#E8B86D] flex items-center justify-center shrink-0">
+                  <Moon className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-[#123D2B] truncate">
+                    {googleSleepConnected
+                      ? so
+                        ? 'Google Sleep waa ku xiran yahay'
+                        : 'Google Sleep Connected'
+                      : so
+                        ? 'Google Sleep · Hurdo Otomaatig'
+                        : 'Google Sleep · Auto Sync'}
+                  </div>
+                  <div className="text-[10px] text-[#5C6B63] truncate">
+                    {googleSleepConnected && googleSleepEmail
+                      ? googleSleepEmail
+                      : so
+                        ? 'Ka soo akhri warbixinta hurdada Google Fit'
+                        : 'Read sleep reports from Google Fit'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenGoogleSleep}
+                className={`min-h-[36px] px-3 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 transition ${
+                  googleSleepConnected
+                    ? 'bg-[#EFFAF4] border border-[#16A36A] text-[#123D2B] hover:bg-[#DCF5E7]'
+                    : 'bg-[#16A36A] hover:bg-[#128A59] text-white'
+                }`}
+              >
+                <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {googleSleepConnected
+                    ? so
+                      ? 'Soo Jiid'
+                      : 'Sync'
+                    : so
+                      ? 'Ku Xir Google'
+                      : 'Connect'}
+                </span>
+              </button>
+            </div>
+          )}
         </WellnessCard>
 
         {/* D. Today's Static Prescribed Workout Card */}
