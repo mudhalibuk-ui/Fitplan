@@ -7,6 +7,7 @@ import {
   Dumbbell,
   FileDown,
   Home,
+  Settings,
   TrendingUp,
   User,
   Utensils,
@@ -43,10 +44,13 @@ import {
 } from '../../lib/fitplanSmartExperience';
 import {
   clearSentReminderKeysByPrefix,
+  computeSubscriptionRemaining,
+  computeWeeklyWeightStatus,
   deriveNutritionTargetsFromBook,
   getPrescribedBaseExercises,
   getTodayDayIndex,
   loadAllTrackers,
+  loadCustomerPrefs,
   loadLanguagePreference,
   loadMealReplacements,
   loadOrBuildCatalogState,
@@ -57,15 +61,21 @@ import {
   saveAllTrackers,
   saveBookActiveMealMode,
   saveCatalogState,
+  saveCustomerPrefs,
   saveLanguagePreference,
   saveMealReplacementRecord,
   saveReminderSettings,
+  saveThemePreference,
+  saveTrainerGenderPreference,
   syncMealModeVersionWithServer,
   syncTrackersWithServer,
   type AppLanguage,
+  type AppThemeMode,
+  type CustomerAppPreferences,
   type CustomerNavTab,
   type PublicSupportConfig,
   type SavedUnlockedBook,
+  type TrainerGenderMode,
 } from '../../lib/customerStore';
 import type { SavedFoodCatalogState } from '../SomaliFoodCatalogModal';
 import type { ExercisePoseKey, Workout3DModalPayload } from '../workout3d/types';
@@ -162,9 +172,19 @@ export function CustomerAppShell({
   const [pendingSwapSlot, setPendingSwapSlot] = useState<ReplaceableMealSlot | null>(null);
   const [focusedMealSlot, setFocusedMealSlot] = useState<ReplaceableMealSlot | null>(null);
   const [lang, setLang] = useState<AppLanguage>(() => (isDemoMode ? 'so' : loadLanguagePreference()));
+  const [customerPrefs, setCustomerPrefs] = useState<CustomerAppPreferences>(() => loadCustomerPrefs());
+  const [theme, setTheme] = useState<AppThemeMode>(() => loadCustomerPrefs().theme);
   const [book, setBook] = useState<SavedUnlockedBook | null>(() =>
     isDemoMode ? buildDemoBook() : loadSavedBook(),
   );
+  const [trainerGender, setTrainerGender] = useState<TrainerGenderMode>(() => {
+    const savedPrefs = loadCustomerPrefs();
+    if (savedPrefs.trainerGender === 'dumar' || savedPrefs.trainerGender === 'rag') {
+      return savedPrefs.trainerGender;
+    }
+    const initialBook = isDemoMode ? buildDemoBook() : loadSavedBook();
+    return initialBook?.profile?.gender === 'dumar' ? 'dumar' : 'rag';
+  });
   const [appMealOverrides, setAppMealOverrides] = useState<AppMealOverridesMap>(() =>
     isDemoMode ? {} : loadAppMealOverrides(),
   );
@@ -191,6 +211,12 @@ export function CustomerAppShell({
   );
   const [hasPendingSync, setHasPendingSync] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+
+  // Apply Dark / Light mode class to document root
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
 
   // Refresh catalog state when external SomaliFoodCatalogModal saves (skipped in demo mode)
   useEffect(() => {
@@ -456,6 +482,22 @@ export function CustomerAppShell({
         allTrackers,
       }),
     [book, targets, snapshot, allTrackers],
+  );
+
+  const subscriptionCountdown = useMemo(
+    () => computeSubscriptionRemaining(effectiveBook, todayDateIso, isDemoMode),
+    [effectiveBook, todayDateIso, isDemoMode],
+  );
+
+  const weeklyWeightStatus = useMemo(
+    () =>
+      computeWeeklyWeightStatus(
+        progress.weightHistory,
+        todayDateIso,
+        customerPrefs,
+        Number(effectiveBook?.profile?.weight) || null,
+      ),
+    [progress.weightHistory, todayDateIso, customerPrefs, effectiveBook?.profile?.weight],
   );
 
   // Determine next scheduled activity
@@ -1079,7 +1121,67 @@ export function CustomerAppShell({
 
   const handleChangeLang = (next: AppLanguage) => {
     setLang(next);
+    setCustomerPrefs((p) => ({ ...p, language: next }));
     if (!isDemoMode) saveLanguagePreference(next);
+  };
+
+  const handleChangeTheme = (next: AppThemeMode) => {
+    setTheme(next);
+    setCustomerPrefs((p) => ({ ...p, theme: next }));
+    saveThemePreference(next);
+  };
+
+  const handleChangeTrainerGender = (next: TrainerGenderMode) => {
+    setTrainerGender(next);
+    setCustomerPrefs((p) => ({ ...p, trainerGender: next }));
+    saveTrainerGenderPreference(next);
+  };
+
+  const handleToggleWeeklyWeightReminder = (enabled: boolean) => {
+    const updated = saveCustomerPrefs({ weeklyWeightReminderEnabled: enabled });
+    setCustomerPrefs(updated);
+  };
+
+  const handleSaveWeeklyWeight = (weightKg: number) => {
+    const clean = Math.round(weightKg * 10) / 10;
+    if (!Number.isFinite(clean) || clean < 25 || clean > 260) return;
+    const nowIso = new Date().toISOString();
+    handleUpdateTodayTracker((prev) => ({
+      ...prev,
+      dateIso: todayDateIso,
+      dailyCheckin: {
+        dateIso: todayDateIso,
+        mealsChecked: Boolean(prev.breakfast || prev.lunch || prev.dinner || prev.dailyCheckin?.mealsChecked),
+        waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
+        waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
+        workoutStatus: prev.dailyCheckin?.workoutStatus || (prev.workout ? 'completed' : 'pending'),
+        energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+        fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+        sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+        recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+        sleepHours: prev.dailyCheckin?.sleepHours ?? (prev.sleepHours || null),
+        sleepQuality: prev.dailyCheckin?.sleepQuality ?? null,
+        weightKg: clean,
+        note: prev.dailyCheckin?.note ?? '',
+        updatedAt: nowIso,
+      },
+      updatedAt: nowIso,
+      pendingSync: true,
+    }));
+    const updated = isDemoMode
+      ? { ...customerPrefs, lastWeeklyWeightDateIso: todayDateIso, weeklyWeightDismissedDateIso: undefined }
+      : saveCustomerPrefs({
+          lastWeeklyWeightDateIso: todayDateIso,
+          weeklyWeightDismissedDateIso: undefined,
+        });
+    setCustomerPrefs(updated);
+  };
+
+  const handleDismissWeeklyWeightToday = () => {
+    const updated = isDemoMode
+      ? { ...customerPrefs, weeklyWeightDismissedDateIso: todayDateIso }
+      : saveCustomerPrefs({ weeklyWeightDismissedDateIso: todayDateIso });
+    setCustomerPrefs(updated);
   };
 
   const handleChangeReminders = (next: CustomerReminderSettings) => {
@@ -1134,8 +1236,8 @@ export function CustomerAppShell({
         : 'Unlinked Account';
 
   return (
-    <div className="min-h-screen bg-[#E9EFEA] flex justify-center">
-      <div className="w-full max-w-[430px] min-h-screen bg-[#F8FAF8] text-[#202A25] flex flex-col relative shadow-[0_20px_60px_-15px_rgba(18,61,43,0.22)] border-x border-[#DCE5DF]/80">
+    <div className="min-h-screen bg-[#E9EFEA] dark:bg-[#070F0C] flex justify-center transition-colors">
+      <div className="w-full max-w-[430px] min-h-screen bg-[#F8FAF8] dark:bg-[#0B1511] text-[#202A25] dark:text-[#ECF4EF] flex flex-col relative shadow-[0_20px_60px_-15px_rgba(18,61,43,0.22)] dark:shadow-none border-x border-[#DCE5DF]/80 dark:border-[#1E332A] transition-colors">
         {/* Demo Mode Top Bar with Back to Home & Demo Book shortcut */}
         {isDemoMode && (
           <div className="bg-[#0E3122] text-white border-b border-[#E8B86D]/30">
@@ -1164,7 +1266,7 @@ export function CustomerAppShell({
         )}
 
         {/* Mobile App Top Header (Always Active) */}
-        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E4EAE6]">
+        <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#0E1C16]/95 backdrop-blur-md border-b border-[#E4EAE6] dark:border-[#1E332A]">
           <div className="px-3.5 h-14 flex items-center justify-between gap-2">
             <button
               type="button"
@@ -1175,11 +1277,11 @@ export function CustomerAppShell({
                 FP
               </span>
               <div className="text-left leading-tight">
-                <div className="text-[15px] font-extrabold tracking-tight text-[#123D2B]">
+                <div className="text-[15px] font-extrabold tracking-tight text-[#123D2B] dark:text-[#ECF4EF]">
                   FitPlan
                 </div>
-                <div className="text-[10px] font-medium text-[#5C6B63]">
-                  {so ? 'Somalia' : 'Somalia'}
+                <div className="text-[10px] font-medium text-[#5C6B63] dark:text-[#98B2A6]">
+                  Somalia
                 </div>
               </div>
             </button>
@@ -1191,18 +1293,11 @@ export function CustomerAppShell({
                 className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap transition ${
                   activeTab === 'maanta'
                     ? 'bg-[#123D2B] border-[#123D2B] text-white'
-                    : validation.showRedWarning
-                      ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
-                      : 'bg-[#F5F4EF] border-[#E4EAE6] text-[#123D2B]'
+                    : 'bg-[#F5F4EF] dark:bg-[#172720] border-[#E4EAE6] dark:border-[#243B31] text-[#123D2B] dark:text-[#ECF4EF] hover:border-[#16A36A]'
                 }`}
               >
                 <CalendarCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>{so ? 'Maanta' : 'Check-In'}</span>
-                {validation.showRedWarning && (
-                  <span className="font-mono-tabular text-[10px]">
-                    {validation.completedCount}/{validation.requiredCount}
-                  </span>
-                )}
               </button>
 
               <button
@@ -1212,6 +1307,20 @@ export function CustomerAppShell({
               >
                 {isDemoMode ? <BookOpen className="w-3.5 h-3.5" /> : <FileDown className="w-3.5 h-3.5" />}
                 <span>{isDemoMode ? (so ? 'Buugga' : 'Book') : 'PDF'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleNavigate(activeTab === 'settings' ? 'hoyga' : 'settings')}
+                aria-label={so ? 'Dejinta (Settings)' : 'Settings'}
+                title={so ? 'Dejinta (Settings)' : 'Settings'}
+                className={`min-h-[36px] min-w-[36px] rounded-xl border inline-flex items-center justify-center transition ${
+                  activeTab === 'settings'
+                    ? 'bg-[#123D2B] border-[#123D2B] text-[#E8B86D]'
+                    : 'bg-[#F5F4EF] dark:bg-[#172720] border-[#E4EAE6] dark:border-[#243B31] text-[#123D2B] dark:text-[#ECF4EF] hover:border-[#16A36A]'
+                }`}
+              >
+                <Settings className="w-4 h-4" />
               </button>
             </div>
           </div>
@@ -1274,7 +1383,11 @@ export function CustomerAppShell({
               workoutTitleSo={baseWorkout.sessionTitleSo}
               workoutTitleEn={baseWorkout.sessionTitleEn}
               workoutLocation={effectiveBook?.profile?.location || null}
-              trainerGender={effectiveBook?.profile?.gender === 'dumar' ? 'dumar' : 'rag'}
+              trainerGender={trainerGender}
+              weeklyWeightStatus={weeklyWeightStatus}
+              targetWeightKg={Number(effectiveBook?.profile?.targetWeight) || null}
+              onSaveWeeklyWeight={handleSaveWeeklyWeight}
+              onDismissWeeklyWeight={handleDismissWeeklyWeightToday}
               validation={validation}
               progress={progress}
               nextActivity={nextActivity}
@@ -1385,7 +1498,8 @@ export function CustomerAppShell({
               todayDayNum={todayDayNum}
               todayDateIso={todayDateIso}
               workoutLocation={effectiveBook?.profile?.location || null}
-              trainerGender={effectiveBook?.profile?.gender === 'dumar' ? 'dumar' : 'rag'}
+              trainerGender={trainerGender}
+              onChangeTrainerGender={handleChangeTrainerGender}
               sessionTitleSo={baseWorkout.sessionTitleSo}
               sessionTitleEn={baseWorkout.sessionTitleEn}
               todayTracker={todayTracker}
@@ -1400,7 +1514,7 @@ export function CustomerAppShell({
                 onOpen3DModal({
                   dayNum: todayDayNum,
                   sessionName: so ? baseWorkout.sessionTitleSo : baseWorkout.sessionTitleEn,
-                  gender: effectiveBook?.profile?.gender === 'dumar' ? 'dumar' : 'rag',
+                  gender: trainerGender,
                   activeIndex: exerciseIdx,
                   exercises: adaptedWorkout.exercises.map((ex, idx) => ({
                     index: idx,
@@ -1453,11 +1567,22 @@ export function CustomerAppShell({
             />
           )}
 
-          {activeTab === 'profile' && (
+          {(activeTab === 'profile' || activeTab === 'settings') && (
             <ProfileRemindersView
               lang={lang}
               onChangeLang={handleChangeLang}
-              book={book}
+              theme={theme}
+              onChangeTheme={handleChangeTheme}
+              trainerGender={trainerGender}
+              onChangeTrainerGender={handleChangeTrainerGender}
+              initialSection={activeTab === 'settings' ? 'settings' : 'profile'}
+              subscriptionCountdown={subscriptionCountdown}
+              weeklyWeightStatus={weeklyWeightStatus}
+              weeklyWeightReminderEnabled={customerPrefs.weeklyWeightReminderEnabled}
+              onToggleWeeklyWeightReminder={handleToggleWeeklyWeightReminder}
+              onSaveWeeklyWeight={handleSaveWeeklyWeight}
+              targetWeightKg={Number(effectiveBook?.profile?.targetWeight) || null}
+              book={effectiveBook}
               supportConfig={supportConfig}
               reminders={reminders}
               onChangeReminders={handleChangeReminders}
@@ -1492,18 +1617,20 @@ export function CustomerAppShell({
         {/* Mobile Bottom Navigation Bar — Always Active (5 Primary Tabs) */}
         <nav
           aria-label="Mobile Navigation"
-          className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 bg-white/95 backdrop-blur-md border-t border-x border-[#E4EAE6] shadow-[0_-4px_20px_rgba(18,61,43,0.08)]"
+          className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 bg-white/95 dark:bg-[#0E1C16]/95 backdrop-blur-md border-t border-x border-[#E4EAE6] dark:border-[#1E332A] shadow-[0_-4px_20px_rgba(18,61,43,0.08)] dark:shadow-none"
         >
           <div className="grid grid-cols-5 h-[62px]">
             {PRIMARY_NAV_ITEMS.map(({ id, shortSo, labelEn, Icon }) => {
-              const active = activeTab === id;
+              const active = activeTab === id || (id === 'profile' && activeTab === 'settings');
               return (
                 <button
                   key={id}
                   type="button"
                   onClick={() => handleNavigate(id)}
                   className={`flex flex-col items-center justify-center gap-1 min-h-[48px] transition relative ${
-                    active ? 'text-[#123D2B] font-extrabold' : 'text-[#5C6B63] font-medium'
+                    active
+                      ? 'text-[#123D2B] dark:text-[#ECF4EF] font-extrabold'
+                      : 'text-[#5C6B63] dark:text-[#8CA89C] font-medium'
                   }`}
                 >
                   {active && (
@@ -1512,7 +1639,7 @@ export function CustomerAppShell({
                       className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-b-full bg-[#16A36A]"
                     />
                   )}
-                  <Icon className={`w-5 h-5 ${active ? 'text-[#16A36A]' : ''}`} />
+                  <Icon className={`w-5 h-5 ${active ? 'text-[#16A36A] dark:text-[#22C583]' : ''}`} />
                   <span className="text-[10px] leading-none truncate max-w-[74px]">
                     {so ? shortSo : labelEn}
                   </span>

@@ -25,7 +25,7 @@ export function WellnessCard({
   return (
     <section
       id={id}
-      className={`rounded-2xl bg-white border border-[#E4EAE6] shadow-[0_2px_10px_rgba(18,61,43,0.04)] p-5 sm:p-6 ${className}`}
+      className={`rounded-2xl bg-white dark:bg-[#11201A] border border-[#E4EAE6] dark:border-[#20362D] shadow-[0_2px_10px_rgba(18,61,43,0.04)] dark:shadow-none p-5 sm:p-6 ${className}`}
     >
       {children}
     </section>
@@ -50,10 +50,10 @@ export function ProgressBar({
         : tone === 'gold'
           ? 'bg-[#E8B86D]'
           : tone === 'deep' || tone === 'navy'
-            ? 'bg-[#123D2B]'
+            ? 'bg-[#123D2B] dark:bg-[#22C583]'
             : 'bg-[#16A36A]';
   return (
-    <div className={`w-full ${heightClass} rounded-full bg-[#EDF2EE] overflow-hidden`}>
+    <div className={`w-full ${heightClass} rounded-full bg-[#EDF2EE] dark:bg-[#1B3027] overflow-hidden`}>
       <div
         className={`h-full rounded-full transition-all duration-300 ${color}`}
         style={{ width: `${safe}%` }}
@@ -87,7 +87,7 @@ export function ProgressRing({
         : tone === 'gold'
           ? '#D49A45'
           : tone === 'deep'
-            ? '#123D2B'
+            ? '#16A36A'
             : '#16A36A';
 
   return (
@@ -101,7 +101,7 @@ export function ProgressRing({
           cy={size / 2}
           r={r}
           fill="none"
-          stroke="#EAF0EC"
+          className="stroke-[#EAF0EC] dark:stroke-[#1E342B]"
           strokeWidth={strokeWidth}
         />
         <circle
@@ -117,7 +117,7 @@ export function ProgressRing({
           className="transition-all duration-500"
         />
       </svg>
-      <span className="absolute text-[11px] font-extrabold font-mono-tabular text-[#202A25]">
+      <span className="absolute text-[11px] font-extrabold font-mono-tabular text-[#202A25] dark:text-[#ECF4EF]">
         {label ?? `${safe}%`}
       </span>
     </div>
@@ -139,7 +139,7 @@ export function FoodPhotoFrame({
 
   return (
     <div
-      className={`relative overflow-hidden bg-[#F5F4EF] ${className}`}
+      className={`relative overflow-hidden bg-[#F5F4EF] dark:bg-[#172720] ${className}`}
     >
       {!failed && src ? (
         <img
@@ -152,7 +152,7 @@ export function FoodPhotoFrame({
           className={`w-full h-full object-cover object-center ${imgClassName}`}
         />
       ) : (
-        <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#F5F4EF] to-[#E6EFE9] text-[#123D2B]/40">
+        <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#F5F4EF] to-[#E6EFE9] dark:from-[#172720] dark:to-[#11201A] text-[#123D2B]/40 dark:text-[#98B2A6]/50">
           <Utensils className="w-7 h-7" />
         </div>
       )}
@@ -173,23 +173,23 @@ export function SemanticBanner({
 }) {
   const styles =
     tone === 'red'
-      ? 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+      ? 'bg-[#FEF2F2] dark:bg-[#2E1416] border-[#FECACA] dark:border-[#6B2127] text-[#991B1B] dark:text-[#FCA5A5]'
       : tone === 'amber'
-        ? 'bg-[#FDF8EE] border-[#EED8A8] text-[#7C5315]'
+        ? 'bg-[#FDF8EE] dark:bg-[#2A2212] border-[#EED8A8] dark:border-[#5C4518] text-[#7C5315] dark:text-[#F5D08A]'
         : tone === 'green'
-          ? 'bg-[#EFFAF4] border-[#BCE6D1] text-[#123D2B]'
-          : 'bg-[#F5F4EF] border-[#E4EAE6] text-[#202A25]';
+          ? 'bg-[#EFFAF4] dark:bg-[#0F291E] border-[#BCE6D1] dark:border-[#1E523B] text-[#123D2B] dark:text-[#B9F0D4]'
+          : 'bg-[#F5F4EF] dark:bg-[#172720] border-[#E4EAE6] dark:border-[#243B31] text-[#202A25] dark:text-[#ECF4EF]';
 
   const Icon =
     tone === 'red' ? AlertCircle : tone === 'amber' ? AlertTriangle : CheckCircle2;
   const iconColor =
     tone === 'red'
-      ? 'text-[#DC2626]'
+      ? 'text-[#DC2626] dark:text-[#F87171]'
       : tone === 'amber'
-        ? 'text-[#C28629]'
+        ? 'text-[#C28629] dark:text-[#E8B86D]'
         : tone === 'green'
-          ? 'text-[#16A36A]'
-          : 'text-[#5C6B63]';
+          ? 'text-[#16A36A] dark:text-[#34D399]'
+          : 'text-[#5C6B63] dark:text-[#98B2A6]';
 
   return (
     <div className={`rounded-2xl border p-4 sm:p-5 ${styles}`} role={tone === 'red' ? 'alert' : 'status'}>

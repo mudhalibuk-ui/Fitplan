@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --fp-deep-green: #123D2B;
@@ -9,16 +10,31 @@
   --fp-light-bg: #F8FAF8;
   --fp-border: #E4EAE6;
   --fp-muted: #5C6B63;
+  --fp-card-bg: #FFFFFF;
+}
+
+.dark {
+  --fp-deep-green: #16A36A;
+  --fp-primary-green: #22C583;
+  --fp-warm-white: #172720;
+  --fp-gold: #E8B86D;
+  --fp-dark-text: #ECF4EF;
+  --fp-light-bg: #0A1410;
+  --fp-border: #20362D;
+  --fp-muted: #98B2A6;
+  --fp-card-bg: #11201A;
+  color-scheme: dark;
 }
 
 @layer base {
   html,
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: #F8FAF8;
-    color: #202A25;
+    background-color: var(--fp-light-bg);
+    color: var(--fp-dark-text);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    transition: background-color 180ms ease, color 180ms ease;
   }
 
   .font-mono-tabular {

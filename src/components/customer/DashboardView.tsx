@@ -1,7 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Activity,
   ArrowRight,
+  Check,
   CheckCircle2,
   Clock,
   Droplets,
@@ -9,10 +10,13 @@ import {
   Flame,
   HelpCircle,
   Lock,
+  Minus,
   Moon,
   Plus,
   RefreshCw,
+  Scale,
   Utensils,
+  X,
 } from 'lucide-react';
 import type { SyncedCatalogPlanSnapshot, SyncedMealEntry } from '../../lib/fitplanDomain';
 import type {
@@ -28,6 +32,7 @@ import type {
   AppLanguage,
   CustomerNavTab,
   SavedUnlockedBook,
+  WeeklyWeightStatusInfo,
 } from '../../lib/customerStore';
 import { deriveNutritionTargetsFromBook } from '../../lib/customerStore';
 import {
@@ -60,6 +65,10 @@ interface DashboardViewProps {
   workoutTitleEn?: string;
   workoutLocation?: string | null;
   trainerGender?: 'rag' | 'dumar';
+  weeklyWeightStatus?: WeeklyWeightStatusInfo;
+  targetWeightKg?: number | null;
+  onSaveWeeklyWeight?: (weightKg: number) => void;
+  onDismissWeeklyWeight?: () => void;
   validation: DailyCheckinValidationResult;
   progress: CustomerProgressSummary;
   nextActivity: { labelSo: string; labelEn: string; time: string } | null;
@@ -102,6 +111,10 @@ export function DashboardView({
   workoutTitleEn,
   workoutLocation,
   trainerGender = 'rag',
+  weeklyWeightStatus,
+  targetWeightKg = null,
+  onSaveWeeklyWeight,
+  onDismissWeeklyWeight,
   validation,
   onNavigate,
   onOpenMealSlot,
@@ -114,6 +127,29 @@ export function DashboardView({
   googleSleepEmail = '',
 }: DashboardViewProps) {
   const so = lang === 'so';
+  const [weeklyWeightInput, setWeeklyWeightInput] = useState<string>(() =>
+    weeklyWeightStatus?.lastWeightKg ? String(weeklyWeightStatus.lastWeightKg) : '',
+  );
+  const [weeklyWeightSavedToast, setWeeklyWeightSavedToast] = useState('');
+
+  const handleStepWeeklyWeight = (delta: number) => {
+    const base = Number(weeklyWeightInput) || weeklyWeightStatus?.lastWeightKg || 75;
+    const next = Math.max(30, Math.min(250, Math.round((base + delta) * 10) / 10));
+    setWeeklyWeightInput(String(next));
+  };
+
+  const handleWeeklyWeightFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number(weeklyWeightInput);
+    if (!Number.isFinite(num) || num < 25 || num > 260) return;
+    onSaveWeeklyWeight?.(num);
+    setWeeklyWeightSavedToast(
+      so
+        ? `Mahadsanid! Miisaankaaga (${num.toFixed(1)} kg) waa la kaydiyey — mar kale 7 maalmood ka dib ayaa lagaa weydiin doonaa.`
+        : `Saved ${num.toFixed(1)} kg! We will check in again next week.`,
+    );
+    window.setTimeout(() => setWeeklyWeightSavedToast(''), 4200);
+  };
 
   // Build real meal slot previews (Quraac, Qado, Casho) from existing snapshot
   const mealPreviews = useMemo(() => {
@@ -197,8 +233,8 @@ export function DashboardView({
       target: Math.max(1, Math.round(targets.targetCalories)),
       consumed: consumedSummary.kcal,
       tone: 'green' as const,
-      accentBg: 'bg-[#EFFAF4]',
-      accentText: 'text-[#123D2B]',
+      accentBg: 'bg-[#EFFAF4] dark:bg-[#143025]',
+      accentText: 'text-[#123D2B] dark:text-[#A7F3D0]',
     },
     {
       id: 'protein',
@@ -208,8 +244,8 @@ export function DashboardView({
       target: Math.max(1, Math.round(targets.proteinGrams)),
       consumed: consumedSummary.protein,
       tone: 'deep' as const,
-      accentBg: 'bg-[#F5F4EF]',
-      accentText: 'text-[#123D2B]',
+      accentBg: 'bg-[#F5F4EF] dark:bg-[#182B23]',
+      accentText: 'text-[#123D2B] dark:text-[#ECF4EF]',
     },
     {
       id: 'carbs',
@@ -219,8 +255,8 @@ export function DashboardView({
       target: Math.max(1, Math.round(targets.carbsGrams)),
       consumed: consumedSummary.carbs,
       tone: 'gold' as const,
-      accentBg: 'bg-[#FDF8EE]',
-      accentText: 'text-[#7C5315]',
+      accentBg: 'bg-[#FDF8EE] dark:bg-[#2A2213]',
+      accentText: 'text-[#7C5315] dark:text-[#F5D08A]',
     },
     {
       id: 'fat',
@@ -230,8 +266,8 @@ export function DashboardView({
       target: Math.max(1, Math.round(targets.fatGrams)),
       consumed: consumedSummary.fat,
       tone: 'green' as const,
-      accentBg: 'bg-[#EFFAF4]',
-      accentText: 'text-[#123D2B]',
+      accentBg: 'bg-[#EFFAF4] dark:bg-[#143025]',
+      accentText: 'text-[#123D2B] dark:text-[#A7F3D0]',
     },
   ];
 
@@ -277,39 +313,87 @@ export function DashboardView({
         onExportPdf={onExportPdf}
       />
 
-      {/* Red Missing-Information Warning (auto-clears when required daily check-in fields are filled) */}
-      {validation.showRedWarning && (
-        <SemanticBanner
-          tone="red"
-          title={so ? validation.headlineSo : validation.headlineEn}
-          body={so ? validation.bodySo : validation.bodyEn}
-        >
-          <ul className="mt-2 space-y-1 text-xs sm:text-sm list-none">
-            {validation.missingRequiredFields.slice(0, 4).map((m) => (
-              <li key={m.fieldKey} className="font-medium">
-                · {so ? m.messageSo : m.messageEn}
-              </li>
-            ))}
-          </ul>
-          <div className="pt-3 flex flex-wrap gap-2.5">
-            <button
-              type="button"
-              onClick={() =>
-                onNavigate('maanta', validation.missingRequiredFields[0]?.sectionId)
-              }
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs sm:text-sm font-bold transition whitespace-nowrap"
-            >
-              {so ? 'Buuxi Xogta Maanta' : 'Complete Today’s Check-In'}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenSupport}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-[#FCA5A5] text-[#991B1B] hover:bg-[#FEF2F2] text-xs sm:text-sm font-bold transition whitespace-nowrap"
-            >
-              {so ? 'La xiriir FitPlan' : 'Contact FitPlan'}
-            </button>
+      {/* Weekly Weight Check-In Prompt (Once every 7 days) */}
+      {weeklyWeightSavedToast && <SemanticBanner tone="green" title={weeklyWeightSavedToast} />}
+
+      {weeklyWeightStatus?.isDue && onSaveWeeklyWeight && (
+        <WellnessCard className="space-y-3.5 border-[#16A36A]/45 bg-[#F5FBF7] dark:bg-[#11261D]">
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#123D2B] dark:bg-[#16A36A] text-[#E8B86D] dark:text-white flex items-center justify-center shrink-0">
+                <Scale className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-[11px] font-extrabold text-[#16A36A] dark:text-[#34D399]">
+                  {so ? 'Cabbirka Miisaanka · Isbuucii Mar' : 'Weekly Weight Check-In'}
+                </div>
+                <h2 className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF] leading-snug">
+                  {so ? 'Meeqo ayuu miisaankaagu marayaa?' : 'What is your weight this week?'}
+                </h2>
+                <p className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6] mt-0.5">
+                  {weeklyWeightStatus.lastWeightKg !== null
+                    ? so
+                      ? `Cabbirkii hore: ${weeklyWeightStatus.lastWeightKg} kg${targetWeightKg ? ` · Hadaf: ${targetWeightKg} kg` : ''}`
+                      : `Previous: ${weeklyWeightStatus.lastWeightKg} kg${targetWeightKg ? ` · Goal: ${targetWeightKg} kg` : ''}`
+                    : so
+                      ? 'Geli miisaankaaga toddobaadkan si horumarkaagu u muuqdo.'
+                      : 'Log your weekly weight so FitPlan tracks your progress.'}
+                </p>
+              </div>
+            </div>
+            {onDismissWeeklyWeight && (
+              <button
+                type="button"
+                onClick={onDismissWeeklyWeight}
+                aria-label={so ? 'Dib u dhig' : 'Later'}
+                className="min-h-[36px] min-w-[36px] rounded-xl text-[#5C6B63] dark:text-[#98B2A6] hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
-        </SemanticBanner>
+
+          <form onSubmit={handleWeeklyWeightFormSubmit} className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleStepWeeklyWeight(-0.5)}
+              aria-label={so ? 'Ka jar 0.5 kg' : 'Decrease 0.5 kg'}
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-white dark:bg-[#172C24] border border-[#DCE5DF] dark:border-[#243B31] text-[#123D2B] dark:text-[#ECF4EF] flex items-center justify-center shrink-0"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+            <div className="relative flex-1">
+              <input
+                type="number"
+                step="0.1"
+                min={25}
+                max={260}
+                value={weeklyWeightInput}
+                onChange={(e) => setWeeklyWeightInput(e.target.value)}
+                placeholder={so ? 'Tusaale: 78.5' : 'e.g. 78.5'}
+                className="w-full min-h-[44px] pl-3.5 pr-10 rounded-xl border border-[#CBD5E1] dark:border-[#2B463B] bg-white dark:bg-[#0D1A14] text-sm font-extrabold font-mono-tabular text-[#123D2B] dark:text-[#ECF4EF]"
+              />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[#5C6B63] dark:text-[#98B2A6]">
+                kg
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleStepWeeklyWeight(0.5)}
+              aria-label={so ? 'Ku dar 0.5 kg' : 'Increase 0.5 kg'}
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-white dark:bg-[#172C24] border border-[#DCE5DF] dark:border-[#243B31] text-[#123D2B] dark:text-[#ECF4EF] flex items-center justify-center shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+            <button
+              type="submit"
+              className="min-h-[44px] px-4 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            >
+              <Check className="w-4 h-4" />
+              <span>{so ? 'Kaydi' : 'Save'}</span>
+            </button>
+          </form>
+        </WellnessCard>
       )}
 
       {/* Unlinked Profile Banner (Preserves onboarding & pricing access without blocking app) */}
@@ -344,14 +428,14 @@ export function DashboardView({
             <h2 className="text-xs font-extrabold tracking-[0.14em] uppercase text-[#16A36A]">
               {so ? 'NAFAQADA MAANTA' : 'DAILY NUTRITION SUMMARY'}
             </h2>
-            <p className="text-base sm:text-lg font-extrabold text-[#123D2B] mt-0.5">
+            <p className="text-base sm:text-lg font-extrabold text-[#123D2B] dark:text-[#ECF4EF] mt-0.5">
               {so ? 'Kalooriyo & Nafaqada Maalinlaha ah' : 'Calories & Macronutrients'}
             </p>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('cuntada')}
-            className="text-xs font-bold text-[#16A36A] hover:text-[#123D2B] inline-flex items-center gap-1 whitespace-nowrap"
+            className="text-xs font-bold text-[#16A36A] dark:text-[#34D399] hover:text-[#123D2B] inline-flex items-center gap-1 whitespace-nowrap"
           >
             <span>{so ? 'Eeg Cuntada' : 'Open Meal Plan'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -366,14 +450,14 @@ export function DashboardView({
               <WellnessCard key={card.id} className="flex flex-col justify-between gap-3 p-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B63] truncate">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B63] dark:text-[#98B2A6] truncate">
                       {so ? card.labelSo : card.labelEn}
                     </div>
                     <div className="mt-1 flex items-baseline gap-1 font-mono-tabular">
-                      <span className="text-xl font-extrabold text-[#123D2B]">
+                      <span className="text-xl font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">
                         {card.consumed}
                       </span>
-                      <span className="text-[10px] font-semibold text-[#5C6B63] truncate">
+                      <span className="text-[10px] font-semibold text-[#5C6B63] dark:text-[#98B2A6] truncate">
                         / {card.target}
                       </span>
                     </div>
@@ -384,14 +468,14 @@ export function DashboardView({
                 <div className="space-y-2">
                   <ProgressBar percent={pct} tone={card.tone} heightClass="h-1.5" />
                   <div className="grid grid-cols-2 gap-1.5 text-[10px] font-mono-tabular">
-                    <div className="rounded-lg bg-[#F8FAF8] px-2 py-1.5 min-w-0">
-                      <div className="text-[#5C6B63] truncate">{so ? 'Yoolka' : 'Target'}</div>
-                      <div className="font-bold text-[#202A25] truncate">
+                    <div className="rounded-lg bg-[#F8FAF8] dark:bg-[#162821] px-2 py-1.5 min-w-0">
+                      <div className="text-[#5C6B63] dark:text-[#98B2A6] truncate">{so ? 'Yoolka' : 'Target'}</div>
+                      <div className="font-bold text-[#202A25] dark:text-[#ECF4EF] truncate">
                         {card.target} {card.unit}
                       </div>
                     </div>
                     <div className={`rounded-lg ${card.accentBg} px-2 py-1.5 min-w-0`}>
-                      <div className="text-[#5C6B63] truncate">{so ? 'Hadhay' : 'Left'}</div>
+                      <div className="text-[#5C6B63] dark:text-[#98B2A6] truncate">{so ? 'Hadhay' : 'Left'}</div>
                       <div className={`font-bold ${card.accentText} truncate`}>
                         {remaining} {card.unit}
                       </div>
@@ -408,17 +492,17 @@ export function DashboardView({
       <section aria-label={so ? 'Cuntooyinka Maanta' : 'Today’s Meals'} className="space-y-3.5">
         <div className="flex items-end justify-between gap-3">
           <div>
-            <h2 className="text-xs font-extrabold tracking-[0.14em] uppercase text-[#16A36A]">
+            <h2 className="text-xs font-extrabold tracking-[0.14em] uppercase text-[#16A36A] dark:text-[#34D399]">
               {so ? 'CUNTOOYINKA MAANTA' : 'TODAY’S MEALS'}
             </h2>
-            <p className="text-base sm:text-lg font-extrabold text-[#123D2B] mt-0.5">
+            <p className="text-base sm:text-lg font-extrabold text-[#123D2B] dark:text-[#ECF4EF] mt-0.5">
               {so ? 'Quraac, Qado iyo Casho' : 'Breakfast, Lunch & Dinner'}
             </p>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('cuntada')}
-            className="text-xs font-bold text-[#16A36A] hover:text-[#123D2B] inline-flex items-center gap-1 whitespace-nowrap"
+            className="text-xs font-bold text-[#16A36A] dark:text-[#34D399] hover:text-[#123D2B] inline-flex items-center gap-1 whitespace-nowrap"
           >
             <span>{so ? 'Dhammaan Cuntooyinka' : 'Full Meal Menu'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -429,7 +513,7 @@ export function DashboardView({
           {mealPreviews.map(({ slot, labelSo, labelEn, timeRange, entry, eaten, img }) => (
             <article
               key={slot}
-              className="rounded-2xl bg-white border border-[#E4EAE6] shadow-[0_2px_12px_rgba(18,61,43,0.05)] overflow-hidden flex flex-col group transition hover:border-[#16A36A]/45"
+              className="rounded-2xl bg-white dark:bg-[#11201A] border border-[#E4EAE6] dark:border-[#20362D] shadow-[0_2px_12px_rgba(18,61,43,0.05)] dark:shadow-none overflow-hidden flex flex-col group transition hover:border-[#16A36A]/45"
             >
               {/* Authentic Somali Meal Photo */}
               <div className="relative aspect-[16/10] w-full overflow-hidden">
@@ -462,20 +546,20 @@ export function DashboardView({
               {/* Card Body */}
               <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
                 <div className="space-y-1.5">
-                  <h3 className="text-base font-extrabold text-[#123D2B] leading-snug line-clamp-2">
+                  <h3 className="text-base font-extrabold text-[#123D2B] dark:text-[#ECF4EF] leading-snug line-clamp-2">
                     {entry ? entry.title : so ? 'Cunto dooro' : 'Choose a meal'}
                   </h3>
                   {entry ? (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-tabular text-[#5C6B63]">
-                      <span className="font-bold text-[#202A25]">{entry.totalGrams} g</span>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-tabular text-[#5C6B63] dark:text-[#98B2A6]">
+                      <span className="font-bold text-[#202A25] dark:text-[#ECF4EF]">{entry.totalGrams} g</span>
                       <span aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-1 font-bold text-[#16A36A]">
+                      <span className="inline-flex items-center gap-1 font-bold text-[#16A36A] dark:text-[#34D399]">
                         <Flame className="w-3.5 h-3.5" />
                         {entry.kcalApprox} kcal
                       </span>
                     </div>
                   ) : (
-                    <p className="text-xs text-[#5C6B63]">
+                    <p className="text-xs text-[#5C6B63] dark:text-[#98B2A6]">
                       {so
                         ? 'Taabo si aad uga doorato liiska cuntooyinka Soomaaliga.'
                         : 'Tap to choose from the Somali food catalog.'}
@@ -484,18 +568,18 @@ export function DashboardView({
                 </div>
 
                 {entry && (
-                  <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#F8FAF8] border border-[#EDF2EE] p-2 text-center font-mono-tabular text-[11px]">
+                  <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#F8FAF8] dark:bg-[#162821] border border-[#EDF2EE] dark:border-[#243B31] p-2 text-center font-mono-tabular text-[11px]">
                     <div>
-                      <div className="text-[#5C6B63]">{so ? 'Borotiin' : 'Protein'}</div>
-                      <div className="font-bold text-[#123D2B]">{entry.pGrams}g</div>
+                      <div className="text-[#5C6B63] dark:text-[#98B2A6]">{so ? 'Borotiin' : 'Protein'}</div>
+                      <div className="font-bold text-[#123D2B] dark:text-[#ECF4EF]">{entry.pGrams}g</div>
                     </div>
                     <div>
-                      <div className="text-[#5C6B63]">{so ? 'Karb' : 'Carbs'}</div>
-                      <div className="font-bold text-[#123D2B]">{entry.cGrams}g</div>
+                      <div className="text-[#5C6B63] dark:text-[#98B2A6]">{so ? 'Karb' : 'Carbs'}</div>
+                      <div className="font-bold text-[#123D2B] dark:text-[#ECF4EF]">{entry.cGrams}g</div>
                     </div>
                     <div>
-                      <div className="text-[#5C6B63]">{so ? 'Dufan' : 'Fat'}</div>
-                      <div className="font-bold text-[#123D2B]">{entry.fGrams}g</div>
+                      <div className="text-[#5C6B63] dark:text-[#98B2A6]">{so ? 'Dufan' : 'Fat'}</div>
+                      <div className="font-bold text-[#123D2B] dark:text-[#ECF4EF]">{entry.fGrams}g</div>
                     </div>
                   </div>
                 )}
@@ -503,7 +587,7 @@ export function DashboardView({
                 <button
                   type="button"
                   onClick={() => onOpenMealSlot(slot)}
-                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[#F5F4EF] hover:bg-[#123D2B] text-[#123D2B] hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[#F5F4EF] dark:bg-[#172C24] hover:bg-[#123D2B] text-[#123D2B] dark:text-[#ECF4EF] hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
                 >
                   <span>
                     {entry
@@ -528,17 +612,17 @@ export function DashboardView({
         <WellnessCard className="space-y-4 p-4">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-[11px] font-extrabold tracking-[0.12em] uppercase text-[#16A36A]">
+              <h2 className="text-[11px] font-extrabold tracking-[0.12em] uppercase text-[#16A36A] dark:text-[#34D399]">
                 {so ? 'CAADOOYINKA MAANTA' : 'DAILY HABITS'}
               </h2>
-              <p className="text-sm font-extrabold text-[#123D2B] mt-0.5">
+              <p className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF] mt-0.5">
                 {so ? 'Biyo, Hurdo & Cunto' : 'Hydration, Sleep & Meals'}
               </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigate('maanta')}
-              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F5F4EF] hover:bg-[#EAE8DF] text-[#123D2B] text-xs font-bold whitespace-nowrap transition"
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F5F4EF] dark:bg-[#172C24] hover:bg-[#EAE8DF] text-[#123D2B] dark:text-[#ECF4EF] text-xs font-bold whitespace-nowrap transition"
             >
               {so ? 'Cusboonaysii' : 'Log Today'}
             </button>
@@ -546,9 +630,9 @@ export function DashboardView({
 
           <div className="grid grid-cols-2 gap-2.5">
             {/* Water */}
-            <div className="rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] p-3 flex flex-col justify-between gap-2.5 min-w-0">
+            <div className="rounded-xl bg-[#F8FAF8] dark:bg-[#162821] border border-[#E4EAE6] dark:border-[#243B31] p-3 flex flex-col justify-between gap-2.5 min-w-0">
               <div className="flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#123D2B] min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#123D2B] dark:text-[#ECF4EF] min-w-0">
                   <Droplets className="w-3.5 h-3.5 text-[#16A36A] shrink-0" />
                   <span className="truncate">{so ? 'Biyo' : 'Water'}</span>
                 </div>
@@ -562,10 +646,10 @@ export function DashboardView({
                 </button>
               </div>
               <div className="font-mono-tabular">
-                <div className="text-lg font-extrabold text-[#123D2B] leading-tight">
+                <div className="text-lg font-extrabold text-[#123D2B] dark:text-[#ECF4EF] leading-tight">
                   {(waterMl / 1000).toFixed(2)} L
                 </div>
-                <div className="text-[10px] text-[#5C6B63] truncate">
+                <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6] truncate">
                   / {(targets.waterTargetMl / 1000).toFixed(1)} L · {waterGlasses} {so ? 'koob' : 'cups'}
                 </div>
               </div>
@@ -573,32 +657,32 @@ export function DashboardView({
             </div>
 
             {/* Sleep */}
-            <div className="rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] p-3 flex flex-col justify-between gap-2.5 min-w-0">
+            <div className="rounded-xl bg-[#F8FAF8] dark:bg-[#162821] border border-[#E4EAE6] dark:border-[#243B31] p-3 flex flex-col justify-between gap-2.5 min-w-0">
               <div className="flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#123D2B] min-w-0">
-                  <Moon className="w-3.5 h-3.5 text-[#123D2B] shrink-0" />
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#123D2B] dark:text-[#ECF4EF] min-w-0">
+                  <Moon className="w-3.5 h-3.5 text-[#123D2B] dark:text-[#E8B86D] shrink-0" />
                   <span className="truncate">{so ? 'Hurdo' : 'Sleep'}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => onNavigate('maanta', 'checkin-section-sleep')}
-                  className="text-[10px] font-bold text-[#16A36A] hover:underline shrink-0"
+                  className="text-[10px] font-bold text-[#16A36A] dark:text-[#34D399] hover:underline shrink-0"
                 >
                   {so ? 'Geli' : 'Edit'}
                 </button>
               </div>
               <div className="font-mono-tabular">
                 <div className="flex items-baseline gap-1.5">
-                  <span className="text-lg font-extrabold text-[#123D2B] leading-tight">
+                  <span className="text-lg font-extrabold text-[#123D2B] dark:text-[#ECF4EF] leading-tight">
                     {sleepHours > 0 ? `${sleepHours} h` : '—'}
                   </span>
                   {todayTracker.sleepSource === 'google_fit' && (
-                    <span className="text-[9px] font-extrabold text-[#16A36A] bg-[#EFFAF4] border border-[#BCE6D1] px-1.5 py-0.5 rounded-md truncate">
+                    <span className="text-[9px] font-extrabold text-[#16A36A] dark:text-[#34D399] bg-[#EFFAF4] dark:bg-[#143025] border border-[#BCE6D1] dark:border-[#1E523B] px-1.5 py-0.5 rounded-md truncate">
                       Google Sleep
                     </span>
                   )}
                 </div>
-                <div className="text-[10px] text-[#5C6B63] truncate">
+                <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6] truncate">
                   {sleepHours > 0
                     ? so
                       ? '/ 8 saac yool'
@@ -612,17 +696,17 @@ export function DashboardView({
             </div>
 
             {/* Meal Completion */}
-            <div className="rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] p-3 flex flex-col justify-between gap-2.5 min-w-0">
+            <div className="rounded-xl bg-[#F8FAF8] dark:bg-[#162821] border border-[#E4EAE6] dark:border-[#243B31] p-3 flex flex-col justify-between gap-2.5 min-w-0">
               <div className="flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#123D2B] min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#123D2B] dark:text-[#ECF4EF] min-w-0">
                   <Utensils className="w-3.5 h-3.5 text-[#16A36A] shrink-0" />
                   <span className="truncate">{so ? 'Cuntada' : 'Meals'}</span>
                 </div>
-                <span className="text-[11px] font-bold font-mono-tabular text-[#16A36A] shrink-0">
+                <span className="text-[11px] font-bold font-mono-tabular text-[#16A36A] dark:text-[#34D399] shrink-0">
                   {mealsDoneCount}/3
                 </span>
               </div>
-              <div className="text-[11px] text-[#5C6B63] leading-snug">
+              <div className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6] leading-snug">
                 {mealsDoneCount === 3
                   ? so
                     ? '3-da waqti waa la dhammeeyey.'
@@ -635,17 +719,17 @@ export function DashboardView({
             </div>
 
             {/* Daily Activity / Check-in Progress */}
-            <div className="rounded-xl bg-[#F8FAF8] border border-[#E4EAE6] p-3 flex flex-col justify-between gap-2.5 min-w-0">
+            <div className="rounded-xl bg-[#F8FAF8] dark:bg-[#162821] border border-[#E4EAE6] dark:border-[#243B31] p-3 flex flex-col justify-between gap-2.5 min-w-0">
               <div className="flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#123D2B] min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#123D2B] dark:text-[#ECF4EF] min-w-0">
                   <Activity className="w-3.5 h-3.5 text-[#D49A45] shrink-0" />
                   <span className="truncate">{so ? 'Xogta Maanta' : 'Activity'}</span>
                 </div>
-                <span className="text-[11px] font-bold font-mono-tabular text-[#123D2B] shrink-0">
+                <span className="text-[11px] font-bold font-mono-tabular text-[#123D2B] dark:text-[#ECF4EF] shrink-0">
                   {validation.completedCount}/{validation.requiredCount}
                 </span>
               </div>
-              <div className="text-[11px] text-[#5C6B63] leading-snug">
+              <div className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6] leading-snug">
                 {validation.isComplete
                   ? so
                     ? 'Xogta maanta way dhammaystiran tahay.'
@@ -660,13 +744,13 @@ export function DashboardView({
 
           {/* Direct Google Sleep Connect & Sync Strip */}
           {onOpenGoogleSleep && (
-            <div className="rounded-xl bg-[#F5F4EF] border border-[#E4EAE6] p-3 flex items-center justify-between gap-2.5">
+            <div className="rounded-xl bg-[#F5F4EF] dark:bg-[#162821] border border-[#E4EAE6] dark:border-[#243B31] p-3 flex items-center justify-between gap-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-lg bg-[#123D2B] text-[#E8B86D] flex items-center justify-center shrink-0">
                   <Moon className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-xs font-extrabold text-[#123D2B] truncate">
+                  <div className="text-xs font-extrabold text-[#123D2B] dark:text-[#ECF4EF] truncate">
                     {googleSleepConnected
                       ? so
                         ? 'Google Sleep waa ku xiran yahay'
@@ -675,7 +759,7 @@ export function DashboardView({
                         ? 'Google Sleep · Hurdo Otomaatig'
                         : 'Google Sleep · Auto Sync'}
                   </div>
-                  <div className="text-[10px] text-[#5C6B63] truncate">
+                  <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6] truncate">
                     {googleSleepConnected && googleSleepEmail
                       ? googleSleepEmail
                       : so
@@ -689,7 +773,7 @@ export function DashboardView({
                 onClick={onOpenGoogleSleep}
                 className={`min-h-[36px] px-3 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 transition ${
                   googleSleepConnected
-                    ? 'bg-[#EFFAF4] border border-[#16A36A] text-[#123D2B] hover:bg-[#DCF5E7]'
+                    ? 'bg-[#EFFAF4] dark:bg-[#143025] border border-[#16A36A] text-[#123D2B] dark:text-[#ECF4EF]'
                     : 'bg-[#16A36A] hover:bg-[#128A59] text-white'
                 }`}
               >
@@ -768,17 +852,17 @@ export function DashboardView({
 
           <div className="p-5 flex-1 flex flex-col justify-between gap-4">
             <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono-tabular text-[#5C6B63]">
-                <span className="inline-flex items-center gap-1.5 font-bold text-[#123D2B]">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono-tabular text-[#5C6B63] dark:text-[#98B2A6]">
+                <span className="inline-flex items-center gap-1.5 font-bold text-[#123D2B] dark:text-[#ECF4EF]">
                   <Clock className="w-3.5 h-3.5 text-[#16A36A]" />
                   {adaptedWorkout.adjustedDurationMin} {so ? 'daqiiqo' : 'min'}
                 </span>
-                <span className="inline-flex items-center gap-1.5 font-bold text-[#123D2B]">
+                <span className="inline-flex items-center gap-1.5 font-bold text-[#123D2B] dark:text-[#ECF4EF]">
                   <Dumbbell className="w-3.5 h-3.5 text-[#16A36A]" />
                   {adaptedWorkout.exercises.length} {so ? 'jimicsi' : 'exercises'}
                 </span>
               </div>
-              <p className="text-xs text-[#5C6B63] leading-relaxed">
+              <p className="text-xs text-[#5C6B63] dark:text-[#98B2A6] leading-relaxed">
                 {so ? adaptedWorkout.explanationSo : adaptedWorkout.explanationEn}
               </p>
             </div>
@@ -786,7 +870,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => onNavigate('jimicsiga')}
-              className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#123D2B] hover:bg-[#0D2E20] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition"
+              className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#123D2B] dark:bg-[#16A36A] hover:bg-[#0D2E20] dark:hover:bg-[#128A59] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition"
             >
               <span>
                 {workoutCompleted
@@ -797,7 +881,7 @@ export function DashboardView({
                     ? 'Bilow Jimicsiga Maanta'
                     : 'Open Today’s Workout'}
               </span>
-              <ArrowRight className="w-4 h-4 text-[#E8B86D]" />
+              <ArrowRight className="w-4 h-4 text-[#E8B86D] dark:text-white" />
             </button>
           </div>
         </WellnessCard>
@@ -812,12 +896,12 @@ export function DashboardView({
       />
 
       {/* Quiet Support Entry Point */}
-      <div className="flex items-center justify-between pt-1 text-xs text-[#5C6B63]">
+      <div className="flex items-center justify-between pt-1 text-xs text-[#5C6B63] dark:text-[#98B2A6]">
         <span>FitPlan Somalia</span>
         <button
           type="button"
           onClick={onOpenSupport}
-          className="inline-flex items-center gap-1.5 font-bold text-[#123D2B] hover:text-[#16A36A] min-h-[40px] px-2 transition"
+          className="inline-flex items-center gap-1.5 font-bold text-[#123D2B] dark:text-[#ECF4EF] hover:text-[#16A36A] min-h-[40px] px-2 transition"
         >
           <HelpCircle className="w-4 h-4" />
           <span>{so ? 'Caawimaad / La xiriir FitPlan' : 'Help / Contact FitPlan'}</span>

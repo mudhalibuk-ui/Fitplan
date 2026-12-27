@@ -42,6 +42,7 @@ interface SmartWorkoutViewProps {
   todayDateIso: string;
   workoutLocation?: string | null;
   trainerGender?: 'rag' | 'dumar';
+  onChangeTrainerGender?: (next: 'rag' | 'dumar') => void;
   sessionTitleSo: string;
   sessionTitleEn: string;
   todayTracker: ExtendedDayTrackerEntry;
@@ -87,6 +88,7 @@ export function SmartWorkoutView({
   todayDateIso,
   workoutLocation,
   trainerGender = 'rag',
+  onChangeTrainerGender,
   sessionTitleSo,
   sessionTitleEn,
   todayTracker,
@@ -119,6 +121,11 @@ export function SmartWorkoutView({
   useEffect(() => {
     setActiveGender(trainerGender);
   }, [trainerGender]);
+
+  const handleSelectGender = (g: 'rag' | 'dumar') => {
+    setActiveGender(g);
+    onChangeTrainerGender?.(g);
+  };
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -383,27 +390,31 @@ export function SmartWorkoutView({
                     {so ? 'JADWALKA MAANTA (GO’AN)' : 'TODAY’S STATIC SCHEDULE'}
                   </span>
                 </div>
-                <h2 className="text-lg sm:text-xl font-extrabold text-[#123D2B] mt-0.5">
+                <h2 className="text-lg sm:text-xl font-extrabold text-[#123D2B] dark:text-[#ECF4EF] mt-0.5">
                   {so ? 'Jimicsiyada FitPlan ee Maanta' : 'FitPlan Prescribed Exercises'}
                 </h2>
               </div>
 
               {/* Global Rag / Dumar Xijaaban Gender Sync Switch */}
-              <div className="inline-flex p-1 rounded-xl bg-[#F2F6F3] border border-[#DCE5DF] self-start sm:self-auto">
+              <div className="inline-flex p-1 rounded-xl bg-[#F2F6F3] dark:bg-[#162821] border border-[#DCE5DF] dark:border-[#243B31] self-start sm:self-auto">
                 <button
                   type="button"
-                  onClick={() => setActiveGender('rag')}
+                  onClick={() => handleSelectGender('rag')}
                   className={`min-h-[34px] px-3 rounded-lg text-xs font-extrabold transition ${
-                    activeGender === 'rag' ? 'bg-[#123D2B] text-white' : 'text-[#5C6B63] hover:text-[#123D2B]'
+                    activeGender === 'rag'
+                      ? 'bg-[#123D2B] dark:bg-[#16A36A] text-white'
+                      : 'text-[#5C6B63] dark:text-[#98B2A6] hover:text-[#123D2B] dark:hover:text-white'
                   }`}
                 >
                   {so ? 'Rag (60)' : 'Male (60)'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveGender('dumar')}
+                  onClick={() => handleSelectGender('dumar')}
                   className={`min-h-[34px] px-3 rounded-lg text-xs font-extrabold transition ${
-                    activeGender === 'dumar' ? 'bg-[#16A36A] text-white' : 'text-[#5C6B63] hover:text-[#123D2B]'
+                    activeGender === 'dumar'
+                      ? 'bg-[#16A36A] text-white'
+                      : 'text-[#5C6B63] dark:text-[#98B2A6] hover:text-[#123D2B] dark:hover:text-white'
                   }`}
                 >
                   {so ? 'Dumar Xijaaban (60)' : 'Modest Female (60)'}
@@ -413,16 +424,16 @@ export function SmartWorkoutView({
 
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-3 text-xs font-mono-tabular">
-                <span className="font-bold text-[#123D2B]">
+                <span className="font-bold text-[#123D2B] dark:text-[#ECF4EF]">
                   {completedExercisesCount} / {adaptedWorkout.exercises.length}{' '}
                   {so ? 'la dhammeeyey' : 'completed'}
                 </span>
-                <span className="text-[#5C6B63]">·</span>
-                <span className="text-[#5C6B63]">
+                <span className="text-[#5C6B63] dark:text-[#98B2A6]">·</span>
+                <span className="text-[#5C6B63] dark:text-[#98B2A6]">
                   ~{adaptedWorkout.adjustedDurationMin} {so ? 'daqiiqo' : 'min'}
                 </span>
               </div>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5C6B63]">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5C6B63] dark:text-[#98B2A6]">
                 <Lock className="w-3.5 h-3.5 text-[#16A36A]" />
                 <span>
                   {so
@@ -452,8 +463,10 @@ export function SmartWorkoutView({
               return (
                 <article
                   key={ex.id}
-                  className={`rounded-2xl bg-white border overflow-hidden shadow-[0_2px_10px_rgba(18,61,43,0.04)] flex flex-col transition ${
-                    done ? 'border-[#16A36A]/60 bg-[#FAFDFB]' : 'border-[#E4EAE6]'
+                  className={`rounded-2xl bg-white dark:bg-[#11201A] border overflow-hidden shadow-[0_2px_10px_rgba(18,61,43,0.04)] dark:shadow-none flex flex-col transition ${
+                    done
+                      ? 'border-[#16A36A]/60 bg-[#FAFDFB] dark:bg-[#12261E]'
+                      : 'border-[#E4EAE6] dark:border-[#20362D]'
                   }`}
                 >
                   {/* Top Visual Exercise Demonstration Frame — Inline Looping AI MP4 Video or 3D Studio Image */}
@@ -539,30 +552,30 @@ export function SmartWorkoutView({
                   {/* Sets, Reps, Duration, Rest & Controls */}
                   <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                     <div className="grid grid-cols-4 gap-2 text-center font-mono-tabular">
-                      <div className="rounded-xl bg-[#F8FAF8] border border-[#EDF2EE] py-2 px-1">
-                        <div className="text-[10px] text-[#5C6B63]">Sets</div>
-                        <div className="text-sm font-extrabold text-[#123D2B]">{ex.sets}</div>
+                      <div className="rounded-xl bg-[#F8FAF8] dark:bg-[#162821] border border-[#EDF2EE] dark:border-[#243B31] py-2 px-1">
+                        <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">Sets</div>
+                        <div className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">{ex.sets}</div>
                       </div>
-                      <div className="rounded-xl bg-[#F8FAF8] border border-[#EDF2EE] py-2 px-1">
-                        <div className="text-[10px] text-[#5C6B63]">{so ? 'Tirada' : 'Reps'}</div>
-                        <div className="text-sm font-extrabold text-[#123D2B] truncate">
+                      <div className="rounded-xl bg-[#F8FAF8] dark:bg-[#162821] border border-[#EDF2EE] dark:border-[#243B31] py-2 px-1">
+                        <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">{so ? 'Tirada' : 'Reps'}</div>
+                        <div className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF] truncate">
                           {ex.reps}
                         </div>
                       </div>
-                      <div className="rounded-xl bg-[#F8FAF8] border border-[#EDF2EE] py-2 px-1">
-                        <div className="text-[10px] text-[#5C6B63]">{so ? 'Nasasho' : 'Rest'}</div>
-                        <div className="text-sm font-extrabold text-[#123D2B]">{ex.restSec}s</div>
+                      <div className="rounded-xl bg-[#F8FAF8] dark:bg-[#162821] border border-[#EDF2EE] dark:border-[#243B31] py-2 px-1">
+                        <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">{so ? 'Nasasho' : 'Rest'}</div>
+                        <div className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">{ex.restSec}s</div>
                       </div>
-                      <div className="rounded-xl bg-[#F5F4EF] border border-[#E7E5DC] py-2 px-1">
-                        <div className="text-[10px] text-[#5C6B63]">{so ? 'Waqti' : 'Est.'}</div>
-                        <div className="text-sm font-extrabold text-[#123D2B]">
+                      <div className="rounded-xl bg-[#F5F4EF] dark:bg-[#1A2D25] border border-[#E7E5DC] dark:border-[#263E34] py-2 px-1">
+                        <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">{so ? 'Waqti' : 'Est.'}</div>
+                        <div className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">
                           ~{estDurationMin}m
                         </div>
                       </div>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5C6B63]">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5C6B63] dark:text-[#98B2A6]">
                         <Lock className="w-3.5 h-3.5 text-[#16A36A]" />
                         <span>
                           {so ? 'FitPlan Go’an · Lama beddeli karo' : 'Prescribed · Locked'}
@@ -575,7 +588,7 @@ export function SmartWorkoutView({
                         className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
                           done
                             ? 'bg-[#16A36A] text-white'
-                            : 'bg-[#F5F4EF] hover:bg-[#123D2B] text-[#123D2B] hover:text-white'
+                            : 'bg-[#F5F4EF] dark:bg-[#1A2D25] hover:bg-[#123D2B] text-[#123D2B] dark:text-[#ECF4EF] hover:text-white'
                         }`}
                       >
                         <Check className="w-3.5 h-3.5" />
@@ -600,13 +613,13 @@ export function SmartWorkoutView({
 
       {/* WORKOUT ACTIVITY LOGGING — SIMPLE vs DETAILED TRACKING MODES */}
       <WellnessCard className="space-y-5">
-        <div className="flex flex-col gap-3 pb-4 border-b border-[#EDF2EE]">
+        <div className="flex flex-col gap-3 pb-4 border-b border-[#EDF2EE] dark:border-[#20362D]">
           <div>
-            <h2 className="text-base font-extrabold text-[#123D2B] flex items-center gap-2">
+            <h2 className="text-base font-extrabold text-[#123D2B] dark:text-[#ECF4EF] flex items-center gap-2">
               <Dumbbell className="w-4 h-4 text-[#16A36A]" />
               <span>{so ? 'Diiwaangelinta Jimicsiga Maanta' : 'Record Today’s Workout Activity'}</span>
             </h2>
-            <p className="text-xs text-[#5C6B63] mt-0.5">
+            <p className="text-xs text-[#5C6B63] dark:text-[#98B2A6] mt-0.5">
               {so
                 ? 'Dooro hab fudud (Completed / Skipped) ama faahfaahsan (saacad, culeys, dareen).'
                 : 'Log simply as Completed/Skipped or switch to Detailed tracking mode.'}
@@ -614,14 +627,14 @@ export function SmartWorkoutView({
           </div>
 
           {/* Simple vs Detailed Segmented Mode Toggle */}
-          <div className="inline-flex p-1 rounded-xl bg-[#F5F4EF] border border-[#E4EAE6] self-start sm:self-auto">
+          <div className="inline-flex p-1 rounded-xl bg-[#F5F4EF] dark:bg-[#162821] border border-[#E4EAE6] dark:border-[#243B31] self-start sm:self-auto">
             <button
               type="button"
               onClick={() => setTrackingMode('simple')}
               className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
                 trackingMode === 'simple'
-                  ? 'bg-[#123D2B] text-white'
-                  : 'text-[#5C6B63] hover:text-[#123D2B]'
+                  ? 'bg-[#123D2B] dark:bg-[#16A36A] text-white'
+                  : 'text-[#5C6B63] dark:text-[#98B2A6] hover:text-[#123D2B] dark:hover:text-white'
               }`}
             >
               {so ? 'Fudud' : 'Simple'}
@@ -631,8 +644,8 @@ export function SmartWorkoutView({
               onClick={() => setTrackingMode('detailed')}
               className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition ${
                 trackingMode === 'detailed'
-                  ? 'bg-[#123D2B] text-white'
-                  : 'text-[#5C6B63] hover:text-[#123D2B]'
+                  ? 'bg-[#123D2B] dark:bg-[#16A36A] text-white'
+                  : 'text-[#5C6B63] dark:text-[#98B2A6] hover:text-[#123D2B] dark:hover:text-white'
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />

@@ -491,7 +491,7 @@ export default function App() {
   };
 
   return (
-    <div className="w-full min-h-[100dvh] bg-[#F7F8F5]">
+    <div className="w-full min-h-[100dvh] bg-[#F7F8F5] dark:bg-[#08120E]">
       {showAdmin && (
         <div className="w-full h-[100dvh] overflow-y-auto bg-[#0F1E2E]">
           <ViewErrorBoundary
@@ -975,20 +975,20 @@ export default function App() {
         </ViewErrorBoundary>
       )}
 
-      {!showAdmin &&
+      {showingClassicIframe &&
+        !showAdmin &&
         checkinCode === null &&
         !showInstallGuide &&
         !googleSleepModalRange &&
         !foodCatalogPayload &&
         !workout3DPayload && (() => {
           const savedBookForChat = !isDemoMode ? loadSavedBook() : null;
-          const chatContext: 'home' | 'onboarding' | 'book' | 'app' = showingClassicIframe
-            ? classicMode === 'onboarding'
+          const chatContext: 'home' | 'onboarding' | 'book' =
+            classicMode === 'onboarding'
               ? 'onboarding'
               : classicMode === 'book' || classicMode === 'pdf'
                 ? 'book'
-                : 'home'
-            : 'app';
+                : 'home';
           return (
             <FitPlanLiveChatWidget
               context={chatContext}
@@ -996,7 +996,7 @@ export default function App() {
               orderReferenceId={savedBookForChat?.passInfo?.orderReferenceId || ''}
               customerName={savedBookForChat?.profile?.fullName || ''}
               language="so"
-              bottomOffsetClass={chatContext === 'app' ? 'bottom-[74px]' : 'bottom-4'}
+              bottomOffsetClass="bottom-4"
             />
           );
         })()}

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Droplets, Lock, Minus, Moon, Plus, Save, Utensils } from 'lucide-react';
+import { Check, CheckCircle2, Droplets, Lock, Minus, Moon, Plus, RotateCcw, Save, Utensils } from 'lucide-react';
 import type { SyncedCatalogPlanSnapshot, SyncedMealEntry } from '../../lib/fitplanDomain';
 import {
   calculateConsumedMealFromPlanned,
@@ -53,13 +53,14 @@ export function TodayCheckinView({
   focusSectionId,
   onUpdateTracker,
   onOpenMealReplacement,
-  onOpenSupport,
   onOpenGoogleSleep,
   googleSleepConnected = false,
   googleSleepEmail = '',
 }: TodayCheckinViewProps) {
   const so = lang === 'so';
   const [savedToast, setSavedToast] = useState(false);
+  // Tracks only user-typed optional gram overrides per slot; empty/undefined always defaults to FitPlan's prescribed grams
+  const [customGramsDraft, setCustomGramsDraft] = useState<Partial<Record<ReplaceableMealSlot, string>>>({});
 
   const checkin: DailyCheckinRecord = todayTracker.dailyCheckin || {
     dateIso: todayDateIso,
@@ -85,8 +86,6 @@ export function TodayCheckinView({
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [focusSectionId]);
-
-  const missingSet = new Set(validation.missingRequiredFields.map((m) => m.fieldKey));
 
   const patchCheckin = (patch: Partial<DailyCheckinRecord>, extra?: Partial<ExtendedDayTrackerEntry>) => {
     const nowIso = new Date().toISOString();
@@ -133,27 +132,35 @@ export function TodayCheckinView({
     plannedEntry: SyncedMealEntry,
     consumedGrams: number,
   ) => {
-    const record: ConsumedMealTrackingEntry = calculateConsumedMealFromPlanned(
-      plannedEntry,
-      slot,
-      consumedGrams,
-    );
-    const doneFlag = record.consumedGrams > 0;
     const slotDoneKey = slot === 'snack' ? 'snacks' : slot;
+    const doneFlag = consumedGrams > 0;
     onUpdateTracker((prev) => {
       const nowIso = new Date().toISOString();
-      const nextConsumed = {
-        ...(prev.consumedMeals || {}),
-        [slot]: record,
-      };
+      const nextConsumed = { ...(prev.consumedMeals || {}) };
+      if (doneFlag) {
+        const record: ConsumedMealTrackingEntry = calculateConsumedMealFromPlanned(
+          plannedEntry,
+          slot,
+          consumedGrams,
+        );
+        nextConsumed[slot] = record;
+      } else {
+        delete nextConsumed[slot];
+      }
+
+      const nextBreakfast = slotDoneKey === 'breakfast' ? doneFlag : Boolean(prev.breakfast);
+      const nextLunch = slotDoneKey === 'lunch' ? doneFlag : Boolean(prev.lunch);
+      const nextDinner = slotDoneKey === 'dinner' ? doneFlag : Boolean(prev.dinner);
+      const nextSnacks = slotDoneKey === 'snacks' ? doneFlag : Boolean(prev.snacks);
       const prevCheckin = prev.dailyCheckin || checkin;
+
       return {
         ...prev,
         [slotDoneKey]: doneFlag,
         consumedMeals: nextConsumed,
         dailyCheckin: {
           ...prevCheckin,
-          mealsChecked: true,
+          mealsChecked: Boolean(nextBreakfast || nextLunch || nextDinner || nextSnacks),
           updatedAt: nowIso,
         },
         dateIso: todayDateIso,
@@ -161,6 +168,65 @@ export function TodayCheckinView({
         pendingSync: true,
       };
     });
+  };
+
+  const handleToggleMealEaten = (
+    slot: ReplaceableMealSlot,
+    entry: SyncedMealEntry,
+    isChecked: boolean,
+  ) => {
+    if (!isChecked) {
+      const draftRaw = customGramsDraft[slot];
+      const parsedDraft = draftRaw && draftRaw.trim() !== '' ? Number(draftRaw) : NaN;
+      const gramsToLog =
+        Number.isFinite(parsedDraft) && parsedDraft > 0 ? Math.min(2000, Math.round(parsedDraft)) : entry.totalGrams;
+      handleConsumedGramsChange(slot, entry, gramsToLog);
+    } else {
+      setCustomGramsDraft((prev) => {
+        const next = { ...prev };
+        delete next[slot];
+        return next;
+      });
+      handleConsumedGramsChange(slot, entry, 0);
+    }
+  };
+
+  const handleOptionalGramsInput = (
+    slot: ReplaceableMealSlot,
+    entry: SyncedMealEntry,
+    isChecked: boolean,
+    rawValue: string,
+  ) => {
+    const trimmed = rawValue.trim();
+    setCustomGramsDraft((prev) => ({ ...prev, [slot]: rawValue }));
+
+    // If cleared to empty string, DO NOT uncheck or save 0 — automatically fall back to FitPlan's default grams!
+    if (trimmed === '') {
+      if (isChecked) {
+        handleConsumedGramsChange(slot, entry, entry.totalGrams);
+      }
+      return;
+    }
+
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      handleConsumedGramsChange(slot, entry, Math.min(2000, Math.round(parsed)));
+    }
+  };
+
+  const handleResetGramsToDefault = (
+    slot: ReplaceableMealSlot,
+    entry: SyncedMealEntry,
+    isChecked: boolean,
+  ) => {
+    setCustomGramsDraft((prev) => {
+      const next = { ...prev };
+      delete next[slot];
+      return next;
+    });
+    if (isChecked) {
+      handleConsumedGramsChange(slot, entry, entry.totalGrams);
+    }
   };
 
   const mealSlotsToRender: Array<{ slot: ReplaceableMealSlot; entry: SyncedMealEntry | null; timeRange: string }> =
@@ -186,11 +252,6 @@ export function TodayCheckinView({
     window.setTimeout(() => setSavedToast(false), 3200);
   };
 
-  const scrollToSection = (sectionId: string) => {
-    const el = document.getElementById(sectionId);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  };
-
   return (
     <form onSubmit={handleSubmitCheckin} className="space-y-6">
       {/* Photographic Maanta Banner */}
@@ -212,54 +273,14 @@ export function TodayCheckinView({
         metaLine={
           <span className="font-mono-tabular">
             {so
-              ? `Xogta muhiimka ah: ${validation.completedCount} / ${validation.requiredCount}`
-              : `Required check-in fields: ${validation.completedCount} / ${validation.requiredCount}`}
+              ? `Xogta maanta la buuxiyey: ${validation.completedCount} / ${validation.requiredCount}`
+              : `Today’s check-in progress: ${validation.completedCount} / ${validation.requiredCount}`}
           </span>
         }
       />
 
-      {/* Red Missing Information Warning (disappears automatically when required fields are completed) */}
-      {validation.showRedWarning ? (
-        <SemanticBanner
-          tone="red"
-          title={so ? validation.headlineSo : validation.headlineEn}
-          body={so ? validation.bodySo : validation.bodyEn}
-        >
-          <ul className="mt-2 space-y-1.5 text-xs sm:text-sm">
-            {validation.missingRequiredFields.map((item) => (
-              <li key={item.fieldKey} className="flex flex-wrap items-center justify-between gap-2">
-                <span>· {so ? item.messageSo : item.messageEn}</span>
-                <button
-                  type="button"
-                  onClick={() => scrollToSection(item.sectionId)}
-                  className="text-xs font-bold underline text-[#991B1B] hover:text-[#7F1D1D]"
-                >
-                  {so ? 'Buuxi hadda' : 'Fill now'}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="pt-3 flex flex-wrap gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                const first = validation.missingRequiredFields[0];
-                if (first) scrollToSection(first.sectionId);
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs sm:text-sm font-bold whitespace-nowrap"
-            >
-              {so ? 'Dib ugu noqo foomka' : 'Return to form'}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenSupport}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-[#FCA5A5] text-[#991B1B] hover:bg-[#FEF2F2] text-xs sm:text-sm font-bold whitespace-nowrap"
-            >
-              {so ? 'La xiriir FitPlan' : 'Contact FitPlan'}
-            </button>
-          </div>
-        </SemanticBanner>
-      ) : (
+      {/* Calm completion confirmation when all check-in items are logged */}
+      {validation.isComplete && !savedToast && (
         <SemanticBanner
           tone="green"
           title={so ? validation.headlineSo : validation.headlineEn}
@@ -279,21 +300,15 @@ export function TodayCheckinView({
         />
       )}
 
-      {/* Section 1: Meals — Planned Grams (Locked by FitPlan) vs Actual Consumed Grams */}
-      <WellnessCard
-        id="checkin-section-meals"
-        className={missingSet.has('meals') ? 'border-[#FCA5A5] ring-1 ring-[#FECACA]' : ''}
-      >
-        <div className="flex flex-col gap-2 pb-4 border-b border-[#E8ECEA]">
+      {/* Section 1: Meals — FitPlan Default Grams + Optional Custom Grams */}
+      <WellnessCard id="checkin-section-meals">
+        <div className="flex flex-col gap-2 pb-4 border-b border-[#E8ECEA] dark:border-[#243B31]">
           <div>
             <div className="flex items-center gap-2">
               <Utensils className="w-4 h-4 text-[#16A36A]" />
-              <h2 className="text-base sm:text-lg font-bold text-[#123D2B]">
+              <h2 className="text-base sm:text-lg font-bold text-[#123D2B] dark:text-[#ECF4EF]">
                 {so ? '1. Cuntada Maanta' : '1. Today’s Meals'}
               </h2>
-              <span className="text-xs font-semibold text-[#DC2626]">
-                {so ? '(Muhiim)' : '(Required)'}
-              </span>
             </div>
             <div className="text-xs font-bold text-[#16A36A] mt-1">
               {snapshot.selectionMode === 'automatic'
@@ -304,32 +319,46 @@ export function TodayCheckinView({
                   ? 'ADIGA AYAA CUNTADA DOORTAY'
                   : 'YOU CHOOSE YOUR MEALS'}
             </div>
-            <p className="text-xs text-[#5C6B63] mt-0.5">
+            <p className="text-xs text-[#5C6B63] dark:text-[#98B2A6] mt-0.5 leading-relaxed">
               {so
-                ? 'Qadarka qorshaha FitPlan wuu xiran yahay. Hoos waxaad ku qori kartaa qadarka aad dhab ahaan cuntay si sax ah.'
-                : 'FitPlan’s prescribed portion is locked. Log the actual grams you consumed below without changing the prescribed plan.'}
+                ? 'Taabo "Calaamadee" si loo diiwaangeliyo qadarka default-ka ah ee FitPlan. Qorista garaamku waa ikhtiyaari (waajib ma aha).'
+                : 'Tap "Mark eaten" to log FitPlan’s default grams automatically. Entering custom grams is completely optional.'}
             </p>
           </div>
         </div>
 
-        <div className="mt-4 divide-y divide-[#E8ECEA]">
+        <div className="mt-4 divide-y divide-[#E8ECEA] dark:divide-[#243B31]">
           {mealSlotsToRender.map(({ slot, entry, timeRange }) => {
             const consumedRec = todayTracker.consumedMeals?.[slot];
             const slotBoolKey = slot === 'snack' ? 'snacks' : slot;
             const isChecked = Boolean(todayTracker[slotBoolKey]);
 
+            const hasCustomGrams = Boolean(
+              entry &&
+                consumedRec &&
+                consumedRec.consumedGrams > 0 &&
+                consumedRec.consumedGrams !== entry.totalGrams,
+            );
+            const draftValue = customGramsDraft[slot];
+            const inputValue =
+              draftValue !== undefined
+                ? draftValue
+                : hasCustomGrams && consumedRec
+                  ? String(consumedRec.consumedGrams)
+                  : '';
+
             return (
               <div key={slot} className="py-4 first:pt-1 last:pb-1 space-y-3">
                 <div className="flex flex-col gap-3">
                   <div className="space-y-1 min-w-0">
-                    <div className="text-xs font-semibold text-[#5C6B63]">
+                    <div className="text-xs font-semibold text-[#5C6B63] dark:text-[#98B2A6]">
                       {so ? SLOT_LABELS[slot].so : SLOT_LABELS[slot].en} · {timeRange}
                     </div>
                     {entry ? (
                       <>
-                        <div className="text-base font-bold text-[#123D2B]">{entry.title}</div>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#475569] font-mono-tabular">
-                          <span className="inline-flex items-center gap-1 font-semibold text-[#123D2B]">
+                        <div className="text-base font-bold text-[#123D2B] dark:text-[#ECF4EF]">{entry.title}</div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#475569] dark:text-[#98B2A6] font-mono-tabular">
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#123D2B] dark:text-[#ECF4EF]">
                             <Lock className="w-3.5 h-3.5 text-[#16A36A]" />
                             {so ? 'Qadarka qorshaha FitPlan:' : 'FitPlan Prescribed:'} {entry.totalGrams} g
                           </span>
@@ -340,7 +369,7 @@ export function TodayCheckinView({
                         </div>
                       </>
                     ) : (
-                      <div className="text-sm font-semibold text-[#475569]">
+                      <div className="text-sm font-semibold text-[#475569] dark:text-[#98B2A6]">
                         {so ? 'Cunto dooro.' : 'Choose a food.'}
                       </div>
                     )}
@@ -351,7 +380,7 @@ export function TodayCheckinView({
                       <button
                         type="button"
                         onClick={() => onOpenMealReplacement(slot)}
-                        className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAF8] text-[#123D2B] text-xs font-bold whitespace-nowrap"
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#CBD5E1] dark:border-[#243B31] bg-white dark:bg-[#172C24] hover:bg-[#F8FAF8] dark:hover:bg-[#1F382E] text-[#123D2B] dark:text-[#ECF4EF] text-xs font-bold whitespace-nowrap transition"
                       >
                         {entry
                           ? so
@@ -366,7 +395,7 @@ export function TodayCheckinView({
                         <button
                           type="button"
                           onClick={() => onOpenMealReplacement(slot)}
-                          className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#FFFBEB] text-[#123D2B] text-xs font-bold whitespace-nowrap"
+                          className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#CBD5E1] dark:border-[#243B31] bg-white dark:bg-[#172C24] hover:bg-[#FFFBEB] dark:hover:bg-[#1F382E] text-[#123D2B] dark:text-[#ECF4EF] text-xs font-bold whitespace-nowrap transition"
                         >
                           {so ? 'Ma heli karo?' : 'Not available?'}
                         </button>
@@ -375,17 +404,11 @@ export function TodayCheckinView({
                     {entry && (
                       <button
                         type="button"
-                        onClick={() => {
-                          if (!isChecked) {
-                            handleConsumedGramsChange(slot, entry, entry.totalGrams);
-                          } else {
-                            handleConsumedGramsChange(slot, entry, 0);
-                          }
-                        }}
+                        onClick={() => handleToggleMealEaten(slot, entry, isChecked)}
                         className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition ${
                           isChecked
                             ? 'bg-[#16A36A] text-white'
-                            : 'bg-[#123D2B] text-white hover:bg-[#19354F]'
+                            : 'bg-[#123D2B] text-white hover:bg-[#0D2E20]'
                         }`}
                       >
                         <Check className="w-4 h-4" />
@@ -395,39 +418,57 @@ export function TodayCheckinView({
                   </div>
                 </div>
 
-                {/* Clearly separated Actual Consumed Grams input (tracking only, never edits prescribed plan!) */}
+                {/* Optional Actual Consumed Grams — strictly optional, defaults automatically to entry.totalGrams */}
                 {entry && (
-                  <div className="rounded-xl bg-[#F8FAF8] px-3 py-3 flex flex-col gap-2.5">
+                  <div className="rounded-xl bg-[#F8FAF8] dark:bg-[#102019] border border-[#E8ECEA] dark:border-[#1E332A] px-3 py-3 flex flex-col gap-2.5">
                     <div>
                       <label
                         htmlFor={`consumed-grams-${slot}`}
-                        className="text-xs font-bold text-[#123D2B] block"
+                        className="text-xs font-bold text-[#123D2B] dark:text-[#ECF4EF] block"
                       >
-                        {so ? 'Qadarka aad dhab ahaan cuntay (garaam):' : 'Actual amount consumed (grams):'}
-                      </label>
-                      <span className="text-[11px] text-[#5C6B63]">
                         {so
-                          ? 'Kani waa diiwaangelintaada dhabta ah — ma beddelayo qadarka qorshaha FitPlan.'
-                          : 'For your personal tracking only — never overrides FitPlan’s prescribed portion.'}
+                          ? 'Qadarka aad cuntay (Ikhtiyaari — waajib ma aha):'
+                          : 'Actual amount consumed (Optional):'}
+                      </label>
+                      <span className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6]">
+                        {so
+                          ? `Haddii aad ka tagto, waxaa si otomaatig ah loo qaadanayaa default-ka FitPlan (${entry.totalGrams} g).`
+                          : `Leave blank to automatically use FitPlan’s default (${entry.totalGrams} g).`}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2">
                       <input
                         id={`consumed-grams-${slot}`}
                         type="number"
-                        min={0}
+                        inputMode="numeric"
+                        min={1}
                         max={2000}
                         step={5}
-                        value={consumedRec ? consumedRec.consumedGrams : isChecked ? entry.totalGrams : 0}
-                        onChange={(e) =>
-                          handleConsumedGramsChange(slot, entry, Math.max(0, Number(e.target.value) || 0))
-                        }
-                        className="w-24 min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-center text-sm font-bold font-mono-tabular text-[#123D2B]"
+                        value={inputValue}
+                        placeholder={String(entry.totalGrams)}
+                        onChange={(e) => handleOptionalGramsInput(slot, entry, isChecked, e.target.value)}
+                        className="w-24 min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] dark:border-[#243B31] bg-white dark:bg-[#172C24] text-center text-sm font-bold font-mono-tabular text-[#123D2B] dark:text-[#ECF4EF] placeholder:text-[#94A3B8] dark:placeholder:text-[#6B8478]"
                       />
-                      <span className="text-xs font-semibold text-[#475569]">g</span>
-                      {consumedRec && (
+                      <span className="text-xs font-semibold text-[#475569] dark:text-[#98B2A6]">g</span>
+                      {hasCustomGrams && consumedRec ? (
+                        <>
+                          <span className="text-xs font-mono-tabular text-[#16A36A] font-semibold whitespace-nowrap">
+                            = {consumedRec.consumedKcal} kcal
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleResetGramsToDefault(slot, entry, isChecked)}
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg border border-[#DCE5DF] dark:border-[#243B31] bg-white dark:bg-[#172C24] text-[11px] font-bold text-[#123D2B] dark:text-[#ECF4EF] inline-flex items-center gap-1 hover:border-[#16A36A] transition"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>{so ? `Default (${entry.totalGrams}g)` : `Default (${entry.totalGrams}g)`}</span>
+                          </button>
+                        </>
+                      ) : (
                         <span className="text-xs font-mono-tabular text-[#16A36A] font-semibold whitespace-nowrap">
-                          = {consumedRec.consumedKcal} kcal
+                          {so
+                            ? `Default: ${entry.totalGrams} g · ${entry.kcalApprox} kcal`
+                            : `Default: ${entry.totalGrams} g · ${entry.kcalApprox} kcal`}
                         </span>
                       )}
                     </div>
@@ -440,20 +481,16 @@ export function TodayCheckinView({
       </WellnessCard>
 
       {/* Section 2: Water Intake */}
-      <WellnessCard
-        id="checkin-section-water"
-        className={missingSet.has('water') ? 'border-[#FCA5A5] ring-1 ring-[#FECACA]' : ''}
-      >
+      <WellnessCard id="checkin-section-water">
         <div className="flex flex-col gap-3.5">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Droplets className="w-4 h-4 text-[#0284C7]" />
-              <h2 className="text-base sm:text-lg font-bold text-[#123D2B]">
+              <h2 className="text-base sm:text-lg font-bold text-[#123D2B] dark:text-[#ECF4EF]">
                 {so ? '2. Biyaha Maanta' : '2. Water Intake'}
               </h2>
-              <span className="text-xs font-semibold text-[#DC2626]">{so ? '(Muhiim)' : '(Required)'}</span>
             </div>
-            <p className="text-xs text-[#5C6B63]">
+            <p className="text-xs text-[#5C6B63] dark:text-[#98B2A6]">
               {so
                 ? `Bartilmaameedkaaga: ${(waterTargetMl / 1000).toFixed(1)} L (${waterTargetGlasses} koob × 250ml).`
                 : `Your daily target: ${(waterTargetMl / 1000).toFixed(1)} L (${waterTargetGlasses} cups × 250ml).`}
@@ -470,15 +507,15 @@ export function TodayCheckinView({
                 })
               }
               aria-label={so ? 'Ka jar 1 koob' : 'Remove 1 cup'}
-              className="min-h-[44px] min-w-[44px] rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAF8] flex items-center justify-center text-[#123D2B]"
+              className="min-h-[44px] min-w-[44px] rounded-xl border border-[#CBD5E1] dark:border-[#243B31] bg-white dark:bg-[#172C24] hover:bg-[#F8FAF8] dark:hover:bg-[#1F382E] flex items-center justify-center text-[#123D2B] dark:text-[#ECF4EF]"
             >
               <Minus className="w-4 h-4" />
             </button>
             <div className="text-center min-w-[110px]">
-              <div className="text-xl font-extrabold text-[#123D2B] font-mono-tabular">
+              <div className="text-xl font-extrabold text-[#123D2B] dark:text-[#ECF4EF] font-mono-tabular">
                 {checkin.waterGlasses} {so ? 'koob' : 'cups'}
               </div>
-              <div className="text-xs text-[#5C6B63] font-mono-tabular">
+              <div className="text-xs text-[#5C6B63] dark:text-[#98B2A6] font-mono-tabular">
                 {((checkin.waterGlasses * 250) / 1000).toFixed(2)} L
               </div>
             </div>
@@ -500,16 +537,12 @@ export function TodayCheckinView({
       </WellnessCard>
 
       {/* Section 3: Workout Completion Status */}
-      <WellnessCard
-        id="checkin-section-workout"
-        className={missingSet.has('workout') ? 'border-[#FCA5A5] ring-1 ring-[#FECACA]' : ''}
-      >
+      <WellnessCard id="checkin-section-workout">
         <div className="space-y-3">
           <div className="flex items-center gap-2">
-            <h2 className="text-base sm:text-lg font-bold text-[#123D2B]">
+            <h2 className="text-base sm:text-lg font-bold text-[#123D2B] dark:text-[#ECF4EF]">
               {so ? '3. Xaaladda Jimicsiga Maanta' : '3. Today’s Workout Status'}
             </h2>
-            <span className="text-xs font-semibold text-[#DC2626]">{so ? '(Muhiim)' : '(Required)'}</span>
           </div>
           <div className="grid grid-cols-1 gap-2">
             {(
@@ -528,7 +561,7 @@ export function TodayCheckinView({
                   className={`min-h-[46px] px-4 py-2.5 rounded-xl border text-sm font-bold transition ${
                     active
                       ? 'bg-[#16A36A] border-[#16A36A] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#123D2B] hover:bg-[#F8FAF8]'
+                      : 'bg-white dark:bg-[#172C24] border-[#CBD5E1] dark:border-[#243B31] text-[#123D2B] dark:text-[#ECF4EF] hover:bg-[#F8FAF8] dark:hover:bg-[#1F382E]'
                   }`}
                 >
                   {so ? opt.so : opt.en}
@@ -540,23 +573,15 @@ export function TodayCheckinView({
       </WellnessCard>
 
       {/* Section 4: Fatigue, Energy, Soreness & Recovery */}
-      <WellnessCard
-        id="checkin-section-recovery"
-        className={
-          missingSet.has('fatigue') || missingSet.has('recovery')
-            ? 'border-[#FCA5A5] ring-1 ring-[#FECACA]'
-            : ''
-        }
-      >
+      <WellnessCard id="checkin-section-recovery">
         <div className="space-y-5">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-base sm:text-lg font-bold text-[#123D2B]">
+              <h2 className="text-base sm:text-lg font-bold text-[#123D2B] dark:text-[#ECF4EF]">
                 {so ? '4. Daalka, Tamarta & Soo Kabashada' : '4. Fatigue, Energy & Recovery'}
               </h2>
-              <span className="text-xs font-semibold text-[#DC2626]">{so ? '(Muhiim)' : '(Required)'}</span>
             </div>
-            <p className="text-xs text-[#5C6B63] mt-1">
+            <p className="text-xs text-[#5C6B63] dark:text-[#98B2A6] mt-1">
               {so
                 ? 'FitPlan wuxuu xogtan u adeegsadaa inuu si badbaado leh kuugu habeeyo culeyska jimicsiga.'
                 : 'FitPlan uses this feedback to safely adjust your workout intensity and recovery.'}
@@ -565,7 +590,7 @@ export function TodayCheckinView({
 
           {/* Fatigue 1-5 */}
           <div className="space-y-2">
-            <div className="text-xs font-bold text-[#123D2B]">
+            <div className="text-xs font-bold text-[#123D2B] dark:text-[#ECF4EF]">
               {so ? 'Ma dareemaysaa daal? (1 = Daal ma jiro, 5 = Daal daran)' : 'Fatigue level (1 = None, 5 = Severe)'}
             </div>
             <div className="grid grid-cols-5 gap-2">
@@ -576,8 +601,8 @@ export function TodayCheckinView({
                   onClick={() => patchCheckin({ fatigueLevel: lvl })}
                   className={`min-h-[44px] rounded-xl border text-sm font-bold font-mono-tabular transition ${
                     checkin.fatigueLevel === lvl
-                      ? 'bg-[#123D2B] border-[#123D2B] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#123D2B] hover:bg-[#F8FAF8]'
+                      ? 'bg-[#123D2B] dark:bg-[#16A36A] border-[#123D2B] dark:border-[#16A36A] text-white'
+                      : 'bg-white dark:bg-[#172C24] border-[#CBD5E1] dark:border-[#243B31] text-[#123D2B] dark:text-[#ECF4EF] hover:bg-[#F8FAF8] dark:hover:bg-[#1F382E]'
                   }`}
                 >
                   {lvl}
@@ -588,7 +613,7 @@ export function TodayCheckinView({
 
           {/* Recovery Status */}
           <div className="space-y-2">
-            <div className="text-xs font-bold text-[#123D2B]">
+            <div className="text-xs font-bold text-[#123D2B] dark:text-[#ECF4EF]">
               {so ? 'Sidee tahay soo kabashadaadu?' : 'How is your recovery today?'}
             </div>
             <div className="grid grid-cols-1 gap-2">
@@ -606,7 +631,7 @@ export function TodayCheckinView({
                   className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-bold transition ${
                     checkin.recoveryStatus === opt.id
                       ? 'bg-[#16A36A] border-[#16A36A] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#123D2B] hover:bg-[#F8FAF8]'
+                      : 'bg-white dark:bg-[#172C24] border-[#CBD5E1] dark:border-[#243B31] text-[#123D2B] dark:text-[#ECF4EF] hover:bg-[#F8FAF8] dark:hover:bg-[#1F382E]'
                   }`}
                 >
                   {so ? opt.so : opt.en}
@@ -616,9 +641,9 @@ export function TodayCheckinView({
           </div>
 
           {/* Optional Energy & Soreness quick scales */}
-          <div className="grid grid-cols-1 gap-4 pt-2 border-t border-[#E8ECEA]">
+          <div className="grid grid-cols-1 gap-4 pt-2 border-t border-[#E8ECEA] dark:border-[#243B31]">
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-[#475569]">
+              <div className="text-xs font-semibold text-[#475569] dark:text-[#98B2A6]">
                 {so ? 'Sidee tamartaadu tahay? (1–5)' : 'Energy level (1–5)'}
               </div>
               <div className="grid grid-cols-5 gap-1.5">
@@ -629,8 +654,8 @@ export function TodayCheckinView({
                     onClick={() => patchCheckin({ energyLevel: lvl })}
                     className={`min-h-[40px] rounded-lg border text-xs font-bold font-mono-tabular ${
                       checkin.energyLevel === lvl
-                        ? 'bg-[#123D2B] border-[#123D2B] text-white'
-                        : 'bg-white border-[#CBD5E1] text-[#123D2B]'
+                        ? 'bg-[#123D2B] dark:bg-[#16A36A] border-[#123D2B] dark:border-[#16A36A] text-white'
+                        : 'bg-white dark:bg-[#172C24] border-[#CBD5E1] dark:border-[#243B31] text-[#123D2B] dark:text-[#ECF4EF]'
                     }`}
                   >
                     {lvl}
@@ -639,7 +664,7 @@ export function TodayCheckinView({
               </div>
             </div>
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-[#475569]">
+              <div className="text-xs font-semibold text-[#475569] dark:text-[#98B2A6]">
                 {so ? 'Murqaha ma ku xanuunayaan? (1–5)' : 'Muscle soreness (1–5)'}
               </div>
               <div className="grid grid-cols-5 gap-1.5">
@@ -650,8 +675,8 @@ export function TodayCheckinView({
                     onClick={() => patchCheckin({ sorenessLevel: lvl })}
                     className={`min-h-[40px] rounded-lg border text-xs font-bold font-mono-tabular ${
                       checkin.sorenessLevel === lvl
-                        ? 'bg-[#123D2B] border-[#123D2B] text-white'
-                        : 'bg-white border-[#CBD5E1] text-[#123D2B]'
+                        ? 'bg-[#123D2B] dark:bg-[#16A36A] border-[#123D2B] dark:border-[#16A36A] text-white'
+                        : 'bg-white dark:bg-[#172C24] border-[#CBD5E1] dark:border-[#243B31] text-[#123D2B] dark:text-[#ECF4EF]'
                     }`}
                   >
                     {lvl}
@@ -663,19 +688,15 @@ export function TodayCheckinView({
         </div>
       </WellnessCard>
 
-      {/* Section 5: Sleep (Required) & Optional Weight / Note */}
-      <WellnessCard
-        id="checkin-section-sleep"
-        className={missingSet.has('sleep') ? 'border-[#FCA5A5] ring-1 ring-[#FECACA]' : ''}
-      >
+      {/* Section 5: Sleep & Optional Weight */}
+      <WellnessCard id="checkin-section-sleep">
         <div className="grid grid-cols-1 gap-5">
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <Moon className="w-4 h-4 text-[#123D2B]" />
-              <h2 className="text-base font-bold text-[#123D2B]">
+              <Moon className="w-4 h-4 text-[#123D2B] dark:text-[#E8B86D]" />
+              <h2 className="text-base font-bold text-[#123D2B] dark:text-[#ECF4EF]">
                 {so ? '5. Hurdada' : '5. Sleep'}
               </h2>
-              <span className="text-xs font-semibold text-[#DC2626]">{so ? '(Muhiim)' : '(Required)'}</span>
             </div>
             <div className="flex items-center gap-3">
               <input
@@ -689,9 +710,11 @@ export function TodayCheckinView({
                   const v = Number(e.target.value);
                   patchCheckin({ sleepHours: Number.isFinite(v) && v > 0 ? v : null });
                 }}
-                className="w-28 min-h-[44px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-sm font-bold font-mono-tabular text-[#123D2B]"
+                className="w-28 min-h-[44px] px-3 rounded-xl border border-[#CBD5E1] dark:border-[#243B31] bg-white dark:bg-[#172C24] text-sm font-bold font-mono-tabular text-[#123D2B] dark:text-[#ECF4EF]"
               />
-              <span className="text-xs font-semibold text-[#475569]">{so ? 'saacadood' : 'hours'}</span>
+              <span className="text-xs font-semibold text-[#475569] dark:text-[#98B2A6]">
+                {so ? 'saacadood' : 'hours'}
+              </span>
             </div>
             <div className="flex flex-wrap gap-2">
               {(
@@ -707,8 +730,8 @@ export function TodayCheckinView({
                   onClick={() => patchCheckin({ sleepQuality: q.id })}
                   className={`min-h-[40px] px-3 py-1.5 rounded-lg border text-xs font-semibold ${
                     checkin.sleepQuality === q.id
-                      ? 'bg-[#123D2B] border-[#123D2B] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#123D2B]'
+                      ? 'bg-[#123D2B] dark:bg-[#16A36A] border-[#123D2B] dark:border-[#16A36A] text-white'
+                      : 'bg-white dark:bg-[#172C24] border-[#CBD5E1] dark:border-[#243B31] text-[#123D2B] dark:text-[#ECF4EF]'
                   }`}
                 >
                   {so ? q.so : q.en}
@@ -716,9 +739,9 @@ export function TodayCheckinView({
               ))}
             </div>
             {onOpenGoogleSleep && (
-              <div className="pt-2.5 border-t border-[#E8ECEA] space-y-2">
+              <div className="pt-2.5 border-t border-[#E8ECEA] dark:border-[#243B31] space-y-2">
                 {todayTracker.sleepSource === 'google_fit' && (
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#EFFAF4] border border-[#BCE6D1] text-[11px] font-bold text-[#123D2B]">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#EFFAF4] dark:bg-[#133325] border border-[#BCE6D1] dark:border-[#23543E] text-[11px] font-bold text-[#123D2B] dark:text-[#ECF4EF]">
                     <CheckCircle2 className="w-3.5 h-3.5 text-[#16A36A]" />
                     <span>
                       {so
@@ -732,7 +755,7 @@ export function TodayCheckinView({
                   onClick={onOpenGoogleSleep}
                   className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-2 transition ${
                     googleSleepConnected
-                      ? 'bg-[#EFFAF4] border-[#16A36A] text-[#123D2B] hover:bg-[#DCF5E7]'
+                      ? 'bg-[#EFFAF4] dark:bg-[#133325] border-[#16A36A] text-[#123D2B] dark:text-[#ECF4EF] hover:bg-[#DCF5E7] dark:hover:bg-[#1A4230]'
                       : 'bg-[#123D2B] border-[#123D2B] text-white hover:bg-[#0D2E20]'
                   }`}
                 >
@@ -756,13 +779,13 @@ export function TodayCheckinView({
             )}
           </div>
 
-          {/* Optional Weight (never required daily) */}
-          <div className="space-y-3">
+          {/* Optional Weight */}
+          <div className="space-y-3 pt-2 border-t border-[#E8ECEA] dark:border-[#243B31]">
             <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-[#123D2B]">
+              <h2 className="text-base font-bold text-[#123D2B] dark:text-[#ECF4EF]">
                 {so ? 'Miisaanka Maanta' : 'Today’s Weight'}
               </h2>
-              <span className="text-xs font-medium text-[#5C6B63]">
+              <span className="text-xs font-medium text-[#5C6B63] dark:text-[#98B2A6]">
                 {so ? '(Ikhtiyaari — khasab ma aha)' : '(Optional)'}
               </span>
             </div>
@@ -778,11 +801,11 @@ export function TodayCheckinView({
                   const v = Number(e.target.value);
                   patchCheckin({ weightKg: Number.isFinite(v) && v > 25 ? v : null });
                 }}
-                className="w-32 min-h-[44px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-sm font-bold font-mono-tabular text-[#123D2B]"
+                className="w-32 min-h-[44px] px-3 rounded-xl border border-[#CBD5E1] dark:border-[#243B31] bg-white dark:bg-[#172C24] text-sm font-bold font-mono-tabular text-[#123D2B] dark:text-[#ECF4EF]"
               />
-              <span className="text-xs font-semibold text-[#475569]">kg</span>
+              <span className="text-xs font-semibold text-[#475569] dark:text-[#98B2A6]">kg</span>
             </div>
-            <p className="text-xs text-[#5C6B63] leading-relaxed">
+            <p className="text-xs text-[#5C6B63] dark:text-[#98B2A6] leading-relaxed">
               {so
                 ? 'Isbeddelka yar ee maalinlaha ah ee miisaanku waa caadi (biyo & cunto) — waxba kama dhigna inuu dufanku kordhay ama yaraaday.'
                 : 'Small daily weight fluctuations are normal water shifts, not fat gain or loss.'}
@@ -793,10 +816,10 @@ export function TodayCheckinView({
 
       {/* Primary Save Button */}
       <div className="flex flex-col gap-3 pt-1">
-        <p className="text-xs text-[#5C6B63]">
+        <p className="text-xs text-[#5C6B63] dark:text-[#98B2A6]">
           {so
-            ? 'Marka aad buuxiso dhammaan 6-da qodob ee muhiimka ah, digniinta cas si otomaatig ah ayay u baxdaa.'
-            : 'Once all 6 required fields are completed, the red warning clears automatically.'}
+            ? 'Xogta aad diiwaangeliso si otomaatig ah ayaa loogu kaydinayaa horumarkaaga maalinlaha ah.'
+            : 'Everything you log is automatically saved to your daily progress.'}
         </p>
         <button
           type="submit"

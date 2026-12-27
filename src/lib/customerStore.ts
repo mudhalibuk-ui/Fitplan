@@ -48,7 +48,47 @@ export const CUSTOMER_PREFS_STORAGE_KEY = 'fitplan_customer_prefs_v1';
 export const MEAL_REPLACEMENTS_STORAGE_KEY = 'fitplan_meal_replacements_v1';
 
 export type AppLanguage = 'so' | 'en';
-export type CustomerNavTab = 'hoyga' | 'maanta' | 'cuntada' | 'jimicsiga' | 'horumarkayga' | 'profile';
+export type AppThemeMode = 'light' | 'dark';
+export type TrainerGenderMode = 'rag' | 'dumar';
+export type CustomerNavTab =
+  | 'hoyga'
+  | 'maanta'
+  | 'cuntada'
+  | 'jimicsiga'
+  | 'horumarkayga'
+  | 'profile'
+  | 'settings';
+
+export interface CustomerAppPreferences {
+  language: AppLanguage;
+  theme: AppThemeMode;
+  trainerGender?: TrainerGenderMode;
+  weeklyWeightReminderEnabled: boolean;
+  lastWeeklyWeightDateIso?: string;
+  weeklyWeightDismissedDateIso?: string;
+}
+
+export interface SubscriptionCountdownInfo {
+  planId: '1m' | '3m' | '6m' | 'demo' | 'none';
+  planLabelSo: string;
+  planLabelEn: string;
+  totalDays: number;
+  daysElapsed: number;
+  daysRemaining: number;
+  startDateIso: string | null;
+  expiryDateIso: string | null;
+  percentRemaining: number;
+  status: 'active' | 'expiring_soon' | 'expired' | 'unlinked';
+}
+
+export interface WeeklyWeightStatusInfo {
+  isDue: boolean;
+  daysSinceLast: number | null;
+  daysUntilNext: number;
+  lastWeightKg: number | null;
+  lastDateIso: string | null;
+  previousWeightKg: number | null;
+}
 
 export interface SavedBookProfile {
   fullName?: string;
@@ -438,25 +478,216 @@ export function saveMealReplacementRecord(rec: MealReplacementRecord): MealRepla
   return next;
 }
 
-export function loadLanguagePreference(): AppLanguage {
+export function loadCustomerPrefs(): CustomerAppPreferences {
   try {
     const raw = localStorage.getItem(CUSTOMER_PREFS_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as { language?: AppLanguage };
-      if (parsed.language === 'en' || parsed.language === 'so') return parsed.language;
+      const parsed = JSON.parse(raw) as Partial<CustomerAppPreferences>;
+      return {
+        language: parsed.language === 'en' ? 'en' : 'so',
+        theme: parsed.theme === 'dark' ? 'dark' : 'light',
+        trainerGender:
+          parsed.trainerGender === 'dumar' || parsed.trainerGender === 'rag'
+            ? parsed.trainerGender
+            : undefined,
+        weeklyWeightReminderEnabled: parsed.weeklyWeightReminderEnabled !== false,
+        lastWeeklyWeightDateIso:
+          typeof parsed.lastWeeklyWeightDateIso === 'string'
+            ? parsed.lastWeeklyWeightDateIso
+            : undefined,
+        weeklyWeightDismissedDateIso:
+          typeof parsed.weeklyWeightDismissedDateIso === 'string'
+            ? parsed.weeklyWeightDismissedDateIso
+            : undefined,
+      };
     }
   } catch {
-    // default Somali-first
+    // default Somali-first light theme
   }
-  return 'so';
+  return {
+    language: 'so',
+    theme: 'light',
+    weeklyWeightReminderEnabled: true,
+  };
 }
 
-export function saveLanguagePreference(language: AppLanguage): void {
+export function saveCustomerPrefs(patch: Partial<CustomerAppPreferences>): CustomerAppPreferences {
+  const next: CustomerAppPreferences = {
+    ...loadCustomerPrefs(),
+    ...patch,
+  };
   try {
-    localStorage.setItem(CUSTOMER_PREFS_STORAGE_KEY, JSON.stringify({ language }));
+    localStorage.setItem(CUSTOMER_PREFS_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // ignore
   }
+  return next;
+}
+
+export function loadLanguagePreference(): AppLanguage {
+  return loadCustomerPrefs().language;
+}
+
+export function saveLanguagePreference(language: AppLanguage): void {
+  saveCustomerPrefs({ language });
+}
+
+export function loadThemePreference(): AppThemeMode {
+  return loadCustomerPrefs().theme;
+}
+
+export function saveThemePreference(theme: AppThemeMode): void {
+  saveCustomerPrefs({ theme });
+}
+
+export function loadTrainerGenderPreference(fallback: TrainerGenderMode = 'rag'): TrainerGenderMode {
+  return loadCustomerPrefs().trainerGender || fallback;
+}
+
+export function saveTrainerGenderPreference(trainerGender: TrainerGenderMode): void {
+  saveCustomerPrefs({ trainerGender });
+}
+
+function parseIsoDayMiddayMs(iso?: string | null): number | null {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return null;
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return null;
+  return Date.UTC(y, m - 1, d, 12, 0, 0);
+}
+
+function formatUtcIsoDate(ms: number): string {
+  const dt = new Date(ms);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function computeSubscriptionRemaining(
+  book: SavedUnlockedBook | null,
+  todayDateIso: string,
+  isDemoMode = false,
+): SubscriptionCountdownInfo {
+  const todayMs = parseIsoDayMiddayMs(todayDateIso) ?? Date.now();
+
+  if (!book && !isDemoMode) {
+    return {
+      planId: 'none',
+      planLabelSo: 'Xisaab Aan La Xirin',
+      planLabelEn: 'No Active Plan',
+      totalDays: 0,
+      daysElapsed: 0,
+      daysRemaining: 0,
+      startDateIso: null,
+      expiryDateIso: null,
+      percentRemaining: 0,
+      status: 'unlinked',
+    };
+  }
+
+  const rawPlan = book?.passInfo?.planId || book?.selectedPlan || '3m';
+  const planId: '1m' | '3m' | '6m' | 'demo' = isDemoMode
+    ? 'demo'
+    : rawPlan === '1m' || rawPlan === '6m'
+      ? rawPlan
+      : '3m';
+  const totalDays =
+    rawPlan === '1m' ? 30 : rawPlan === '6m' ? 180 : 90;
+  const planLabelSo = isDemoMode
+    ? 'Xubin Demo (Tusaale · 90 Maalmood)'
+    : rawPlan === '1m'
+      ? 'Xirmada 1 Bil (30 Maalmood)'
+      : rawPlan === '6m'
+        ? 'Xirmada 6 Bilood (180 Maalmood)'
+        : 'Xirmada 3 Bilood (90 Maalmood)';
+  const planLabelEn = isDemoMode
+    ? 'Demo Plan (90 Days)'
+    : rawPlan === '1m'
+      ? '1-Month Plan (30 Days)'
+      : rawPlan === '6m'
+        ? '6-Month Plan (180 Days)'
+        : '3-Month Plan (90 Days)';
+
+  const startDateIso = book?.profile?.startDate || book?.savedAt?.slice(0, 10) || todayDateIso;
+  const startMs = parseIsoDayMiddayMs(startDateIso) ?? todayMs;
+
+  const explicitExpiryMs = parseIsoDayMiddayMs(book?.passInfo?.expiresAt);
+  const expiryMs = explicitExpiryMs ?? startMs + totalDays * 86400000;
+  const expiryDateIso = formatUtcIsoDate(expiryMs);
+
+  const daysRemaining = Math.max(0, Math.ceil((expiryMs - todayMs) / 86400000));
+  const daysElapsed = Math.max(0, Math.min(totalDays, totalDays - daysRemaining));
+  const percentRemaining = totalDays > 0 ? Math.max(0, Math.min(100, Math.round((daysRemaining / totalDays) * 100))) : 0;
+
+  const status: SubscriptionCountdownInfo['status'] =
+    daysRemaining <= 0
+      ? 'expired'
+      : daysRemaining <= 7
+        ? 'expiring_soon'
+        : 'active';
+
+  return {
+    planId,
+    planLabelSo,
+    planLabelEn,
+    totalDays,
+    daysElapsed,
+    daysRemaining,
+    startDateIso: startDateIso.slice(0, 10),
+    expiryDateIso,
+    percentRemaining,
+    status,
+  };
+}
+
+export function computeWeeklyWeightStatus(
+  weightHistory: Array<{ dayNum: number; dateIso: string; weightKg: number }>,
+  todayDateIso: string,
+  prefs: CustomerAppPreferences,
+  startingWeightKg?: number | null,
+): WeeklyWeightStatusInfo {
+  const sorted = [...weightHistory].sort((a, b) => a.dateIso.localeCompare(b.dateIso));
+  const latestEntry = sorted.length > 0 ? sorted[sorted.length - 1] : null;
+  const previousEntry = sorted.length > 1 ? sorted[sorted.length - 2] : null;
+
+  const latestHistoryDate = latestEntry?.dateIso || null;
+  const prefDate = prefs.lastWeeklyWeightDateIso || null;
+
+  let lastDateIso: string | null = latestHistoryDate;
+  if (prefDate && (!lastDateIso || prefDate > lastDateIso)) {
+    lastDateIso = prefDate;
+  }
+
+  const lastWeightKg =
+    latestEntry?.weightKg ??
+    (typeof startingWeightKg === 'number' && Number.isFinite(startingWeightKg) && startingWeightKg > 25
+      ? startingWeightKg
+      : null);
+  const previousWeightKg =
+    previousEntry?.weightKg ??
+    (latestEntry && typeof startingWeightKg === 'number' && startingWeightKg > 25
+      ? startingWeightKg
+      : null);
+
+  const todayMs = parseIsoDayMiddayMs(todayDateIso) ?? Date.now();
+  const lastMs = parseIsoDayMiddayMs(lastDateIso);
+  const daysSinceLast =
+    lastMs !== null ? Math.max(0, Math.floor((todayMs - lastMs) / 86400000)) : null;
+
+  const dismissedToday = prefs.weeklyWeightDismissedDateIso === todayDateIso;
+  const enabled = prefs.weeklyWeightReminderEnabled !== false;
+  const dueBySchedule = daysSinceLast === null || daysSinceLast >= 7;
+  const isDue = enabled && dueBySchedule && !dismissedToday;
+  const daysUntilNext = daysSinceLast === null ? 0 : Math.max(0, 7 - daysSinceLast);
+
+  return {
+    isDue,
+    daysSinceLast,
+    daysUntilNext,
+    lastWeightKg,
+    lastDateIso,
+    previousWeightKg,
+  };
 }
 
 export function getTodayDayIndex(startDateIso?: string, totalDays = 90): number {
