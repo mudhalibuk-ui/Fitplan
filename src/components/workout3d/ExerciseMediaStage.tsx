@@ -1,12 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Info, Pause, Play, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  AlertTriangle,
+  Box,
+  Film,
+  Loader2,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import {
   getExerciseFrameSpec,
   is3DModelFormat,
   isVideoFormat,
+  type AthleteGender,
   type Exercise3DAssetSpec,
 } from './types';
 import { ThreeExerciseViewer } from './ThreeExerciseViewer';
+import { ProceduralThreeExerciseViewer } from './ProceduralThreeExerciseViewer';
+import { useExerciseVeoVideos } from './useExerciseVeoVideos';
 
 interface ExerciseMediaStageProps {
   asset: Exercise3DAssetSpec;
@@ -45,31 +60,47 @@ export function ExerciseMediaStage({
 }: ExerciseMediaStageProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
+  const [proceduralWebglFailed, setProceduralWebglFailed] = useState(false);
+  const [show3DMode, setShow3DMode] = useState(false);
   const [retryToken, setRetryToken] = useState<number>(0);
 
-  const isVideo = asset.assetStatus === 'ready' && isVideoFormat(asset.mediaType);
-  const is3DModel =
-    asset.assetStatus === 'ready' && is3DModelFormat(asset.mediaType) && !modelError;
+  const trainerGender: AthleteGender =
+    asset.trainerType === 'female_hijab_modest' ? 'dumar' : 'rag';
+  const { getVideo, isGenerating, getError, generateVideo } = useExerciseVeoVideos();
+  const veoVideo = getVideo(asset.poseKey, trainerGender);
+  const isGeneratingVeo = isGenerating(asset.poseKey, trainerGender);
+  const veoError = getError(asset.poseKey, trainerGender);
 
-  // Reset error state whenever asset changes
+  const isExternalVideo = asset.assetStatus === 'ready' && isVideoFormat(asset.mediaType);
+  const isVeoVideo = Boolean(veoVideo) && !show3DMode && !isExternalVideo;
+  const activeVideoUrl = isExternalVideo ? asset.primaryAssetUrl : veoVideo?.url || '';
+  const isAnyVideo = isExternalVideo || isVeoVideo;
+
+  const isExternal3DModel =
+    asset.assetStatus === 'ready' && is3DModelFormat(asset.mediaType) && !modelError;
+  const showFemale3DFallback =
+    trainerGender === 'dumar' && !isAnyVideo && !isExternal3DModel && !proceduralWebglFailed;
+  const isLiveProcedural3D =
+    (show3DMode || showFemale3DFallback) && !isExternal3DModel && !proceduralWebglFailed;
+  const isInteractive3D = isExternal3DModel || isLiveProcedural3D;
+
   useEffect(() => {
     setModelError(null);
+    setProceduralWebglFailed(false);
+    setShow3DMode(false);
   }, [asset.primaryAssetUrl, asset.mediaType, asset.trainerType, asset.poseKey]);
 
-  // Keep silent looping MP4/WebM fallback synchronized with play/pause and speed controls
   useEffect(() => {
-    if (!isVideo) return;
+    if (!isAnyVideo) return;
     const video = videoRef.current;
     if (!video) return;
     video.playbackRate = Math.max(0.25, Math.min(2.5, speedMultiplier || 1));
     if (isPlaying) {
-      video.play().catch(() => {
-        // Autoplay may be blocked in some browsers; keep UI state safe without throwing
-      });
+      video.play().catch(() => {});
     } else {
       video.pause();
     }
-  }, [isVideo, isPlaying, speedMultiplier, asset.primaryAssetUrl]);
+  }, [isAnyVideo, isPlaying, speedMultiplier, activeVideoUrl]);
 
   const fallbackFrames = getExerciseFrameSpec(asset.poseKey).frames;
   const placeholderPrimaryUrl =
@@ -79,48 +110,78 @@ export function ExerciseMediaStage({
 
   const handleRetry3D = () => {
     setModelError(null);
+    setProceduralWebglFailed(false);
     setRetryToken((n) => n + 1);
   };
 
   return (
     <div>
-      {/* Honest media-status strip (never mislabels 2-JPG loops as genuine 3D) */}
-      <div className="px-3 py-2 bg-slate-800 text-slate-100 text-[11px] flex items-center gap-2">
-        {modelError ? (
-          <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
-        ) : (
-          <Info className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-        )}
-        <span className="leading-snug">
-          {modelError ? (
-            <>
-              <strong className="text-red-300">Khalad 3D Loading:</strong>{' '}
-              {modelError} — waxaa si ku-meel-gaar ah loo muujiyay sawirrada JPG.
-            </>
-          ) : asset.assetStatus === 'pending_external_asset' ? (
-            <>
-              <strong className="text-amber-300">Sawirro Ku-Meel-Gaar ah (2-Sawir JPG):</strong>{' '}
-              Faylasha 3D dhabta ah weli ma jiraan (
-              {asset.trainerType === 'female_hijab_modest' ? 'Dumar Xijaaban' : 'Rag Asturan'}).
-            </>
+      {/* Honest media-status strip */}
+      <div className="px-3 py-2 bg-[#123D2B] text-white text-[11px] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          {modelError || veoError ? (
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          ) : isVeoVideo ? (
+            <Film className="w-3.5 h-3.5 text-[#7CE5B5] shrink-0" />
+          ) : isLiveProcedural3D ? (
+            <Box className="w-3.5 h-3.5 text-[#7CE5B5] shrink-0" />
           ) : (
-            asset.noticeSo
+            <Sparkles className="w-3.5 h-3.5 text-[#E8B86D] shrink-0" />
           )}
-        </span>
+          <span className="leading-snug truncate">
+            {isVeoVideo ? (
+              <>
+                <strong className="text-[#7CE5B5]">Veo AI Video:</strong>{' '}
+                {trainerGender === 'dumar' ? 'Dumar Xijaaban' : 'Rag Asturan'} (MP4).
+              </>
+            ) : isLiveProcedural3D ? (
+              <>
+                <strong className="text-[#7CE5B5]">
+                  {trainerGender === 'dumar' ? '3D Xijaaban Live' : '3D Live (360°)'}:
+                </strong>{' '}
+                Jiid shaashadda si aad u rogto.
+              </>
+            ) : modelError ? (
+              <>
+                <strong className="text-red-300">Khalad 3D Loading:</strong> {modelError}
+              </>
+            ) : asset.assetStatus === 'pending_external_asset' ? (
+              <>
+                <strong className="text-[#E8B86D]">Sawirkii Hore:</strong>{' '}
+                Riix Veo AI si aad fiidiyow ugu beddesho.
+              </>
+            ) : (
+              asset.noticeSo
+            )}
+          </span>
+        </div>
+
+        {/* Compact Switcher between Video/Photo and 3D 360° */}
+        {!isExternalVideo && !isExternal3DModel && !showFemale3DFallback && (
+          <button
+            type="button"
+            onClick={() => setShow3DMode((v) => !v)}
+            className="shrink-0 px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[10px] font-extrabold text-white inline-flex items-center gap-1 transition"
+          >
+            {show3DMode ? <Film className="w-3 h-3" /> : <Box className="w-3 h-3" />}
+            <span>{show3DMode ? (veoVideo ? 'Veo' : 'Sawir') : '3D'}</span>
+          </button>
+        )}
       </div>
 
       {/* Stage Area */}
       <div
         className={`relative w-full aspect-[4/3] max-h-[295px] bg-[#EEF2F6] overflow-hidden select-none ${
-          is3DModel ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+          isInteractive3D ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
         }`}
-        onClick={is3DModel ? undefined : onToggleZoom}
+        onClick={isInteractive3D || isAnyVideo ? undefined : onToggleZoom}
       >
-        {isVideo ? (
+        {isAnyVideo ? (
           <video
             ref={videoRef}
-            src={asset.primaryAssetUrl}
-            poster={asset.posterUrl}
+            key={activeVideoUrl}
+            src={activeVideoUrl}
+            poster={asset.posterUrl || fallbackFrames[0]}
             autoPlay={isPlaying}
             loop
             muted
@@ -131,7 +192,7 @@ export function ExerciseMediaStage({
               isZoomed ? 'scale-140' : 'scale-100'
             }`}
           />
-        ) : is3DModel && is3DModelFormat(asset.mediaType) ? (
+        ) : isExternal3DModel && is3DModelFormat(asset.mediaType) ? (
           <ThreeExerciseViewer
             key={`${asset.poseKey}:${asset.trainerType}:${asset.primaryAssetUrl}:${retryToken}`}
             assetUrl={asset.primaryAssetUrl}
@@ -144,6 +205,41 @@ export function ExerciseMediaStage({
             speedMultiplier={speedMultiplier}
             onLoadError={(message) => setModelError(message)}
           />
+        ) : isLiveProcedural3D ? (
+          <div className="relative w-full h-full">
+            <ProceduralThreeExerciseViewer
+              key={`proc:${asset.poseKey}:${asset.trainerType}:${retryToken}`}
+              poseKey={asset.poseKey}
+              gender={trainerGender}
+              muscles={asset.targetMuscleGroups}
+              isPlaying={isPlaying}
+              speedMultiplier={speedMultiplier}
+              title={title}
+              showResetButton
+              className="w-full h-full"
+              onWebGLError={() => setProceduralWebglFailed(true)}
+            />
+            {showFemale3DFallback && (
+              <div
+                className="absolute bottom-2.5 right-2.5 z-10"
+                onClick={(ev) => ev.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  disabled={isGeneratingVeo}
+                  onClick={() => void generateVideo(asset.poseKey, 'dumar')}
+                  className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#16A36A] hover:bg-[#128A59] text-white text-[10px] font-extrabold inline-flex items-center gap-1 shadow-md disabled:opacity-60 transition"
+                >
+                  {isGeneratingVeo ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3 h-3" />
+                  )}
+                  <span>Veo Dumar</span>
+                </button>
+              </div>
+            )}
+          </div>
         ) : imgFailed ? (
           <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-2 bg-slate-100 text-slate-600">
             <div className="text-sm font-bold text-[#13202E]">{title}</div>
@@ -153,7 +249,7 @@ export function ExerciseMediaStage({
           <>
             <img
               src={placeholderPrimaryUrl}
-              alt={`${title} — ${phaseLabels[0]} (sawir ku-meel-gaar ah)`}
+              alt={`${title} — ${phaseLabels[0]}`}
               referrerPolicy="no-referrer"
               onError={onImgError}
               className={`absolute inset-0 w-full h-full object-contain transition-all duration-300 ease-out ${
@@ -163,7 +259,7 @@ export function ExerciseMediaStage({
             {placeholderSecondaryUrl && (
               <img
                 src={placeholderSecondaryUrl}
-                alt={`${title} — ${phaseLabels[1]} (sawir ku-meel-gaar ah)`}
+                alt={`${title} — ${phaseLabels[1]}`}
                 referrerPolicy="no-referrer"
                 onError={onImgError}
                 className={`absolute inset-0 w-full h-full object-contain transition-all duration-300 ease-out ${
@@ -171,15 +267,52 @@ export function ExerciseMediaStage({
                 } ${activeFrame === 1 ? 'opacity-100' : 'opacity-0'}`}
               />
             )}
+
+            <div
+              className="absolute inset-x-0 bottom-2.5 flex justify-center z-10 px-3"
+              onClick={(ev) => ev.stopPropagation()}
+            >
+              {isGeneratingVeo ? (
+                <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#123D2B] text-white text-xs font-extrabold shadow-md">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#7CE5B5]" />
+                  <span>Veo AI wuu samaynayaa fiidiyowga...</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void generateVideo(asset.poseKey, trainerGender)}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-lg transition"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Ku dhaqaaji Sawirkan Veo AI</span>
+                </button>
+              )}
+            </div>
           </>
         )}
 
-        {/* Playback & speed controls (solid white pills, no backdrop-blur over WebGL) */}
-        {!imgFailed && (
+        {/* Playback & speed controls */}
+        {(isInteractive3D || isAnyVideo || !imgFailed) && (
           <div
             className="absolute top-2.5 right-2.5 flex items-center gap-1.5 z-10"
             onClick={(ev) => ev.stopPropagation()}
           >
+            {isVeoVideo && (
+              <button
+                type="button"
+                disabled={isGeneratingVeo}
+                onClick={() => void generateVideo(asset.poseKey, trainerGender, true)}
+                className="min-h-[36px] min-w-[36px] rounded-xl bg-white border border-slate-200 text-[#123D2B] hover:border-[#0D9488] disabled:opacity-50 flex items-center justify-center shadow-xs transition"
+                title="Dib u samee fiidiyowga Veo AI"
+                aria-label="Dib u samee fiidiyowga Veo AI"
+              >
+                {isGeneratingVeo ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
             {modelError && asset.assetStatus === 'ready' && (
               <button
                 type="button"
@@ -207,11 +340,11 @@ export function ExerciseMediaStage({
             >
               {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
             </button>
-            {!is3DModel && (
+            {!isInteractive3D && (
               <button
                 type="button"
                 onClick={onToggleZoom}
-                aria-label={isZoomed ? 'Yaree sawirka' : 'Weynee sawirka'}
+                aria-label={isZoomed ? 'Yaree' : 'Weynee'}
                 className="min-h-[36px] min-w-[36px] rounded-xl bg-white border border-slate-200 text-[#13202E] hover:border-[#0D9488] flex items-center justify-center shadow-xs transition"
               >
                 {isZoomed ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />}
@@ -221,8 +354,13 @@ export function ExerciseMediaStage({
         )}
       </div>
 
-      {/* Phase Strip (shown for 2-frame placeholder or fallback after 3D load error) */}
-      {!isVideo && !is3DModel && (
+      {veoError && (
+        <div className="px-3 py-2 bg-red-50 border-t border-red-200 text-[11px] font-semibold text-red-800">
+          {veoError}
+        </div>
+      )}
+
+      {!isAnyVideo && !isInteractive3D && (
         <div className="p-2 bg-white border-t border-slate-200/80 grid grid-cols-2 gap-1.5">
           <button
             type="button"

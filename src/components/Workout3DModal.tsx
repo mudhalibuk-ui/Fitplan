@@ -19,6 +19,7 @@ import {
   type Workout3DModalPayload,
 } from './workout3d/types';
 import { ExerciseMediaStage } from './workout3d/ExerciseMediaStage';
+import { useExerciseVeoVideos } from './workout3d/useExerciseVeoVideos';
 
 export interface DetailedWorkoutLogInput {
   dayNum: number;
@@ -94,6 +95,8 @@ export function Workout3DModal({
   const isCurrentDone = payload.workoutDone || Boolean(localDoneMap[activeIdx]);
   const frameSpec = getExerciseFrameSpec(exercise?.poseKey || 'stretch');
   const assetSpec = getExerciseAssetManifest(exercise?.poseKey || 'stretch', trainerGender);
+  const { getVideo } = useExerciseVeoVideos();
+  const hasVeoVideo = Boolean(getVideo(assetSpec.poseKey, trainerGender));
   const frameB = frameSpec.frames[1];
 
   const [timerPresetSec, setTimerPresetSec] = useState<number>(exercise?.defaultSec || 30);
@@ -191,12 +194,14 @@ export function Workout3DModal({
               <span aria-hidden="true">·</span>
               <span className="text-slate-500 font-medium">{exercise.setsReps || exercise.reps || `${timerPresetSec}s`}</span>
               <span aria-hidden="true">·</span>
-              <span className={assetSpec.assetStatus === 'pending_external_asset' ? 'text-amber-700 font-semibold' : 'text-[#0D9488] font-semibold'}>
-                {assetSpec.assetStatus === 'pending_external_asset'
-                  ? '2-Sawir Ku-Meel-Gaar'
-                  : is3DModelFormat(assetSpec.mediaType)
-                    ? `3D (${assetSpec.mediaType.toUpperCase()})`
-                    : 'Video'}
+              <span className={hasVeoVideo ? 'text-[#0D9488] font-bold' : assetSpec.assetStatus === 'pending_external_asset' ? 'text-amber-700 font-semibold' : 'text-[#0D9488] font-semibold'}>
+                {hasVeoVideo
+                  ? 'Veo AI Video'
+                  : assetSpec.assetStatus === 'pending_external_asset'
+                    ? 'Sawir → Veo AI'
+                    : is3DModelFormat(assetSpec.mediaType)
+                      ? `3D (${assetSpec.mediaType.toUpperCase()})`
+                      : 'Video'}
               </span>
             </div>
             <h3 className="text-base sm:text-lg font-extrabold text-[#13202E] leading-snug truncate">

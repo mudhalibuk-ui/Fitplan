@@ -27,6 +27,8 @@ import { resolveExercisePoseImage } from '../../lib/somaliFoodImages';
 import type { AppLanguage } from '../../lib/customerStore';
 import { ProgressBar, SemanticBanner, WellnessCard } from './ui';
 import { SectionHeroBanner } from './SectionHeroBanner';
+import { ExerciseVideoDemoExample } from '../workout3d/ExerciseVideoDemoExample';
+import { ExerciseCatalog60Browser } from '../workout3d/ExerciseCatalog60Browser';
 
 interface SmartWorkoutViewProps {
   lang: AppLanguage;
@@ -337,6 +339,9 @@ export function SmartWorkoutView({
       </SemanticBanner>
 
       {savedMsg && <SemanticBanner tone="green" title={savedMsg} />}
+
+      {/* Live 60fps 3D Moving Exercise Trainer Showcase */}
+      <ExerciseVideoDemoExample lang={lang} defaultGender={trainerGender} />
 
       {/* STATIC PRESCRIBED EXERCISES GRID WITH 3D DEMONSTRATION PREVIEWS */}
       {adaptedWorkout.exercises.length > 0 && (
@@ -805,6 +810,9 @@ export function SmartWorkoutView({
           </label>
         </div>
       </WellnessCard>
+
+      {/* Complete 60-Exercise FitPlan Library (120 slots: 60 Male + 60 Modest Female) */}
+      <ExerciseCatalog60Browser lang={lang} defaultGender={trainerGender} />
     </div>
   );
 }

@@ -10,6 +10,18 @@ import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
 import QRCode from 'qrcode';
 import {
+  ALLOWED_EXERCISE_POSES,
+  VEO_VIDEO_MODEL,
+  generateExerciseVideoFromOriginalPhoto,
+  getFemaleSourceImagePath,
+  getMaleSourceImagePath,
+  getVideoFilePath,
+  isVeoConfigured,
+  listGeneratedExerciseVideosByGender,
+  normalizePoseKey,
+  normalizeTrainerGender,
+} from './server/exerciseVideoService';
+import {
   createFitPlanDb,
   ensureAiConversation,
   inspectWaafiPayDatabaseSchema,
@@ -6897,6 +6909,207 @@ Rules:
       whatsapp: describeWhatsAppConfig(waConfig),
       tiers: PLAN_TIERS_SERVER,
     });
+  });
+
+  // Veo AI (gemini-omni-1.2-flash) Exercise Image-to-Video Endpoints (120 slots: 60 male + 60 modest hijab female)
+  app.get('/api/exercise-videos/status', (_req, res) => {
+    const library = listGeneratedExerciseVideosByGender();
+    res.json({
+      success: true,
+      veoConfigured: isVeoConfigured(),
+      model: VEO_VIDEO_MODEL,
+      supportedPoses: ALLOWED_EXERCISE_POSES,
+      videos: library.rag,
+      byGender: {
+        rag: library.rag,
+        dumar: library.dumar,
+      },
+      counts: library.counts,
+    });
+  });
+
+  app.get('/api/exercise-images/rag/:fileName', (req, res) => {
+    const rawFile = String(req.params.fileName || '').trim();
+    if (!rawFile.endsWith('.jpg')) {
+      return res.status(404).json({ success: false, message: 'Image not found.' });
+    }
+    const poseKey = normalizePoseKey(rawFile.slice(0, -4));
+    if (!poseKey) {
+      return res.status(404).json({ success: false, message: 'Invalid exercise image.' });
+    }
+    const filePath = getMaleSourceImagePath(poseKey);
+    if (!filePath || !fs.existsSync(filePath)) {
+      return res.status(404).json({ success: false, message: 'Male reference image not found.' });
+    }
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return fs.createReadStream(filePath).pipe(res);
+  });
+
+  app.get('/api/exercise-images/dumar/:fileName', (req, res) => {
+    const rawFile = String(req.params.fileName || '').trim();
+    if (!rawFile.endsWith('.jpg')) {
+      return res.status(404).json({ success: false, message: 'Image not found.' });
+    }
+    const poseKey = normalizePoseKey(rawFile.slice(0, -4));
+    if (!poseKey) {
+      return res.status(404).json({ success: false, message: 'Invalid exercise image.' });
+    }
+    const filePath = getFemaleSourceImagePath(poseKey);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ success: false, message: 'Female reference image not generated yet.' });
+    }
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return fs.createReadStream(filePath).pipe(res);
+  });
+
+  const streamExerciseVideoFile = (req: Request, res: Response, genderParam: string, rawFile: string) => {
+    if (!rawFile.endsWith('.mp4')) {
+      return res.status(404).json({ success: false, message: 'Video not found.' });
+    }
+    const poseKey = normalizePoseKey(rawFile.slice(0, -4));
+    if (!poseKey) {
+      return res.status(404).json({ success: false, message: 'Invalid exercise video.' });
+    }
+    const gender = normalizeTrainerGender(genderParam);
+    const filePath = getVideoFilePath(poseKey, gender);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ success: false, message: 'Video not generated yet.' });
+    }
+    const stat = fs.statSync(filePath);
+    const total = stat.size;
+    const range = req.headers.range;
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (match) {
+        const start = match[1] ? parseInt(match[1], 10) : 0;
+        const end = match[2] ? Math.min(parseInt(match[2], 10), total - 1) : total - 1;
+        if (Number.isFinite(start) && Number.isFinite(end) && start <= end && start < total) {
+          res.status(206);
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+          res.setHeader('Content-Length', String(end - start + 1));
+          return fs.createReadStream(filePath, { start, end }).pipe(res);
+        }
+      }
+      return res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+    }
+
+    res.setHeader('Content-Length', String(total));
+    return fs.createReadStream(filePath).pipe(res);
+  };
+
+  app.get('/api/exercise-videos/:gender/:fileName', (req, res) => {
+    return streamExerciseVideoFile(req, res, String(req.params.gender || 'rag'), String(req.params.fileName || ''));
+  });
+
+  app.get('/api/exercise-videos/:fileName', (req, res) => {
+    return streamExerciseVideoFile(req, res, 'rag', String(req.params.fileName || ''));
+  });
+
+  app.post('/api/exercise-videos/generate', rateLimitMiddleware('veo-gen', 8, 60_000), async (req, res) => {
+    try {
+      const poseKey = normalizePoseKey(req.body?.poseKey);
+      if (!poseKey) {
+        return res.status(400).json({
+          success: false,
+          message: 'Nooca jimicsiga (poseKey) ma saxna.',
+        });
+      }
+      const gender = normalizeTrainerGender(req.body?.gender);
+      const force = req.body?.force === true;
+      const result = await generateExerciseVideoFromOriginalPhoto(poseKey, { force, gender });
+      return res.json({
+        success: true,
+        ...result,
+      });
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const errObj = err as { status?: number; statusCode?: number } | null;
+      const isBillingDepleted =
+        errObj?.status === 402 ||
+        errObj?.statusCode === 402 ||
+        /payment_required|prepayment credits are depleted|402/i.test(rawMsg);
+      if (isBillingDepleted) {
+        console.warn('Veo AI billing credits depleted (HTTP 402); waiting for AI Studio billing top-up.');
+        return res.status(402).json({
+          success: false,
+          code: 'BILLING_REQUIRED',
+          billingRequired: true,
+          message:
+            'Credits-ka Veo AI way dhammaadeen. Fadlan ku shubo AI Studio → Billing si aad fiidiyowyo cusub u samayso — inta ka horreysa fiidiyowyada diyaarka ah iyo 60/60 3D Live way shaqaynayaan.',
+        });
+      }
+      const isSpendCap =
+        errObj?.status === 429 ||
+        errObj?.statusCode === 429 ||
+        /monthly spending cap|rate-limited|resource_exhausted|429/i.test(rawMsg);
+      if (isSpendCap) {
+        console.warn('Veo AI project spend cap / rate limit reached (HTTP 429).');
+        return res.status(429).json({
+          success: false,
+          code: 'SPEND_CAP_REACHED',
+          billingRequired: true,
+          message:
+            'Xadka bisha ee AI Studio (Monthly Spend Cap) ayaa xannibay samaynta fiidiyowyada. Fadlan kordhi Spend Cap-ka AI Studio → Billing kadibna mar kale isku day.',
+        });
+      }
+      console.error('Veo exercise video generation error:', redactSensitiveTokens(rawMsg));
+      return res.status(502).json({
+        success: false,
+        message: redactSensitiveTokens(rawMsg).slice(0, 260) || 'Samaynta fiidiyowga Veo AI way fashilantay.',
+      });
+    }
+  });
+
+  // Public session-scoped message history endpoint (returns customer's own messages & real admin replies)
+  app.get('/api/assistant/messages', rateLimitMiddleware('ai-messages', 40, 60_000), async (req, res) => {
+    try {
+      const rawSessionId = sanitizeText(req.query?.sessionId, 120);
+      if (!rawSessionId || rawSessionId.length < 12) {
+        return res.json({ success: true, handoffStatus: 'AI_ACTIVE', messages: [] });
+      }
+      const externalUserHash = sha256Hex(`web:${ASSISTANT_HASH_PEPPER}:${rawSessionId}`);
+      const conversation = await db.get<{
+        id: string;
+        handoff_status: AiHandoffStatus;
+        active_specialist: string;
+        language: 'so' | 'en';
+      }>(
+        'SELECT id, handoff_status, active_specialist, language FROM ai_conversations WHERE channel = ? AND external_user_hash = ? LIMIT 1',
+        ['web', externalUserHash],
+      );
+      if (!conversation) {
+        return res.json({ success: true, handoffStatus: 'AI_ACTIVE', messages: [] });
+      }
+      const rows = await listAiMessagesForConversation(db, conversation.id, 40);
+      return res.json({
+        success: true,
+        conversationId: conversation.id,
+        handoffStatus: conversation.handoff_status,
+        specialist: conversation.active_specialist,
+        language: conversation.language,
+        messages: rows
+          .filter((m) => m.sender_role === 'customer' || m.sender_role === 'ai' || m.sender_role === 'admin')
+          .map((m) => ({
+            id: m.id,
+            senderRole: m.sender_role,
+            specialist: m.specialist || conversation.active_specialist || 'support',
+            body: m.body,
+            createdAt: m.created_at,
+          })),
+      });
+    } catch (err) {
+      console.error('AI assistant messages error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({
+        success: false,
+        message: 'Soo dejinta wada-hadalka way fashilantay.',
+      });
+    }
   });
 
   // Web AI Assistant chat endpoint (4 specialists, Somali default, grounded & rate-limited)

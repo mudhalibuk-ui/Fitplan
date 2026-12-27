@@ -17,6 +17,7 @@ import {
   type SavedFoodCatalogState,
 } from './components/SomaliFoodCatalogModal';
 import { CustomerAppShell } from './components/customer/CustomerAppShell';
+import { FitPlanLiveChatWidget } from './components/FitPlanLiveChatWidget';
 import {
   buildClassicIframeSrc,
   deriveNutritionTargetsFromBook,
@@ -973,6 +974,32 @@ export default function App() {
           />
         </ViewErrorBoundary>
       )}
+
+      {!showAdmin &&
+        checkinCode === null &&
+        !showInstallGuide &&
+        !googleSleepModalRange &&
+        !foodCatalogPayload &&
+        !workout3DPayload && (() => {
+          const savedBookForChat = !isDemoMode ? loadSavedBook() : null;
+          const chatContext: 'home' | 'onboarding' | 'book' | 'app' = showingClassicIframe
+            ? classicMode === 'onboarding'
+              ? 'onboarding'
+              : classicMode === 'book' || classicMode === 'pdf'
+                ? 'book'
+                : 'home'
+            : 'app';
+          return (
+            <FitPlanLiveChatWidget
+              context={chatContext}
+              passCode={savedBookForChat?.passInfo?.passCode || ''}
+              orderReferenceId={savedBookForChat?.passInfo?.orderReferenceId || ''}
+              customerName={savedBookForChat?.profile?.fullName || ''}
+              language="so"
+              bottomOffsetClass={chatContext === 'app' ? 'bottom-[74px]' : 'bottom-4'}
+            />
+          );
+        })()}
 
       <OfflineIndicator />
     </div>
