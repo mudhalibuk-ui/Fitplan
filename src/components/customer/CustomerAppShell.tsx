@@ -1274,6 +1274,7 @@ export function CustomerAppShell({
               workoutTitleSo={baseWorkout.sessionTitleSo}
               workoutTitleEn={baseWorkout.sessionTitleEn}
               workoutLocation={effectiveBook?.profile?.location || null}
+              trainerGender={effectiveBook?.profile?.gender === 'dumar' ? 'dumar' : 'rag'}
               validation={validation}
               progress={progress}
               nextActivity={nextActivity}

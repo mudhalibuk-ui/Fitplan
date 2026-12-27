@@ -42,6 +42,10 @@ export function ExerciseVideoDemoExample({
   const [gender, setGender] = useState<AthleteGender>(defaultGender);
   const [webglFailed, setWebglFailed] = useState(false);
 
+  useEffect(() => {
+    setGender(defaultGender);
+  }, [defaultGender]);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const { byGender, counts, getVideo, isGenerating, getError, generateVideo } =
     useExerciseVeoVideos();
@@ -53,8 +57,7 @@ export function ExerciseVideoDemoExample({
   const generatingNow = isGenerating(activePose, gender);
   const genError = getError(activePose, gender);
   const activeGenderMap = byGender[gender];
-  const activeGenderPoster =
-    gender === 'dumar' ? `/api/exercise-images/dumar/${activePose}.jpg` : frameSpec.frames[0];
+  const activeGenderPoster = `/api/exercise-images/${gender}/${activePose}.jpg`;
 
   useEffect(() => {
     if (viewMode !== 'veo' || !savedVideo) return;

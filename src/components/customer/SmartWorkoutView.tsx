@@ -5,6 +5,7 @@ import {
   Clock,
   Dumbbell,
   Eye,
+  Film,
   Lock,
   Pause,
   Play,
@@ -25,10 +26,15 @@ import {
 } from '../../lib/fitplanSmartExperience';
 import { resolveExercisePoseImage } from '../../lib/somaliFoodImages';
 import type { AppLanguage } from '../../lib/customerStore';
+import {
+  resolveExerciseAnimationId,
+  resolveGenderedExerciseVideoUrl,
+} from '../../data/exerciseCatalog60';
 import { ProgressBar, SemanticBanner, WellnessCard } from './ui';
 import { SectionHeroBanner } from './SectionHeroBanner';
 import { ExerciseVideoDemoExample } from '../workout3d/ExerciseVideoDemoExample';
 import { ExerciseCatalog60Browser } from '../workout3d/ExerciseCatalog60Browser';
+import { GuidedWorkoutPlayerModal } from '../workout3d/GuidedWorkoutPlayerModal';
 
 interface SmartWorkoutViewProps {
   lang: AppLanguage;
@@ -105,6 +111,14 @@ export function SmartWorkoutView({
     todayTracker.workoutLog?.difficulty || 'just_right',
   );
   const [savedMsg, setSavedMsg] = useState('');
+  const [activeGender, setActiveGender] = useState<'rag' | 'dumar'>(trainerGender);
+  const [playingCardId, setPlayingCardId] = useState<string | null>(null);
+  const [guidedPlayerOpen, setGuidedPlayerOpen] = useState(false);
+  const [guidedStartIdx, setGuidedStartIdx] = useState(0);
+
+  useEffect(() => {
+    setActiveGender(trainerGender);
+  }, [trainerGender]);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -136,7 +150,7 @@ export function SmartWorkoutView({
         ? 100
         : 0;
 
-  const toggleSingleExerciseDone = (idx: number) => {
+  const toggleSingleExerciseDone = (idx: number, forceValue?: boolean) => {
     const nowIso = new Date().toISOString();
     onUpdateTracker((prev) => {
       const nextArr = adaptedWorkout.exercises.map((_, i) => {
@@ -146,7 +160,8 @@ export function SmartWorkoutView({
           : raw && typeof raw === 'object'
             ? Boolean((raw as Record<number, boolean>)[i])
             : false;
-        return i === idx ? !cur : cur;
+        if (i === idx) return typeof forceValue === 'boolean' ? forceValue : !cur;
+        return cur;
       });
       const allDone = nextArr.length > 0 && nextArr.every(Boolean);
       return {
@@ -291,9 +306,9 @@ export function SmartWorkoutView({
             <span className="inline-flex items-center gap-1 text-[#F5E1B9]">
               <UserCheck className="w-3.5 h-3.5 text-[#E8B86D]" />
               <span>
-                {trainerGender === 'dumar'
+                {activeGender === 'dumar'
                   ? so
-                    ? 'Tababare: Dumar (Asturan)'
+                    ? 'Tababare: Dumar Xijaaban'
                     : 'Trainer: Female (Modest)'
                   : so
                     ? 'Tababare: Rag'
@@ -304,14 +319,27 @@ export function SmartWorkoutView({
         }
         actions={
           adaptedWorkout.exercises.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => onOpen3DViewer(0)}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-xs font-bold inline-flex items-center gap-2 whitespace-nowrap transition"
-            >
-              <Eye className="w-4 h-4" />
-              <span>{so ? 'Fur 3D Muuqaalka Jimicsiga' : 'Open 3D Exercise Guide'}</span>
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setGuidedStartIdx(0);
+                  setGuidedPlayerOpen(true);
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-xs font-extrabold inline-flex items-center gap-2 whitespace-nowrap transition shadow-sm"
+              >
+                <Play className="w-4 h-4" />
+                <span>{so ? 'Bilow Tababarka (Set-by-Set)' : 'Start Guided Workout'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpen3DViewer(0)}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition"
+              >
+                <Eye className="w-4 h-4" />
+                <span>{so ? '3D Muuqaal' : '3D Guide'}</span>
+              </button>
+            </div>
           ) : undefined
         }
       />
@@ -341,41 +369,81 @@ export function SmartWorkoutView({
       {savedMsg && <SemanticBanner tone="green" title={savedMsg} />}
 
       {/* Live 60fps 3D Moving Exercise Trainer Showcase */}
-      <ExerciseVideoDemoExample lang={lang} defaultGender={trainerGender} />
+      <ExerciseVideoDemoExample lang={lang} defaultGender={activeGender} />
 
-      {/* STATIC PRESCRIBED EXERCISES GRID WITH 3D DEMONSTRATION PREVIEWS */}
+      {/* TODAY'S EXERCISES — STRICTLY PRESCRIBED BY FITPLAN (LOCKED) */}
       {adaptedWorkout.exercises.length > 0 && (
-        <section aria-label={so ? 'Jimicsiyada Maanta' : 'Today’s Prescribed Exercises'} className="space-y-4">
-          <div className="flex flex-col gap-2">
-            <div>
-              <div className="text-xs font-extrabold tracking-[0.14em] uppercase text-[#16A36A]">
-                {so ? 'JADWALKA MAANTA (GO’AN)' : 'TODAY’S STATIC SCHEDULE'}
+        <section aria-label={so ? 'Jimicsiyada Maanta' : 'Today’s Exercises'} className="space-y-4">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
+              <div>
+                <div className="text-xs font-extrabold tracking-[0.14em] uppercase text-[#16A36A] inline-flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>
+                    {so ? 'JADWALKA MAANTA (GO’AN)' : 'TODAY’S STATIC SCHEDULE'}
+                  </span>
+                </div>
+                <h2 className="text-lg sm:text-xl font-extrabold text-[#123D2B] mt-0.5">
+                  {so ? 'Jimicsiyada FitPlan ee Maanta' : 'FitPlan Prescribed Exercises'}
+                </h2>
               </div>
-              <h2 className="text-lg sm:text-xl font-extrabold text-[#123D2B] mt-0.5">
-                {so ? 'Jimicsiyada Lagugu Qoray' : 'Prescribed Exercises'}
-              </h2>
+
+              {/* Global Rag / Dumar Xijaaban Gender Sync Switch */}
+              <div className="inline-flex p-1 rounded-xl bg-[#F2F6F3] border border-[#DCE5DF] self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => setActiveGender('rag')}
+                  className={`min-h-[34px] px-3 rounded-lg text-xs font-extrabold transition ${
+                    activeGender === 'rag' ? 'bg-[#123D2B] text-white' : 'text-[#5C6B63] hover:text-[#123D2B]'
+                  }`}
+                >
+                  {so ? 'Rag (60)' : 'Male (60)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveGender('dumar')}
+                  className={`min-h-[34px] px-3 rounded-lg text-xs font-extrabold transition ${
+                    activeGender === 'dumar' ? 'bg-[#16A36A] text-white' : 'text-[#5C6B63] hover:text-[#123D2B]'
+                  }`}
+                >
+                  {so ? 'Dumar Xijaaban (60)' : 'Modest Female (60)'}
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-3 text-xs font-mono-tabular">
-              <span className="font-bold text-[#123D2B]">
-                {completedExercisesCount} / {adaptedWorkout.exercises.length}{' '}
-                {so ? 'la dhammeeyey' : 'completed'}
-              </span>
-              <span className="text-[#5C6B63]">·</span>
-              <span className="text-[#5C6B63]">
-                ~{adaptedWorkout.adjustedDurationMin} {so ? 'daqiiqo' : 'min'}
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-3 text-xs font-mono-tabular">
+                <span className="font-bold text-[#123D2B]">
+                  {completedExercisesCount} / {adaptedWorkout.exercises.length}{' '}
+                  {so ? 'la dhammeeyey' : 'completed'}
+                </span>
+                <span className="text-[#5C6B63]">·</span>
+                <span className="text-[#5C6B63]">
+                  ~{adaptedWorkout.adjustedDurationMin} {so ? 'daqiiqo' : 'min'}
+                </span>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5C6B63]">
+                <Lock className="w-3.5 h-3.5 text-[#16A36A]" />
+                <span>
+                  {so
+                    ? 'Lama beddeli karo — keliya jadwalka FitPlan ayaa la sameynayaa'
+                    : 'Locked — follow only FitPlan’s prescribed schedule'}
+                </span>
               </span>
             </div>
           </div>
 
           <ProgressBar percent={exerciseProgressPct} tone="green" heightClass="h-2" />
 
-          {/* Clean Exercise Cards Grid */}
+          {/* Clean Exercise Cards Grid with Direct Gender-Synced AI Video Playback */}
           <div className="grid grid-cols-1 gap-3.5">
             {adaptedWorkout.exercises.map((ex, idx) => {
               const done = isExerciseDone(idx);
-              const poseImg = resolveExercisePoseImage(ex.poseKey);
-              const muscles = targetMusclesForPose(ex.poseKey, so);
+              const animId = resolveExerciseAnimationId(ex.poseKey, ex.name);
+              const poseImg = resolveExercisePoseImage(animId, activeGender, ex.name);
+              const videoUrl = resolveGenderedExerciseVideoUrl(animId, activeGender, ex.name);
+              const isVideoActive = playingCardId === ex.id;
+              const muscles = targetMusclesForPose(animId, so);
               const estDurationMin = Math.max(
                 2,
                 Math.round((ex.sets * (40 + ex.restSec)) / 60),
@@ -388,36 +456,75 @@ export function SmartWorkoutView({
                     done ? 'border-[#16A36A]/60 bg-[#FAFDFB]' : 'border-[#E4EAE6]'
                   }`}
                 >
-                  {/* Top Visual Exercise Demonstration Frame */}
-                  <div className="relative h-44 bg-[#F5F4EF] overflow-hidden">
-                    <img
-                      src={poseImg}
-                      alt={ex.name}
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover object-center"
-                    />
+                  {/* Top Visual Exercise Demonstration Frame — Inline Looping AI MP4 Video or 3D Studio Image */}
+                  <div className="relative h-52 bg-[#EEF2F6] overflow-hidden">
+                    {isVideoActive ? (
+                      <video
+                        key={`${videoUrl}_${activeGender}`}
+                        src={videoUrl}
+                        poster={poseImg}
+                        autoPlay
+                        loop
+                        muted
+                        playsInline
+                        className="w-full h-full object-contain bg-[#EEF2F6]"
+                      />
+                    ) : (
+                      <img
+                        src={poseImg}
+                        alt={ex.name}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover object-center"
+                      />
+                    )}
                     <div
                       aria-hidden="true"
-                      className="absolute inset-0 bg-gradient-to-t from-[#123D2B]/80 via-[#123D2B]/15 to-transparent"
+                      className={`absolute inset-0 pointer-events-none ${
+                        isVideoActive
+                          ? 'bg-gradient-to-t from-[#123D2B]/65 via-transparent to-transparent'
+                          : 'bg-gradient-to-t from-[#123D2B]/80 via-[#123D2B]/15 to-transparent'
+                      }`}
                     />
 
                     <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-                      <span className="px-2.5 py-1 rounded-lg bg-[#123D2B]/85 text-[#E8B86D] text-[11px] font-extrabold font-mono-tabular backdrop-blur-xs">
-                        #{idx + 1}
+                      <span className="px-2.5 py-1 rounded-lg bg-[#123D2B]/88 text-[#E8B86D] text-[11px] font-extrabold font-mono-tabular backdrop-blur-xs">
+                        #{idx + 1} · {activeGender === 'dumar' ? (so ? 'Dumar' : 'F') : so ? 'Rag' : 'M'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => onOpen3DViewer(idx)}
-                        className="min-h-[34px] px-3 py-1 rounded-lg bg-white/92 hover:bg-white text-[#123D2B] text-[11px] font-bold inline-flex items-center gap-1.5 shadow-xs transition"
-                      >
-                        <Eye className="w-3.5 h-3.5 text-[#16A36A]" />
-                        <span>{so ? '3D Muuqaal' : '3D Demo'}</span>
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setPlayingCardId(isVideoActive ? null : ex.id)}
+                          className="min-h-[34px] px-3 py-1 rounded-lg bg-[#16A36A] hover:bg-[#128A59] text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 shadow-xs transition"
+                        >
+                          {isVideoActive ? (
+                            <>
+                              <Pause className="w-3.5 h-3.5" />
+                              <span>{so ? 'Haki Video' : 'Pause'}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Film className="w-3.5 h-3.5" />
+                              <span>{so ? 'Daawo Video' : 'Play Video'}</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGuidedStartIdx(idx);
+                            setGuidedPlayerOpen(true);
+                          }}
+                          className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/92 hover:bg-white text-[#123D2B] text-[11px] font-bold inline-flex items-center gap-1 shadow-xs transition"
+                        >
+                          <Timer className="w-3.5 h-3.5 text-[#16A36A]" />
+                          <span>{so ? 'Hagaha' : 'Guide'}</span>
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2 text-white">
+                    <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2 text-white pointer-events-none">
                       <div className="min-w-0">
                         <div className="text-[11px] font-semibold text-[#E8B86D] truncate">
                           {muscles}
@@ -429,8 +536,8 @@ export function SmartWorkoutView({
                     </div>
                   </div>
 
-                  {/* Sets, Reps, Duration, Rest & Completion Control */}
-                  <div className="p-4 flex-1 flex flex-col justify-between gap-3.5">
+                  {/* Sets, Reps, Duration, Rest & Controls */}
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                     <div className="grid grid-cols-4 gap-2 text-center font-mono-tabular">
                       <div className="rounded-xl bg-[#F8FAF8] border border-[#EDF2EE] py-2 px-1">
                         <div className="text-[10px] text-[#5C6B63]">Sets</div>
@@ -454,16 +561,18 @@ export function SmartWorkoutView({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5C6B63]">
-                        <Lock className="w-3 h-3 text-[#16A36A]" />
-                        <span>{so ? 'FitPlan Static' : 'Prescribed'}</span>
+                    <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5C6B63]">
+                        <Lock className="w-3.5 h-3.5 text-[#16A36A]" />
+                        <span>
+                          {so ? 'FitPlan Go’an · Lama beddeli karo' : 'Prescribed · Locked'}
+                        </span>
                       </span>
 
                       <button
                         type="button"
                         onClick={() => toggleSingleExerciseDone(idx)}
-                        className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
+                        className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
                           done
                             ? 'bg-[#16A36A] text-white'
                             : 'bg-[#F5F4EF] hover:bg-[#123D2B] text-[#123D2B] hover:text-white'
@@ -811,8 +920,31 @@ export function SmartWorkoutView({
         </div>
       </WellnessCard>
 
-      {/* Complete 60-Exercise FitPlan Library (120 slots: 60 Male + 60 Modest Female) */}
-      <ExerciseCatalog60Browser lang={lang} defaultGender={trainerGender} />
+      {/* Complete 60-Exercise FitPlan Library — Read-Only Visual Reference (120 AI Videos) */}
+      <ExerciseCatalog60Browser
+        lang={lang}
+        defaultGender={activeGender}
+      />
+
+      {/* Guided Set-by-Set Workout Player Modal */}
+      {guidedPlayerOpen && (
+        <GuidedWorkoutPlayerModal
+          lang={lang}
+          sessionTitle={so ? sessionTitleSo : sessionTitleEn}
+          trainerGender={activeGender}
+          exercises={adaptedWorkout.exercises}
+          initialIndex={guidedStartIdx}
+          onMarkExerciseDone={(doneIdx) => toggleSingleExerciseDone(doneIdx, true)}
+          onCompleteWorkout={(durSec) => {
+            setElapsedSec(durSec);
+            if (durSec >= 60) {
+              setActualMinutes(Math.round(durSec / 60));
+            }
+            saveWorkoutOutcome('completed');
+          }}
+          onClose={() => setGuidedPlayerOpen(false)}
+        />
+      )}
     </div>
   );
 }

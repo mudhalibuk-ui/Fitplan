@@ -39,6 +39,10 @@ export function ExerciseCatalog60Browser({
 
   const { getVideo, counts } = useExerciseVeoVideos();
 
+  React.useEffect(() => {
+    setPreviewGender(defaultGender);
+  }, [defaultGender]);
+
   const filteredExercises = useMemo(() => {
     const base =
       selectedGoal === 'all'

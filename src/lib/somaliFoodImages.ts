@@ -6,6 +6,7 @@
  * generic photo across unrelated meals.
  */
 
+import { resolveGenderedExerciseImageUrl } from '../data/exerciseCatalog60';
 import canjeeroEggsImg from '../assets/images/meal_canjeero_eggs_1797265051243.jpg';
 import oatsBeansImg from '../assets/images/meal_oats_beans_1797265052025.jpg';
 import riceChickenImg from '../assets/images/meal_rice_chicken_1797265051571.jpg';
@@ -325,12 +326,20 @@ const VALID_EXERCISE_POSES = new Set([
 ]);
 
 /**
- * Returns the authentic demonstration illustration for a prescribed exercise pose.
+ * Returns the authentic gender-matched 3D anatomical illustration for any of the 60 exercises.
  */
-export function resolveExercisePoseImage(poseKey?: string | null): string {
-  const key = String(poseKey || '').toLowerCase().trim();
-  if (VALID_EXERCISE_POSES.has(key)) {
-    return `/assets/exercises/${key}.jpg`;
+export function resolveExercisePoseImage(
+  poseKey?: string | null,
+  gender: 'rag' | 'dumar' = 'rag',
+  exerciseNameFallback?: string | null,
+): string {
+  const g: 'rag' | 'dumar' = gender === 'dumar' ? 'dumar' : 'rag';
+  const raw = String(poseKey || '').toLowerCase().trim();
+  if (raw) {
+    return resolveGenderedExerciseImageUrl(raw, g, exerciseNameFallback);
+  }
+  if (VALID_EXERCISE_POSES.has(raw)) {
+    return `/api/exercise-images/${g}/${raw}.jpg`;
   }
   return workoutStrengthImg;
 }

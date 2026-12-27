@@ -30,7 +30,11 @@ import type {
   SavedUnlockedBook,
 } from '../../lib/customerStore';
 import { deriveNutritionTargetsFromBook } from '../../lib/customerStore';
-import { resolveSomaliFoodImage, resolveWorkoutPreviewImage } from '../../lib/somaliFoodImages';
+import {
+  resolveExercisePoseImage,
+  resolveSomaliFoodImage,
+  resolveWorkoutPreviewImage,
+} from '../../lib/somaliFoodImages';
 import { FoodPhotoFrame, ProgressBar, ProgressRing, SemanticBanner, WellnessCard } from './ui';
 import { DashboardHeroBanner } from './DashboardHeroBanner';
 import { WeeklyProgressSection } from './WeeklyProgressSection';
@@ -55,6 +59,7 @@ interface DashboardViewProps {
   workoutTitleSo?: string;
   workoutTitleEn?: string;
   workoutLocation?: string | null;
+  trainerGender?: 'rag' | 'dumar';
   validation: DailyCheckinValidationResult;
   progress: CustomerProgressSummary;
   nextActivity: { labelSo: string; labelEn: string; time: string } | null;
@@ -96,6 +101,7 @@ export function DashboardView({
   workoutTitleSo,
   workoutTitleEn,
   workoutLocation,
+  trainerGender = 'rag',
   validation,
   onNavigate,
   onOpenMealSlot,
@@ -250,7 +256,10 @@ export function DashboardView({
   const workoutSkipped = workoutStatus === 'skipped';
   const workoutRest =
     workoutStatus === 'rest_day' || adaptedWorkout.adaptationMode === 'recovery_day';
-  const workoutPreviewImg = resolveWorkoutPreviewImage(workoutLocation, workoutRest);
+  const firstScheduledEx = adaptedWorkout.exercises[0];
+  const workoutPreviewImg = firstScheduledEx
+    ? resolveExercisePoseImage(firstScheduledEx.poseKey, trainerGender, firstScheduledEx.name)
+    : resolveWorkoutPreviewImage(workoutLocation, workoutRest);
   const activityPct = Math.round(
     (validation.completedCount / Math.max(1, validation.requiredCount)) * 100,
   );

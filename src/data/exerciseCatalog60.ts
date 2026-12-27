@@ -126,16 +126,16 @@ function buildItem(
     difficulty,
     goals,
     fallback_pose_key,
-    has_initial_male_veo,
+    has_initial_male_veo: true,
     male_animation: {
       videoUrl: `/api/exercise-videos/rag/${animation_id}.mp4`,
       poseKey: fallback_pose_key,
-      defaultMode: has_initial_male_veo ? 'veo_video' : '3d_live',
+      defaultMode: 'veo_video',
     },
     hijab_female_animation: {
       videoUrl: `/api/exercise-videos/dumar/${animation_id}.mp4`,
       poseKey: fallback_pose_key,
-      defaultMode: '3d_live',
+      defaultMode: 'veo_video',
     },
     instruction_so,
   };
@@ -255,5 +255,261 @@ export function recommendExercisesForGoal(
     const cb = order.get(b.category) ?? 99;
     if (ca !== cb) return ca - cb;
     return a.id - b.id;
+  });
+}
+
+const VALID_ANIMATION_IDS = new Set<string>(EXERCISE_CATALOG_60.map((e) => e.animation_id));
+
+/**
+ * Resolves any legacy poseKey or Somali/English exercise name to the closest exact
+ * 60-exercise `animation_id` so all 120 AI videos & 120 3D images match seamlessly.
+ */
+export function resolveExerciseAnimationId(
+  rawPoseKey?: string | null,
+  exerciseNameFallback?: string | null,
+): string {
+  const cleanKey = String(rawPoseKey || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
+  if (VALID_ANIMATION_IDS.has(cleanKey)) return cleanKey;
+
+  const combined = `${String(rawPoseKey || '')} ${String(exerciseNameFallback || '')}`
+    .trim()
+    .toLowerCase();
+
+  // Check exact multi-word / Somali-English aliases BEFORE broad substring fallback
+  if (/cat[\s_-]*cow|dhabar\s*dabcin|mobility/.test(combined)) return 'catcow';
+  if (/hamstring/.test(combined)) return 'hamstringstretch';
+  if (/breath|neef/.test(combined)) return 'breathing';
+  if (/twist|dhexda|wareejin/.test(combined)) return 'twist';
+  if (/stretch|kala[\s_-]*fidi|fidin/.test(combined)) return 'stretch';
+
+  // Check exact animation_id substring match (longest ids first)
+  const sortedIds = [...EXERCISE_CATALOG_60].map((e) => e.animation_id).sort((a, b) => b.length - a.length);
+  for (const id of sortedIds) {
+    if (cleanKey.includes(id)) return id;
+  }
+  if (/burpee/.test(combined)) return 'burpee';
+  if (/jumping\s*jack|boodista\s*gacmaha/.test(combined)) return 'jumpingjacks';
+  if (/high\s*knee|jilbaha\s*kor/.test(combined)) return 'highknees';
+  if (/mountain\s*climb|buurta/.test(combined)) return 'mountainclimbers';
+  if (/jump\s*rope|xadhig/.test(combined)) return 'jumprope';
+  if (/stair|jaranjaro/.test(combined)) return 'stairclimbing';
+  if (/jog/.test(combined)) return 'jogging';
+  if (/sprint|xawaare/.test(combined)) return 'sprint';
+  if (/agility|cone|jiho\s*beddel/.test(combined)) return 'agility';
+  if (/shuffle/.test(combined)) return 'lateralshuffle';
+  if (/squat\s*jump/.test(combined)) return 'squatjump';
+  if (/single.*hop|hal\s*lug.*bood/.test(combined)) return 'singleleghop';
+  if (/shuttle/.test(combined)) return 'shuttlerun';
+  if (/single.*balance|dheellitir/.test(combined)) return 'singlelegbalance';
+  if (/hip\s*thrust/.test(combined)) return 'hipthrust';
+  if (/goblet/.test(combined)) return 'gobletsquat';
+  if (/split\s*squat/.test(combined)) return 'splitsquat';
+  if (/step[\s_-]*up|kursi\s*kor/.test(combined)) return 'stepup';
+  if (/leg\s*curl/.test(combined)) return 'legcurl';
+  if (/leg\s*extension/.test(combined)) return 'legextension';
+  if (/abduct/.test(combined)) return 'hipabduction';
+  if (/adduct/.test(combined)) return 'hipadduction';
+  if (/single.*rdl/.test(combined)) return 'singlerdl';
+  if (/single.*bridge/.test(combined)) return 'singlebridge';
+  if (/side\s*plank/.test(combined)) return 'sideplank';
+  if (/leg\s*raise/.test(combined)) return 'legraise';
+  if (/heel\s*touch|ciribta/.test(combined)) return 'heeltouches';
+  if (/cable\s*crunch/.test(combined)) return 'cablecrunch';
+  if (/bench\s*press/.test(combined)) return 'benchpress';
+  if (/incline\s*press/.test(combined)) return 'inclinepress';
+  if (/pull[\s_-]*up/.test(combined)) return 'pullup';
+  if (/tricep\s*ext/.test(combined)) return 'tricepextension';
+  if (/single.*row/.test(combined)) return 'singlerow';
+  if (/chest\s*fly|kala[\s_-]*furista\s*xabadka/.test(combined)) return 'chestfly';
+  if (/front\s*raise/.test(combined)) return 'frontraise';
+  if (/push[\s_-]*up|riixista\s*dhulka/.test(combined)) return 'pushup';
+  if (/chest\s*press|riixista\s*xabadka/.test(combined)) return 'chestpress';
+  if (/shoulder\s*press|garbaha/.test(combined)) return 'shoulderpress';
+  if (/dip/.test(combined)) return 'dip';
+  if (/pulldown|jiidista\s*sare/.test(combined)) return 'pulldown';
+  if (/row|dhabarka/.test(combined)) return 'row';
+  if (/curl|bicep/.test(combined)) return 'curl';
+  if (/lateral/.test(combined)) return 'lateral';
+  if (/leg\s*press/.test(combined)) return 'legpress';
+  if (/lunge|tallaabo/.test(combined)) return 'lunge';
+  if (/hinge|rdl|foorarsi/.test(combined)) return 'hinge';
+  if (/calf|kubka/.test(combined)) return 'calfraise';
+  if (/plank/.test(combined)) return 'plank';
+  if (/bridge|buundada|miskaha/.test(combined)) return 'bridge';
+  if (/bird\s*dog/.test(combined)) return 'birddog';
+  if (/dead\s*bug/.test(combined)) return 'deadbug';
+  if (/side[\s_-]*lying/.test(combined)) return 'sidelying';
+  if (/bike|baaskiil|bicycle/.test(combined)) return 'bike';
+  if (/walk|socod|march/.test(combined)) return 'walk';
+  if (/squat|fadhi[\s_-]*kac/.test(combined)) return 'squat';
+
+  return 'squat';
+}
+
+export function resolveGenderedExerciseImageUrl(
+  rawPoseKey?: string | null,
+  gender: AthleteGender = 'rag',
+  exerciseNameFallback?: string | null,
+): string {
+  const animId = resolveExerciseAnimationId(rawPoseKey, exerciseNameFallback);
+  const g: AthleteGender = gender === 'dumar' ? 'dumar' : 'rag';
+  return `/api/exercise-images/${g}/${animId}.jpg`;
+}
+
+export function resolveGenderedExerciseVideoUrl(
+  rawPoseKey?: string | null,
+  gender: AthleteGender = 'rag',
+  exerciseNameFallback?: string | null,
+): string {
+  const animId = resolveExerciseAnimationId(rawPoseKey, exerciseNameFallback);
+  const g: AthleteGender = gender === 'dumar' ? 'dumar' : 'rag';
+  return `/api/exercise-videos/${g}/${animId}.mp4`;
+}
+
+export interface SmartDailyExerciseDraft {
+  id: string;
+  name: string;
+  sets: number;
+  reps: string;
+  restSec: number;
+  poseKey: string;
+  catalogId: number;
+  category: ExerciseCategoryKey;
+  equipment: string;
+  instructionSo: string;
+}
+
+/**
+ * Generates a balanced, deterministic daily workout from all 60 catalog exercises
+ * tailored to the user's goal, gender, and day number.
+ */
+export function buildSmartDailyWorkoutFrom60(
+  goal: ExerciseGoalKey,
+  dayNum: number,
+  gender: AthleteGender = 'rag',
+  count = 6,
+): SmartDailyExerciseDraft[] {
+  const safeDay = Math.max(1, Math.floor(dayNum || 1));
+  const byCategory = (cat: ExerciseCategoryKey) =>
+    EXERCISE_CATALOG_60.filter((e) => e.category === cat && (goal !== 'beginner' || e.difficulty === 'Beginner'));
+
+  const pick = (pool: ExerciseCatalogItem[], offset: number, fallbackCat: ExerciseCategoryKey) => {
+    const list = pool.length > 0 ? pool : EXERCISE_CATALOG_60.filter((e) => e.category === fallbackCat);
+    if (list.length === 0) return EXERCISE_CATALOG_60[0];
+    return list[(safeDay * 2 + offset) % list.length];
+  };
+
+  let picked: ExerciseCatalogItem[] = [];
+  if (goal === 'football') {
+    picked = [
+      pick(byCategory('football'), 0, 'football'),
+      pick(byCategory('football'), 3, 'football'),
+      pick(byCategory('lower_body'), 1, 'lower_body'),
+      pick(byCategory('lower_body'), 4, 'lower_body'),
+      pick(byCategory('core'), 2, 'core'),
+      pick(byCategory('recovery'), 0, 'recovery'),
+    ];
+  } else if (goal === 'fat_loss') {
+    picked = [
+      pick(byCategory('cardio'), 0, 'cardio'),
+      pick(byCategory('lower_body'), 1, 'lower_body'),
+      pick(byCategory('upper_body'), 2, 'upper_body'),
+      pick(byCategory('cardio'), 4, 'cardio'),
+      pick(byCategory('core'), 3, 'core'),
+      pick(byCategory('recovery'), 1, 'recovery'),
+    ];
+  } else if (goal === 'muscle_gain_male' || goal === 'muscle_gain_female') {
+    const isFemale = gender === 'dumar' || goal === 'muscle_gain_female';
+    const focus = safeDay % 3;
+    if (focus === 1) {
+      // Upper focus
+      picked = [
+        pick(byCategory('upper_body'), 0, 'upper_body'),
+        pick(byCategory('upper_body'), 3, 'upper_body'),
+        pick(byCategory('upper_body'), 6, 'upper_body'),
+        pick(byCategory('upper_body'), 9, 'upper_body'),
+        pick(byCategory('core'), 1, 'core'),
+        pick(byCategory('recovery'), 0, 'recovery'),
+      ];
+    } else if (focus === 2) {
+      // Lower focus
+      picked = [
+        pick(byCategory('lower_body'), isFemale ? 6 : 0, 'lower_body'),
+        pick(byCategory('lower_body'), isFemale ? 9 : 3, 'lower_body'),
+        pick(byCategory('lower_body'), 5, 'lower_body'),
+        pick(byCategory('lower_body'), 8, 'lower_body'),
+        pick(byCategory('core'), 4, 'core'),
+        pick(byCategory('recovery'), 2, 'recovery'),
+      ];
+    } else {
+      // Full body + core
+      picked = [
+        pick(byCategory('lower_body'), 2, 'lower_body'),
+        pick(byCategory('upper_body'), 2, 'upper_body'),
+        pick(byCategory('lower_body'), 7, 'lower_body'),
+        pick(byCategory('upper_body'), 7, 'upper_body'),
+        pick(byCategory('core'), 0, 'core'),
+        pick(byCategory('core'), 5, 'core'),
+      ];
+    }
+  } else {
+    // general_fitness or beginner
+    picked = [
+      pick(byCategory('lower_body'), 0, 'lower_body'),
+      pick(byCategory('upper_body'), 1, 'upper_body'),
+      pick(byCategory('core'), 2, 'core'),
+      pick(byCategory('cardio'), 1, 'cardio'),
+      pick(byCategory('lower_body'), 4, 'lower_body'),
+      pick(byCategory('recovery'), 0, 'recovery'),
+    ];
+  }
+
+  // Deduplicate by animation_id
+  const unique: ExerciseCatalogItem[] = [];
+  const seen = new Set<string>();
+  for (const item of picked) {
+    if (!seen.has(item.animation_id)) {
+      seen.add(item.animation_id);
+      unique.push(item);
+    }
+  }
+  const fallbackPool = recommendExercisesForGoal(goal, gender);
+  for (const item of fallbackPool) {
+    if (unique.length >= count) break;
+    if (!seen.has(item.animation_id)) {
+      seen.add(item.animation_id);
+      unique.push(item);
+    }
+  }
+
+  return unique.slice(0, count).map((item, idx) => {
+    const sets =
+      item.category === 'recovery' ? 2 : goal === 'beginner' ? 2 : item.difficulty === 'Advanced' ? 3 : 3;
+    const reps =
+      item.category === 'cardio'
+        ? '30–45 ilbiriqsi'
+        : item.category === 'recovery'
+          ? '30 ilbiriqsi'
+          : item.animation_id === 'plank' || item.animation_id === 'sideplank' || item.animation_id === 'singlelegbalance'
+            ? '25–40 ilbiriqsi'
+            : goal === 'fat_loss'
+              ? '12–15 reps'
+              : '10–12 reps';
+    const restSec = item.category === 'recovery' ? 30 : item.category === 'cardio' ? 40 : 60;
+    return {
+      id: `ai60_${safeDay}_${idx}_${item.animation_id}`,
+      name: `${item.name_so} (${item.name_en})`,
+      sets,
+      reps,
+      restSec,
+      poseKey: item.animation_id,
+      catalogId: item.id,
+      category: item.category,
+      equipment: item.equipment,
+      instructionSo: item.instruction_so,
+    };
   });
 }

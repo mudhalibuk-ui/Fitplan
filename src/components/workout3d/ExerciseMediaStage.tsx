@@ -19,6 +19,10 @@ import {
   type AthleteGender,
   type Exercise3DAssetSpec,
 } from './types';
+import {
+  resolveExerciseAnimationId,
+  resolveGenderedExerciseImageUrl,
+} from '../../data/exerciseCatalog60';
 import { ThreeExerciseViewer } from './ThreeExerciseViewer';
 import { ProceduralThreeExerciseViewer } from './ProceduralThreeExerciseViewer';
 import { useExerciseVeoVideos } from './useExerciseVeoVideos';
@@ -66,10 +70,12 @@ export function ExerciseMediaStage({
 
   const trainerGender: AthleteGender =
     asset.trainerType === 'female_hijab_modest' ? 'dumar' : 'rag';
+  const resolvedAnimId = resolveExerciseAnimationId(asset.poseKey, title);
   const { getVideo, isGenerating, getError, generateVideo } = useExerciseVeoVideos();
-  const veoVideo = getVideo(asset.poseKey, trainerGender);
-  const isGeneratingVeo = isGenerating(asset.poseKey, trainerGender);
-  const veoError = getError(asset.poseKey, trainerGender);
+  const veoVideo = getVideo(resolvedAnimId, trainerGender) || getVideo(asset.poseKey, trainerGender);
+  const isGeneratingVeo = isGenerating(resolvedAnimId, trainerGender);
+  const veoError = getError(resolvedAnimId, trainerGender);
+  const genderedPoster = resolveGenderedExerciseImageUrl(resolvedAnimId, trainerGender, title);
 
   const isExternalVideo = asset.assetStatus === 'ready' && isVideoFormat(asset.mediaType);
   const isVeoVideo = Boolean(veoVideo) && !show3DMode && !isExternalVideo;
@@ -181,7 +187,7 @@ export function ExerciseMediaStage({
             ref={videoRef}
             key={activeVideoUrl}
             src={activeVideoUrl}
-            poster={asset.posterUrl || fallbackFrames[0]}
+            poster={genderedPoster || asset.posterUrl || fallbackFrames[0]}
             autoPlay={isPlaying}
             loop
             muted
