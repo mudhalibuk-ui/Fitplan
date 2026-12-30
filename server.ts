@@ -105,6 +105,7 @@ interface PaymentOrderRow {
   amount_usd: number;
   payment_method: string;
   customer_name: string;
+  customer_email?: string;
   sender_phone: string;
   receiver_number: string;
   customer_note: string;
@@ -195,6 +196,13 @@ function sanitizeReferralCode(raw: unknown): string {
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, '');
   return cleaned.length >= 2 ? cleaned.slice(0, 40) : '';
+}
+
+function sanitizeEmail(raw: unknown): string {
+  const cleaned = sanitizeText(raw, 191).toLowerCase();
+  if (!cleaned) return '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned)) return '';
+  return cleaned;
 }
 
 function maskPhone(phone: string): string {
@@ -1109,6 +1117,7 @@ export async function createFitPlanApp(options?: {
       const customerName = sanitizeText(req.body?.customerName, 120);
       const deviceType = detectDeviceType(req.body?.deviceType, req);
       const referralCode = sanitizeReferralCode(req.body?.refCode || req.body?.referralCode);
+      const demoViewed = req.body?.demoViewed === true ? 1 : 0;
       const now = new Date().toISOString();
 
       await db.upsertVisitorSession({
@@ -1126,6 +1135,8 @@ export async function createFitPlanApp(options?: {
         customer_name: customerName,
         device_type: deviceType,
         referral_code: referralCode,
+        demo_viewed: demoViewed,
+        demo_viewed_at: demoViewed ? now : '',
         started_at: now,
         last_active_at: now,
       });
@@ -1137,12 +1148,80 @@ export async function createFitPlanApp(options?: {
     }
   });
 
+  const DEFAULT_EDAHAB_USSD_TEMPLATE = '*113*{MERCHANT}*{AMOUNT}#';
+
+  function sanitizeUssdTemplate(raw: unknown): string {
+    const cleaned = String(raw ?? '').trim().slice(0, 64);
+    if (!cleaned) return DEFAULT_EDAHAB_USSD_TEMPLATE;
+    if (!/^[0-9*#+$A-Za-z{}_ -]+$/.test(cleaned)) {
+      return DEFAULT_EDAHAB_USSD_TEMPLATE;
+    }
+    return cleaned;
+  }
+
+  function sanitizeQrImageValue(raw: unknown): { ok: true; value: string } | { ok: false; message: string } {
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed) return { ok: true, value: '' };
+    if (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+      if (trimmed.length > 220_000) {
+        return { ok: false, message: 'Sawirka QR Code-ka aad ayuu u weyn yahay. Fadlan dooro sawir ka yar 160KB.' };
+      }
+      return { ok: true, value: trimmed };
+    }
+    if (trimmed.startsWith('/assets/') && !trimmed.includes('..') && /^\/assets\/[A-Za-z0-9_./-]+$/.test(trimmed)) {
+      return { ok: true, value: trimmed };
+    }
+    if (trimmed.startsWith('https://')) {
+      try {
+        const u = new URL(trimmed);
+        if (u.protocol === 'https:' && trimmed.length <= 512) {
+          return { ok: true, value: trimmed };
+        }
+      } catch {
+        // fall through to error
+      }
+    }
+    return {
+      ok: false,
+      message: 'Sawirka QR Code-ka waa inuu ahaadaa PNG/JPG/WebP ama link https:// sax ah (SVG lama oggola).',
+    };
+  }
+
+  async function resolvePremierQrDisplay(
+    uploadedImage: string,
+    payload: string,
+  ): Promise<{ qrImage: string; configured: boolean; uploaded: boolean }> {
+    const cleanImg = uploadedImage ? sanitizeQrImageValue(uploadedImage) : { ok: true as const, value: '' };
+    if (cleanImg.ok && cleanImg.value) {
+      return { qrImage: cleanImg.value, configured: true, uploaded: true };
+    }
+    const cleanPayload = String(payload || '').trim().slice(0, 512);
+    if (cleanPayload) {
+      try {
+        const dataUrl = await QRCode.toDataURL(cleanPayload, {
+          errorCorrectionLevel: 'M',
+          margin: 2,
+          width: 360,
+          color: { dark: '#0B1622', light: '#FFFFFF' },
+        });
+        return { qrImage: dataUrl, configured: true, uploaded: false };
+      } catch (err) {
+        console.error('Premier QR generate error:', err);
+      }
+    }
+    return { qrImage: '', configured: false, uploaded: false };
+  }
+
   // Public payment config (no secrets exposed)
   app.get('/api/public/payment-config', async (_req, res) => {
     try {
       const receiverNumber = await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'));
       const edahabNumber = await getSetting('edahab_number', '0650000101');
+      const edahabUssdTemplate = sanitizeUssdTemplate(await getSetting('edahab_ussd_template', DEFAULT_EDAHAB_USSD_TEMPLATE));
       const premierWalletNumber = await getSetting('premier_wallet_number', '0630000101');
+      const premierQrRawImage = await getSetting('premier_wallet_qr_image', '');
+      const premierQrPayload = await getSetting('premier_wallet_qr_payload', '');
+      const premierQr = await resolvePremierQrDisplay(premierQrRawImage, premierQrPayload);
       const merchantName = await getSetting('manual_merchant_name', 'FitPlan Somalia');
       const supportPhone = await getSetting('support_phone', receiverNumber);
       const supportWhatsappNumber = sanitizeWhatsappNumber(await getSetting('support_whatsapp_number', ''));
@@ -1155,7 +1234,11 @@ export async function createFitPlanApp(options?: {
         success: true,
         receiverNumber,
         edahabNumber,
+        edahabUssdTemplate,
         premierWalletNumber,
+        premierWalletQrImage: premierQr.qrImage,
+        premierWalletQrConfigured: premierQr.configured,
+        premierWalletQrUploaded: premierQr.uploaded,
         merchantName,
         supportPhone,
         supportWhatsappNumber,
@@ -1318,6 +1401,7 @@ Return strict JSON matching:
     idempotencyKeyHash: string;
     candidateOrderToken: string;
     customerName: string;
+    customerEmail?: string;
     goal: string;
     refCode: string;
     customerNote: string;
@@ -1338,6 +1422,7 @@ Return strict JSON matching:
       idempotencyKeyHash,
       candidateOrderToken,
       customerName,
+      customerEmail,
       goal,
       refCode,
       customerNote,
@@ -1347,6 +1432,7 @@ Return strict JSON matching:
     const planKey = canonicalTier.id;
     const numericAmount = canonicalTier.priceUsd;
     const safeName = sanitizeText(customerName, 100) || (adminTestResponse ? 'FitPlan Admin Test' : 'Macmiilka FitPlan');
+    const safeEmail = sanitizeEmail(customerEmail);
     const safeGoal = sanitizeText(goal, 40);
     const safeRefCode = sanitizeReferralCode(refCode);
     const profileJsonStr = cleanProfile
@@ -1382,19 +1468,20 @@ Return strict JSON matching:
       try {
         await tx.run(
           `INSERT INTO payment_orders (
-            id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+            id, reference_id, plan_id, amount_usd, payment_method, customer_name, customer_email,
             sender_phone, receiver_number, customer_note, goal, external_tx_id,
             status, rejection_reason, verified_by, profile_snapshot, referral_code,
             gateway_env, gateway_state, gateway_response_code, gateway_error_code,
             issuer_transaction_id, idempotency_key_hash, webhook_event_id, reconciled_at,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, '', 'PENDING_VERIFICATION', '', '', ?, ?, ?, 'INITIATED', '', '', '', ?, NULL, NULL, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, 'evc_api', ?, ?, ?, ?, ?, ?, '', 'PENDING_VERIFICATION', '', '', ?, ?, ?, 'INITIATED', '', '', '', ?, NULL, NULL, ?, ?)`,
           [
             newOrderId,
             newReferenceId,
             planKey,
             numericAmount,
             safeName,
+            safeEmail,
             storedSenderPhone,
             receiverNumber,
             customerNote,
@@ -1928,7 +2015,7 @@ Return strict JSON matching:
         });
       }
 
-      const { phone, planId, customerName, goal, profileSnapshot, refCode } = req.body || {};
+      const { phone, planId, customerName, customerEmail, goal, profileSnapshot, refCode } = req.body || {};
 
       // 1. Strict plan validation (server-owned pricing; ignore client-supplied price/amount/currency)
       const rawPlanId = typeof planId === 'string' ? planId.trim() : '';
@@ -2020,6 +2107,7 @@ Return strict JSON matching:
         idempotencyKeyHash: idemCheck.hash,
         candidateOrderToken: extractOrderTokenFromRequest(req),
         customerName: String(customerName || ''),
+        customerEmail: String(customerEmail || ''),
         goal: String(goal || ''),
         refCode: String(refCode || ''),
         customerNote: 'WaafiPay EVC Plus Checkout',
@@ -3224,7 +3312,7 @@ Return strict JSON matching:
   // Manual Payment Submission Endpoint (Customer sends money to merchant number, then reports sender phone)
   app.post('/api/payments/manual/submit', rateLimitMiddleware('pay-submit', 12, 5 * 60 * 1000), async (req, res) => {
     try {
-      const { planId, senderPhone, customerName, customerNote, externalTxId, goal, profileSnapshot, refCode } = req.body || {};
+      const { planId, senderPhone, customerName, customerEmail, customerNote, externalTxId, goal, profileSnapshot, refCode } = req.body || {};
       const planKey = String(planId || '3m');
       const canonicalTier = PLAN_TIERS_SERVER[planKey];
 
@@ -3300,6 +3388,7 @@ Return strict JSON matching:
       }
 
       const safeName = sanitizeText(customerName, 100) || 'Macmiilka FitPlan';
+      const safeEmail = sanitizeEmail(customerEmail);
       const safeNote = sanitizeText(customerNote, 200);
       const safeGoal = sanitizeText(goal, 40);
       const safeRefCode = sanitizeReferralCode(refCode);
@@ -3311,16 +3400,17 @@ Return strict JSON matching:
 
       await db.run(
         `INSERT INTO payment_orders (
-          id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+          id, reference_id, plan_id, amount_usd, payment_method, customer_name, customer_email,
           sender_phone, receiver_number, customer_note, goal, external_tx_id,
           status, rejection_reason, verified_by, profile_snapshot, referral_code, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, 'PENDING_VERIFICATION', '', '', ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, ?, 'PENDING_VERIFICATION', '', '', ?, ?, ?, ?)`,
         [
           orderId,
           referenceId,
           planKey,
           canonicalTier.priceUsd,
           safeName,
+          safeEmail,
           cleanSenderPhone,
           receiverNumber,
           safeNote,
@@ -4623,9 +4713,9 @@ Rules:
         params.push(methodFilter);
       }
       if (searchQ) {
-        conditions.push('(sender_phone LIKE ? OR customer_name LIKE ? OR reference_id LIKE ? OR external_tx_id LIKE ?)');
+        conditions.push('(sender_phone LIKE ? OR customer_name LIKE ? OR customer_email LIKE ? OR reference_id LIKE ? OR external_tx_id LIKE ?)');
         const likeTerm = `%${searchQ}%`;
-        params.push(likeTerm, likeTerm, likeTerm, likeTerm);
+        params.push(likeTerm, likeTerm, likeTerm, likeTerm, likeTerm);
       }
 
       const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -4637,11 +4727,12 @@ Rules:
       const passRows = await db.all<{
         pass_code: string;
         order_reference_id: string;
+        started_at: string;
         expires_at: string;
         total_days: number;
         recalibrations_used: number;
         max_recalibrations: number;
-      }>('SELECT pass_code, order_reference_id, expires_at, total_days, recalibrations_used, max_recalibrations FROM plan_passes');
+      }>('SELECT pass_code, order_reference_id, started_at, expires_at, total_days, recalibrations_used, max_recalibrations FROM plan_passes');
 
       const evcConfig = getEvcApiConfig();
       const schemaReadiness = await checkWaafiPaySchemaReadiness(db);
@@ -4659,9 +4750,12 @@ Rules:
           (normSender.valid && Boolean(testMode.allowedPhoneNormalized) && normSender.normalized === testMode.allowedPhoneNormalized);
         return {
           ...o,
+          customer_email: o.customer_email || '',
           sender_phone: matchesTestPhone ? '[ADMIN_TEST_PHONE]' : o.sender_phone,
           pass_code: p?.pass_code || '',
+          pass_started_at: p?.started_at || '',
           pass_expires_at: p?.expires_at || '',
+          pass_total_days: p?.total_days || 0,
           pass_remaining_days: p ? computeRemainingDays(p.expires_at, p.total_days) : 0,
           pass_recalibrations_used: p?.recalibrations_used || 0,
           pass_max_recalibrations: p?.max_recalibrations || 0,
@@ -4727,7 +4821,14 @@ Rules:
         settings: {
           receiverNumber: await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101')),
           edahabNumber: await getSetting('edahab_number', '0650000101'),
+          edahabUssdTemplate: sanitizeUssdTemplate(await getSetting('edahab_ussd_template', DEFAULT_EDAHAB_USSD_TEMPLATE)),
           premierWalletNumber: await getSetting('premier_wallet_number', '0630000101'),
+          premierWalletQrImage: await getSetting('premier_wallet_qr_image', ''),
+          premierWalletQrPayload: await getSetting('premier_wallet_qr_payload', ''),
+          premierWalletQrConfigured: Boolean(
+            (await getSetting('premier_wallet_qr_image', '')).trim() ||
+              (await getSetting('premier_wallet_qr_payload', '')).trim(),
+          ),
           merchantName: await getSetting('manual_merchant_name', 'FitPlan Somalia'),
           supportPhone: await getSetting('support_phone', await getSetting('evc_number', await getSetting('manual_evc_number', '0615000101'))),
           supportWhatsappNumber: sanitizeWhatsappNumber(await getSetting('support_whatsapp_number', '')),
@@ -4769,6 +4870,8 @@ Rules:
         customer_name: string;
         device_type: string;
         referral_code: string;
+        demo_viewed?: number;
+        demo_viewed_at?: string;
         started_at: string;
         last_active_at: string;
         order_status: string | null;
@@ -4795,6 +4898,8 @@ Rules:
            vs.customer_name,
            vs.device_type,
            vs.referral_code,
+           vs.demo_viewed,
+           vs.demo_viewed_at,
            vs.started_at,
            vs.last_active_at,
            po.status AS order_status,
@@ -4817,6 +4922,7 @@ Rules:
       let rejectedPaymentCount = 0;
       let mobileVisitorsCount = 0;
       let desktopVisitorsCount = 0;
+      let demoViewersCount = 0;
       let highestStepSum = 0;
 
       const normalizedRows = allRows.map((r) => {
@@ -4825,6 +4931,7 @@ Rules:
         const completed = Number(r.completed_questions) === 1 || highestStep >= totalSteps;
         const reachedPay = Number(r.reached_payment) === 1 || completed;
         const submittedPay = Number(r.payment_submitted) === 1 || Boolean(r.order_status);
+        const demoViewed = Number(r.demo_viewed) === 1;
         const paymentStatus = r.order_status
           ? r.order_status
           : submittedPay
@@ -4834,6 +4941,7 @@ Rules:
         if (completed) completedQuestionsCount++;
         if (reachedPay) reachedPaymentCount++;
         if (submittedPay) paymentSubmittedCount++;
+        if (demoViewed) demoViewersCount++;
         if (paymentStatus === 'APPROVED') paidApprovedCount++;
         else if (paymentStatus === 'PENDING_VERIFICATION') pendingPaymentCount++;
         else if (paymentStatus === 'REJECTED') rejectedPaymentCount++;
@@ -4865,6 +4973,8 @@ Rules:
           customer_name: r.order_customer_name || r.customer_name || '',
           device_type: r.device_type || 'desktop',
           referral_code: r.referral_code || '',
+          demo_viewed: demoViewed,
+          demo_viewed_at: r.demo_viewed_at || '',
           started_at: r.started_at,
           last_active_at: r.last_active_at,
         };
@@ -4890,6 +5000,7 @@ Rules:
         .filter((v) => {
           if (filter === 'COMPLETED') return v.completed_questions;
           if (filter === 'DROPPED') return !v.completed_questions;
+          if (filter === 'DEMO_VIEWED') return v.demo_viewed;
           if (filter === 'PAID') return v.payment_status === 'APPROVED';
           if (filter === 'SUBMITTED_UNPAID') {
             return v.payment_submitted && v.payment_status !== 'APPROVED';
@@ -4921,6 +5032,7 @@ Rules:
           rejectedPaymentCount,
           mobileVisitorsCount,
           desktopVisitorsCount,
+          demoViewersCount,
           completionRatePct: totalVisitors > 0 ? Math.round((completedQuestionsCount / totalVisitors) * 100) : 0,
           paidConversionPct: totalVisitors > 0 ? Math.round((paidApprovedCount / totalVisitors) * 100) : 0,
           avgHighestStep: totalVisitors > 0 ? Number((highestStepSum / totalVisitors).toFixed(1)) : 0,
@@ -5487,7 +5599,28 @@ Rules:
     try {
       const rawEvc = sanitizeText(req.body?.receiverNumber, 24);
       const rawEdahab = sanitizeText(req.body?.edahabNumber, 24);
+      const rawEdahabUssd = req.body?.edahabUssdTemplate !== undefined
+        ? String(req.body.edahabUssdTemplate).trim().slice(0, 64)
+        : await getSetting('edahab_ussd_template', DEFAULT_EDAHAB_USSD_TEMPLATE);
+      if (rawEdahabUssd && !/^[0-9*#+$A-Za-z{}_ -]+$/.test(rawEdahabUssd)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Qaabka USSD-ga eDahab wuxuu oggol yahay oo keliya tirooyin, *, #, $, {MERCHANT}, iyo {AMOUNT}.',
+        });
+      }
+      const edahabUssdTemplate = sanitizeUssdTemplate(rawEdahabUssd);
       const rawPremier = sanitizeText(req.body?.premierWalletNumber, 24);
+      const rawPremierQrPayload = req.body?.premierWalletQrPayload !== undefined
+        ? sanitizeText(req.body.premierWalletQrPayload, 512)
+        : await getSetting('premier_wallet_qr_payload', '');
+      let premierQrImage = await getSetting('premier_wallet_qr_image', '');
+      if (req.body?.premierWalletQrImage !== undefined) {
+        const qrValidation = sanitizeQrImageValue(req.body.premierWalletQrImage);
+        if (!qrValidation.ok) {
+          return res.status(400).json({ success: false, message: qrValidation.message });
+        }
+        premierQrImage = qrValidation.value;
+      }
       const merchantName = sanitizeText(req.body?.merchantName, 60);
       const rawSupportPhone = sanitizeText(req.body?.supportPhone, 28) || rawEvc;
       const rawWhatsappInput = req.body?.supportWhatsappNumber !== undefined
@@ -5527,18 +5660,28 @@ Rules:
       await setSetting('evc_number', rawEvc);
       await setSetting('manual_evc_number', rawEvc);
       await setSetting('edahab_number', rawEdahab);
+      await setSetting('edahab_ussd_template', edahabUssdTemplate);
       await setSetting('premier_wallet_number', rawPremier);
+      await setSetting('premier_wallet_qr_image', premierQrImage);
+      await setSetting('premier_wallet_qr_payload', rawPremierQrPayload);
       await setSetting('manual_merchant_name', merchantName);
       await setSetting('support_phone', rawSupportPhone);
       await setSetting('support_whatsapp_number', nextWhatsapp);
       await setSetting('support_hours', rawSupportHours);
+
+      const resolvedQr = await resolvePremierQrDisplay(premierQrImage, rawPremierQrPayload);
 
       res.json({
         success: true,
         settings: {
           receiverNumber: rawEvc,
           edahabNumber: rawEdahab,
+          edahabUssdTemplate,
           premierWalletNumber: rawPremier,
+          premierWalletQrImage: premierQrImage,
+          premierWalletQrPayload: rawPremierQrPayload,
+          premierWalletQrPreview: resolvedQr.qrImage,
+          premierWalletQrConfigured: resolvedQr.configured,
           merchantName,
           supportPhone: rawSupportPhone,
           supportWhatsappNumber: nextWhatsapp,
@@ -6248,8 +6391,8 @@ Rules:
 
       const orders = await db.all<PaymentOrderRow>(
         pass?.order_reference_id
-          ? 'SELECT id, reference_id, plan_id, amount_usd, payment_method, customer_name, sender_phone, goal, status, rejection_reason, verified_by, referral_code, created_at, updated_at FROM payment_orders WHERE reference_id = ? OR (sender_phone = ? AND sender_phone <> \'\') ORDER BY created_at DESC LIMIT 20'
-          : 'SELECT id, reference_id, plan_id, amount_usd, payment_method, customer_name, sender_phone, goal, status, rejection_reason, verified_by, referral_code, created_at, updated_at FROM payment_orders WHERE reference_id = ? OR (sender_phone = ? AND sender_phone <> \'\') ORDER BY created_at DESC LIMIT 20',
+          ? 'SELECT id, reference_id, plan_id, amount_usd, payment_method, customer_name, customer_email, sender_phone, goal, status, rejection_reason, verified_by, referral_code, created_at, updated_at FROM payment_orders WHERE reference_id = ? OR (sender_phone = ? AND sender_phone <> \'\') ORDER BY created_at DESC LIMIT 20'
+          : 'SELECT id, reference_id, plan_id, amount_usd, payment_method, customer_name, customer_email, sender_phone, goal, status, rejection_reason, verified_by, referral_code, created_at, updated_at FROM payment_orders WHERE reference_id = ? OR (sender_phone = ? AND sender_phone <> \'\') ORDER BY created_at DESC LIMIT 20',
         [pass?.order_reference_id || cleanUpper, cleanPhone || '__NONE__'],
       );
 
@@ -6348,6 +6491,7 @@ Rules:
         customer360: {
           key: rawKey,
           customerName: primaryPass?.customer_name || orders[0]?.customer_name || 'Lama hayo',
+          email: orders[0]?.customer_email || null,
           phone: orders[0]?.sender_phone || null,
           profile,
           subscription: primaryPass

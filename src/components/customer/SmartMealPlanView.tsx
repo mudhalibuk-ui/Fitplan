@@ -8,10 +8,14 @@ import {
   CheckCircle2,
   ChefHat,
   Clock,
+  Coffee,
+  Droplets,
   Eye,
   FileDown,
   Flame,
   Lock,
+  Minus,
+  Plus,
   RefreshCw,
   Scale,
   Search,
@@ -55,9 +59,11 @@ import { SectionHeroBanner } from './SectionHeroBanner';
 import { CompoundMealBuilderModal } from './CompoundMealBuilderModal';
 import {
   getClinicalSweetenerAndOilRule,
+  getFoodsForSlotAndCategory,
   solvedCompoundToSyncedMealEntry,
   type CompoundMealSlot,
   type SolvedCompoundMeal,
+  type VerifiedFoodItem,
 } from '../../lib/clinicalCompoundMeals';
 
 interface SmartMealPlanViewProps {
@@ -89,6 +95,9 @@ interface SmartMealPlanViewProps {
   userGoal?: string;
   isPregnant?: boolean;
   isBreastfeeding?: boolean;
+  waterTargetGlasses?: number;
+  waterTargetMl?: number;
+  onUpdateWaterGlasses?: (nextGlasses: number) => void;
 }
 
 const SLOT_TITLES: Record<ReplaceableMealSlot, { so: string; en: string }> = {
@@ -140,6 +149,9 @@ export function SmartMealPlanView({
   userGoal = 'fitness',
   isPregnant = false,
   isBreastfeeding = false,
+  waterTargetGlasses = 8,
+  waterTargetMl = 2000,
+  onUpdateWaterGlasses,
 }: SmartMealPlanViewProps) {
   const so = lang === 'so';
   const activeMode: ActiveMealPlanningMode = toActiveMealPlanningMode(
@@ -149,8 +161,9 @@ export function SmartMealPlanView({
   const isMyFoodChoice = activeMode === 'my_food_choice';
   const needsInitialModeChoice = catalogState.modeSelectedByCustomer === false;
 
-  // Segmented Meal Menu Tab: QURAAC | QADO | CASHO (+ Snack if present)
-  const [selectedMenuTab, setSelectedMenuTab] = useState<ReplaceableMealSlot>(
+  // Unified single menu tab bar: QURAAC | QADO | CASHO | SNACKS | CABITAAN
+  type MenuTabId = ReplaceableMealSlot | 'drinks';
+  const [selectedMenuTab, setSelectedMenuTab] = useState<MenuTabId>(
     initialActiveMealSlot || 'breakfast',
   );
 
@@ -257,19 +270,46 @@ export function SmartMealPlanView({
     return Boolean(todayTracker[k]);
   };
 
-  // Determine available segmented menu tabs (always QURAAC | QADO | CASHO, plus SNACK when frequency >= 4)
+  // Unified 5-tab bar in the exact clean order: Quraac -> Qado -> Casho -> Snacks -> Cabitaan
   const hasSnackSlot = snapshot.daySlots.some((s) => s.slotType === 'snack');
-  const menuTabs: Array<{ id: ReplaceableMealSlot; labelSo: string; labelEn: string }> = [
-    { id: 'breakfast', labelSo: 'QURAAC', labelEn: 'BREAKFAST' },
-    { id: 'lunch', labelSo: 'QADO', labelEn: 'LUNCH' },
-    { id: 'dinner', labelSo: 'CASHO', labelEn: 'DINNER' },
-    ...(hasSnackSlot ? [{ id: 'snack' as ReplaceableMealSlot, labelSo: 'SNACK', labelEn: 'SNACK' }] : []),
+  const menuTabs: Array<{ id: MenuTabId; labelSo: string; labelEn: string }> = [
+    { id: 'breakfast', labelSo: 'Quraac', labelEn: 'Breakfast' },
+    { id: 'lunch', labelSo: 'Qado', labelEn: 'Lunch' },
+    { id: 'dinner', labelSo: 'Casho', labelEn: 'Dinner' },
+    { id: 'snack', labelSo: 'Snacks', labelEn: 'Snacks' },
+    { id: 'drinks', labelSo: 'Cabitaan', labelEn: 'Drinks' },
   ];
 
-  // Slots matching the selected Quraac / Qado / Casho tab (fallback to all if none match, e.g., 2 meals/day)
+  // Unified deduplicated drinks list for the single clean Cabitaan tab
+  const unifiedDrinks = useMemo(() => {
+    const map = new Map<string, VerifiedFoodItem>();
+    for (const s of ['breakfast', 'lunch', 'dinner'] as CompoundMealSlot[]) {
+      const list = getFoodsForSlotAndCategory(s, 'drink', {
+        goal: userGoal,
+        isPregnant,
+        includeRestricted: false,
+      });
+      for (const item of list) {
+        if (!map.has(item.id)) map.set(item.id, item);
+      }
+    }
+    const all = Array.from(map.values());
+    return {
+      regular: all.filter((d) => !d.isGainShake),
+      shakes: all.filter((d) => d.isGainShake),
+    };
+  }, [userGoal, isPregnant]);
+
+  const sweetenerRule = useMemo(
+    () => getClinicalSweetenerAndOilRule(userGoal, isBreastfeeding),
+    [userGoal, isBreastfeeding],
+  );
+
+  // Slots matching the selected Quraac / Qado / Casho / Snacks tab
   const visibleSlots = useMemo(() => {
+    if (selectedMenuTab === 'drinks') return [];
     const matching = snapshot.daySlots.filter((s) => s.slotType === selectedMenuTab);
-    return matching.length > 0 ? matching : snapshot.daySlots;
+    return matching;
   }, [snapshot.daySlots, selectedMenuTab]);
 
   // Keep detail modal synced if the underlying slot updates after a swap/compound plate
@@ -614,19 +654,22 @@ export function SmartMealPlanView({
         }
       />
 
-      {/* THREE CLEAR MEAL MENUS SEGMENTED NAVIGATION: QURAAC | QADO | CASHO */}
+      {/* UNIFIED 5-TAB MEAL & DRINKS BAR: Quraac | Qado | Casho | Snacks | Cabitaan */}
       <section aria-label={so ? 'Doorashada waqtiga cuntada' : 'Meal Menu Navigation'} className="space-y-4">
-        <div className="rounded-2xl bg-white border border-[#E4EAE6] p-1.5 shadow-[0_2px_10px_rgba(18,61,43,0.04)]">
+        <div className="rounded-2xl bg-white dark:bg-[#11221B] border border-[#E4EAE6] dark:border-[#243B31] p-1.5 shadow-[0_2px_10px_rgba(18,61,43,0.04)]">
           <div
             role="tablist"
-            aria-label={so ? 'Waqtiyada Cuntada' : 'Meal Times'}
-            className={`grid gap-1 ${hasSnackSlot ? 'grid-cols-4' : 'grid-cols-3'}`}
+            aria-label={so ? 'Quraac, Qado, Casho, Snacks, Cabitaan' : 'Breakfast, Lunch, Dinner, Snacks, Drinks'}
+            className="grid grid-cols-5 gap-1"
           >
             {menuTabs.map((tab) => {
               const active = selectedMenuTab === tab.id;
-              const tabSlot = snapshot.daySlots.find((s) => s.slotType === tab.id);
+              const isDrinksTab = tab.id === 'drinks';
+              const tabSlot = !isDrinksTab
+                ? snapshot.daySlots.find((s) => s.slotType === tab.id)
+                : undefined;
               const tabEntry = tabSlot?.items?.[0];
-              const tabEaten = isSlotEatenToday(tab.id);
+              const tabEaten = !isDrinksTab ? isSlotEatenToday(tab.id as ReplaceableMealSlot) : false;
 
               return (
                 <button
@@ -635,26 +678,34 @@ export function SmartMealPlanView({
                   type="button"
                   aria-selected={active}
                   onClick={() => setSelectedMenuTab(tab.id)}
-                  className={`min-h-[54px] px-3 py-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition text-center ${
+                  className={`min-h-[52px] px-1.5 py-2 rounded-xl flex flex-col items-center justify-center gap-0.5 transition text-center ${
                     active
-                      ? 'bg-[#123D2B] text-white shadow-xs'
-                      : 'bg-transparent text-[#3D4B44] hover:bg-[#F5F4EF]'
+                      ? 'bg-[#123D2B] dark:bg-[#16A36A] text-white shadow-xs'
+                      : 'bg-transparent text-[#3D4B44] dark:text-[#C5D6CE] hover:bg-[#F5F4EF] dark:hover:bg-[#172C24]'
                   }`}
                 >
-                  <div className="flex items-center gap-1.5 text-xs sm:text-sm font-extrabold tracking-wide">
-                    <span>{so ? tab.labelSo : tab.labelEn}</span>
+                  <div className="flex items-center justify-center gap-1 text-[11px] font-extrabold tracking-tight leading-none">
+                    <span className="truncate">{so ? tab.labelSo : tab.labelEn}</span>
                     {tabEaten && (
                       <CheckCircle2
-                        className={`w-3.5 h-3.5 ${active ? 'text-[#E8B86D]' : 'text-[#16A36A]'}`}
+                        className={`w-3 h-3 shrink-0 ${active ? 'text-[#E8B86D]' : 'text-[#16A36A]'}`}
                       />
                     )}
                   </div>
                   <span
-                    className={`text-[11px] font-mono-tabular ${
-                      active ? 'text-[#C6DCD0]' : 'text-[#5C6B63]'
+                    className={`text-[10px] font-mono-tabular leading-none mt-0.5 ${
+                      active ? 'text-[#DCF5E7]' : 'text-[#5C6B63] dark:text-[#8BA398]'
                     }`}
                   >
-                    {tabEntry ? `${tabEntry.kcalApprox} kcal` : so ? 'Dooro' : 'Select'}
+                    {isDrinksTab
+                      ? `${todayTracker.waterGlasses || 0}/${waterTargetGlasses}`
+                      : tabEntry
+                        ? `${tabEntry.kcalApprox}`
+                        : tab.id === 'snack' && !hasSnackSlot
+                          ? '—'
+                          : so
+                            ? 'Dooro'
+                            : 'Pick'}
                   </span>
                 </button>
               );
@@ -697,6 +748,167 @@ export function SmartMealPlanView({
             title={so ? 'Saxankaaga 5-ta Qaybood Waa La Kaydiyey' : 'Clinical 5-Part Plate Applied'}
             body={compoundToast}
           />
+        )}
+
+        {/* UNIFIED CABITAAN (DRINKS & WATER) TAB */}
+        {selectedMenuTab === 'drinks' && (
+          <div className="space-y-4">
+            {/* Water Target Card */}
+            <WellnessCard className="p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#E0F2FE] dark:bg-[#0E2B3D] text-[#0284C7] flex items-center justify-center shrink-0">
+                    <Droplets className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">
+                      {so ? 'Biyaha Maanta' : 'Today’s Water'}
+                    </h3>
+                    <p className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6] font-mono-tabular">
+                      {so
+                        ? `Bartilmaameedka: ${(waterTargetMl / 1000).toFixed(1)} L (${waterTargetGlasses} koob)`
+                        : `Target: ${(waterTargetMl / 1000).toFixed(1)} L (${waterTargetGlasses} cups)`}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={!onUpdateWaterGlasses}
+                    onClick={() => onUpdateWaterGlasses?.(Math.max(0, (todayTracker.waterGlasses || 0) - 1))}
+                    aria-label={so ? 'Ka jar 1 koob' : 'Remove 1 cup'}
+                    className="min-h-[40px] min-w-[40px] rounded-xl border border-[#DCE5DF] dark:border-[#243B31] bg-white dark:bg-[#172C24] text-[#123D2B] dark:text-[#ECF4EF] flex items-center justify-center disabled:opacity-40"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <div className="text-center min-w-[54px] font-mono-tabular">
+                    <div className="text-base font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">
+                      {todayTracker.waterGlasses || 0}
+                    </div>
+                    <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">
+                      {so ? 'koob' : 'cups'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!onUpdateWaterGlasses}
+                    onClick={() => onUpdateWaterGlasses?.(Math.min(20, (todayTracker.waterGlasses || 0) + 1))}
+                    aria-label={so ? 'Ku dar 1 koob' : 'Add 1 cup'}
+                    className="min-h-[40px] min-w-[40px] rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white flex items-center justify-center disabled:opacity-40"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="h-2 w-full rounded-full bg-[#E8F1F6] dark:bg-[#132936] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#0284C7] transition-all"
+                  style={{
+                    width: `${Math.min(100, Math.round(((todayTracker.waterGlasses || 0) / Math.max(1, waterTargetGlasses)) * 100))}%`,
+                  }}
+                />
+              </div>
+            </WellnessCard>
+
+            {/* Clear Single Sugar Rule */}
+            <div className="rounded-2xl bg-[#FFFBEB] dark:bg-[#2A2110] border border-[#F3DFA8] dark:border-[#4B3A18] px-4 py-3 text-xs text-[#6B4B12] dark:text-[#F6D58E] leading-relaxed">
+              <strong className="block text-[11px] uppercase tracking-wider mb-0.5">
+                {so ? 'Xeerka Sonkorta ee Cabitaanada' : 'Drink Sugar Guidance'}
+              </strong>
+              <span>{so ? sweetenerRule.drinkInstructionSo : sweetenerRule.drinkInstructionEn}</span>
+            </div>
+
+            {/* Clean Unified List of Daily Drinks */}
+            <WellnessCard className="p-4 space-y-3">
+              <div className="flex items-center gap-2">
+                <Coffee className="w-4 h-4 text-[#16A36A]" />
+                <h3 className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">
+                  {so ? 'Cabitaanada La Oggol Yahay' : 'Recommended Drinks'}
+                </h3>
+              </div>
+              <div className="divide-y divide-[#E8ECEA] dark:divide-[#243B31]">
+                {unifiedDrinks.regular.map((drink) => {
+                  const servingMl = drink.id === 'drink_biyo' ? 250 : 200;
+                  const kcal = Math.round((drink.kcalPerBase * servingMl) / 100);
+                  const prot = Number(((drink.proteinPerBase * servingMl) / 100).toFixed(1));
+                  const carb = Number(((drink.carbsPerBase * servingMl) / 100).toFixed(1));
+                  return (
+                    <div key={drink.id} className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#123D2B] dark:text-[#ECF4EF]">
+                          {so ? drink.nameSo : drink.nameEn}
+                        </div>
+                        <div className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6] mt-0.5">
+                          {drink.noteSo}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 font-mono-tabular">
+                        <div className="text-xs font-extrabold text-[#16A36A]">{kcal} kcal</div>
+                        <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">
+                          {servingMl}ml · {prot}g P · {carb}g C
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </WellnessCard>
+
+            {unifiedDrinks.shakes.length > 0 && (
+              <WellnessCard className="p-4 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Flame className="w-4 h-4 text-[#E8B86D]" />
+                  <h3 className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">
+                    {so ? 'Protein Shakes (Miisaan Kordhin)' : 'High-Protein Shakes (Weight Gain)'}
+                  </h3>
+                </div>
+                <div className="divide-y divide-[#E8ECEA] dark:divide-[#243B31]">
+                  {unifiedDrinks.shakes.map((shake) => (
+                    <div key={shake.id} className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#123D2B] dark:text-[#ECF4EF]">
+                          {so ? shake.nameSo : shake.nameEn}
+                        </div>
+                        <div className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6] mt-0.5">
+                          {shake.noteSo}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 font-mono-tabular">
+                        <div className="text-xs font-extrabold text-[#C28629] dark:text-[#F6C46D]">
+                          {Math.round(shake.kcalPerBase)} kcal
+                        </div>
+                        <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">
+                          {shake.proteinPerBase.toFixed(0)}g P
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </WellnessCard>
+            )}
+          </div>
+        )}
+
+        {/* Calm empty-state when user clicks Snacks tab on a 2–3 meal/day plan */}
+        {selectedMenuTab === 'snack' && visibleSlots.length === 0 && (
+          <WellnessCard className="p-5 text-center space-y-3">
+            <h3 className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">
+              {so ? 'Jadwalkaagu hadda ma laha Snack gaar ah' : 'Your plan currently has no separate Snack slot'}
+            </h3>
+            <p className="text-xs text-[#5C6B63] dark:text-[#98B2A6] max-w-sm mx-auto leading-relaxed">
+              {so
+                ? 'Haddii aad rabto in Snack laguu daro maalin walba, beddel waqtiyada cuntada oo ka dhig 4 waqti maalintii.'
+                : 'Switch your schedule to 4 meals per day to automatically include a measured Snack slot.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => onChangeFrequency(4)}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-xs font-extrabold"
+            >
+              {so ? 'Ku dar Snack (4 Waqti)' : 'Add Snack (4 Meals/Day)'}
+            </button>
+          </WellnessCard>
         )}
 
         {/* SELECTED MEAL MENU CARDS (Large Authentic Food Photography + Portion/Macros + Open Detail) */}

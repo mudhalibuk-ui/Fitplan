@@ -1489,6 +1489,35 @@ export function CustomerAppShell({
                 effectiveBook?.profile?.gender === 'dumar' &&
                 effectiveBook?.profile?.femaleStatus === 'breastfeeding'
               }
+              waterTargetGlasses={targets.waterTargetGlasses}
+              waterTargetMl={targets.waterTargetMl}
+              onUpdateWaterGlasses={(nextGlasses) =>
+                handleUpdateTodayTracker((prev) => ({
+                  ...prev,
+                  waterGlasses: nextGlasses,
+                  dailyCheckin: {
+                    ...(prev.dailyCheckin || {
+                      dateIso: todayDateIso,
+                      mealsChecked: Boolean(prev.breakfast || prev.lunch || prev.dinner),
+                      waterGlasses: nextGlasses,
+                      waterLogged: true,
+                      workoutStatus: prev.workout ? 'completed' : 'pending',
+                      energyLevel: null,
+                      fatigueLevel: null,
+                      sorenessLevel: null,
+                      recoveryStatus: null,
+                      sleepHours: prev.sleepHours || null,
+                      sleepQuality: null,
+                      weightKg: null,
+                      note: '',
+                      updatedAt: new Date().toISOString(),
+                    }),
+                    waterGlasses: nextGlasses,
+                    waterLogged: true,
+                    updatedAt: new Date().toISOString(),
+                  },
+                }))
+              }
             />
           )}
 

@@ -362,7 +362,10 @@
       isPaid: false,
       txCode: '',
       paymentMethod: 'evc_plus',
+      manualProvider: 'edahab',
+      premierPayMode: 'qr',
       customerPhone: '',
+      customerEmail: '',
       manualSenderPhone: '',
       manualNote: '',
       pendingOrderRef: '',
@@ -380,7 +383,10 @@
         verifyEndpoint: '/api/payments/hormuud/verify',
         merchantCode: '0615000101',
         edahabNumber: '0650000101',
+        edahabUssdTemplate: '*113*{MERCHANT}*{AMOUNT}#',
         premierWalletNumber: '0630000101',
+        premierWalletQrImage: '',
+        premierWalletQrConfigured: false,
         merchantName: 'FitPlan Somalia',
         supportPhone: '0615000101',
         supportWhatsappNumber: '',
@@ -1416,10 +1422,131 @@
       return cfg;
     }
 
+    function getGlobalDrinkDefaults() {
+      const preg = isPregnantUser();
+      const isGain = !preg && state.goal === 'gain';
+      return isGain ? ['drink_shake_mass_oats', 'drink_caano_geel', 'drink_biyo'] : ['drink_shaah', 'drink_biyo'];
+    }
+
+    function ensureGlobalDrinksState() {
+      if (!state.compoundMeals || typeof state.compoundMeals !== 'object') {
+        state.compoundMeals = { useClinicalBuilder: true };
+      }
+      const isCut = !isPregnantUser() && !isBreastfeedingUser() && (state.goal === 'loss' || state.goal === 'lean' || isFirmingSkinUser());
+      const allDrinkItems = CLINICAL_COMPOUND_DB.filter(x => x.cat === 'drink');
+      const allowedDrinkIds = allDrinkItems
+        .filter(x => getClinicalBookFoodAdvisory(x.id, 'breakfast').status !== 'not_allowed')
+        .map(x => x.id);
+
+      let list = Array.isArray(state.compoundMeals.globalDrinks) ? state.compoundMeals.globalDrinks : null;
+      if (!list || !list.length) {
+        // Migrate any existing meal-level drinks once, otherwise use clean goal defaults
+        const migrated = [];
+        ['breakfast', 'lunch', 'dinner'].forEach(s => {
+          const slotCfg = state.compoundMeals[s];
+          if (slotCfg && Array.isArray(slotCfg.drinks)) {
+            slotCfg.drinks.forEach(id => {
+              if (allowedDrinkIds.includes(id) && !migrated.includes(id)) migrated.push(id);
+            });
+          }
+        });
+        list = migrated.length ? migrated : getGlobalDrinkDefaults().filter(id => allowedDrinkIds.includes(id));
+      } else {
+        list = list.filter(id => allowedDrinkIds.includes(id));
+      }
+      if (!list.length) {
+        list = [allowedDrinkIds.includes('drink_biyo') ? 'drink_biyo' : (allowedDrinkIds[0] || 'drink_biyo')];
+      }
+      state.compoundMeals.globalDrinks = list;
+      if (!state.compoundMeals.globalSweetenerMode) {
+        const bfMode = state.compoundMeals.breakfast && state.compoundMeals.breakfast.sweetenerMode;
+        state.compoundMeals.globalSweetenerMode = bfMode || (isCut ? 'unsweetened' : 'goal_honey');
+      }
+      syncGlobalDrinksToMealSlots();
+      return {
+        drinks: state.compoundMeals.globalDrinks,
+        sweetenerMode: state.compoundMeals.globalSweetenerMode
+      };
+    }
+
+    function getDistributedSlotDrinks(slot) {
+      const globalList = (state.compoundMeals && Array.isArray(state.compoundMeals.globalDrinks) && state.compoundMeals.globalDrinks.length)
+        ? state.compoundMeals.globalDrinks
+        : getGlobalDrinkDefaults();
+      const validIds = getClinicalFoods(slot, 'drink').map(x => x.id);
+      const picked = globalList.filter(id => validIds.includes(id));
+      if (!picked.length) {
+        return [validIds.includes('drink_biyo') ? 'drink_biyo' : (validIds[0] || 'drink_biyo')];
+      }
+      // Smart meal pairing:
+      // - Breakfast prefers coffee/tea/cappuccino/juice/smoothie/shakes before plain water
+      // - Lunch prefers juice/milk/water/tea
+      // - Dinner prefers non-caffeinated drinks (water/milk/shakes) or herbal/light tea
+      if (slot === 'breakfast') {
+        const order = picked.slice().sort((a, b) => {
+          const score = (id) => {
+            if (id.startsWith('drink_shake_')) return 0;
+            if (id === 'drink_shaah' || id === 'drink_qaxwo' || id === 'drink_cappuccino') return 1;
+            if (id === 'drink_smoothie_moos' || id === 'drink_casiir_bambeelmo') return 2;
+            if (id.startsWith('drink_caano_')) return 3;
+            return 4;
+          };
+          return score(a) - score(b);
+        });
+        return order.filter(id => id !== 'drink_biyo').length ? order.filter(id => id !== 'drink_biyo') : order;
+      }
+      if (slot === 'lunch') {
+        const order = picked.slice().sort((a, b) => {
+          const score = (id) => {
+            if (id === 'drink_biyo') return 0;
+            if (id === 'drink_casiir_bambeelmo' || id === 'drink_smoothie_moos') return 1;
+            if (id.startsWith('drink_caano_')) return 2;
+            if (id === 'drink_shaah') return 3;
+            return 4;
+          };
+          return score(a) - score(b);
+        });
+        return order;
+      }
+      // dinner: avoid coffee/cappuccino late at night; prefer milk/water/shakes/light tea
+      const dinnerFriendly = picked.filter(id => id !== 'drink_qaxwo' && id !== 'drink_cappuccino');
+      const pool = dinnerFriendly.length ? dinnerFriendly : ['drink_biyo'];
+      return pool.sort((a, b) => {
+        const score = (id) => {
+          if (id === 'drink_biyo') return 0;
+          if (id.startsWith('drink_shake_')) return 1;
+          if (id.startsWith('drink_caano_')) return 2;
+          return 3;
+        };
+        return score(a) - score(b);
+      });
+    }
+
+    function syncGlobalDrinksToMealSlots() {
+      if (!state.compoundMeals || typeof state.compoundMeals !== 'object') return;
+      const gList = Array.isArray(state.compoundMeals.globalDrinks) ? state.compoundMeals.globalDrinks : [];
+      const gSweet = state.compoundMeals.globalSweetenerMode || 'unsweetened';
+      ['breakfast', 'lunch', 'dinner'].forEach(slot => {
+        if (!state.compoundMeals[slot]) return;
+        const distributed = getDistributedSlotDrinks(slot);
+        state.compoundMeals[slot].drinks = distributed;
+        state.compoundMeals[slot].drink = distributed[0] || 'drink_biyo';
+        state.compoundMeals[slot].sweetenerMode = gSweet;
+      });
+      // Keep legacy state.drinks summary array synchronized for PDF/order summaries
+      const legacy = [];
+      if (gList.includes('drink_shaah')) legacy.push('1');
+      if (gList.includes('drink_qaxwo') || gList.includes('drink_cappuccino')) legacy.push('2');
+      if (gList.includes('drink_casiir_bambeelmo') || gList.includes('drink_smoothie_moos') || gList.some(id => id.startsWith('drink_shake_'))) legacy.push('3');
+      if (gList.some(id => id.startsWith('drink_caano_'))) legacy.push('4');
+      state.drinks = legacy.length ? legacy : ['1'];
+    }
+
     function applyClinicalAutoPreset(slot) {
       if (!state.compoundMeals) state.compoundMeals = { useClinicalBuilder: true };
       delete state.compoundMeals[slot];
       ensureCompoundSlotState(slot);
+      syncGlobalDrinksToMealSlots();
     }
 
     function solveClinicalBookPlate(slot, carbId, proteinId, fatId, produceId, drinkId, includeHoney, sweetenerMode, metrics) {
@@ -1699,7 +1826,9 @@
       const carbs = cfg.carbs.length ? cfg.carbs : ['carb_canjeero_qamadi'];
       const prots = cfg.proteins.length ? cfg.proteins : ['prot_dooro'];
       const prods = cfg.produce.length ? cfg.produce : ['prod_saladh_liin'];
-      const drinks = (Array.isArray(cfg.drinks) && cfg.drinks.length) ? cfg.drinks : [cfg.drink || 'drink_biyo'];
+      ensureGlobalDrinksState();
+      const drinks = getDistributedSlotDrinks(slot);
+      const effectiveSweetener = (state.compoundMeals && state.compoundMeals.globalSweetenerMode) || cfg.sweetenerMode;
 
       const isRedMeat = (id) => id === 'prot_hilib_ari' || id === 'prot_hilib_geel' || id === 'prot_hilib_lo';
       const isRefinedCutCarb = (id) => id === 'carb_rooti_bur' || id === 'carb_canjeero_bur' || id === 'carb_muufo_bur' || (isCut && id === 'carb_baasto');
@@ -1785,7 +1914,7 @@
             paired.produceId,
             rawDrinkId,
             Boolean(cfg.includeHoney),
-            cfg.sweetenerMode,
+            effectiveSweetener,
             m
           )
         );
@@ -4849,15 +4978,10 @@
       const proteins = getClinicalFoods(slot, 'protein', true);
       const fats = getClinicalFoods(slot, 'fat', true);
       const produces = getClinicalFoods(slot, 'produce', true);
-      const allDrinks = getClinicalFoods(slot, 'drink', true);
-      const regularDrinks = allDrinks.filter(d => !d.isGainShake);
-      const gainShakes = allDrinks.filter(d => d.isGainShake);
-      const selectedDrinks = cfg.drinks.map(id => getClinicalFoodById(id)).filter(Boolean);
-      const hasSweetDrinkSelected = selectedDrinks.some(d => d.acceptsSweet);
-      const allSelectedAreGainShakes = selectedDrinks.length > 0 && selectedDrinks.every(d => d.isGainShake);
 
-      // Collect medical health advisories for selected limited foods + any blocked items in this meal slot
-      const selectedIds = [...cfg.carbs, ...cfg.proteins, ...cfg.produce, ...cfg.drinks];
+      // Collect medical health advisories for selected limited foods + any blocked FOOD items in this meal slot
+      // (Drinks are selected in one dedicated unified step later so users aren't asked repeatedly.)
+      const selectedIds = [...cfg.carbs, ...cfg.proteins, ...cfg.produce];
       const selectedLimitedAdvisories = [];
       const seenLim = new Set();
       selectedIds.forEach(id => {
@@ -4872,21 +4996,21 @@
 
       const slotBlockedAdvisories = [];
       const seenBlockedGroups = new Set();
-      [...carbs, ...proteins, ...produces, ...allDrinks].forEach(item => {
+      [...carbs, ...proteins, ...produces].forEach(item => {
         const adv = getClinicalBookFoodAdvisory(item.id, slot);
         if (adv.status === 'not_allowed') {
-          const grpKey = item.isLiver ? 'liver_preg' : (item.isGainShake ? 'shakes_cut' : (slot === 'dinner' ? 'heavy_dinner' : item.id));
+          const grpKey = item.isLiver ? 'liver_preg' : (slot === 'dinner' ? 'heavy_dinner' : item.id);
           if (!seenBlockedGroups.has(grpKey)) {
             seenBlockedGroups.add(grpKey);
             const label = item.isLiver
               ? 'Beer (Geel, Ari, Lo’)'
-              : (item.isGainShake ? 'Protein Shakes (Miisaan Kordhin)' : (grpKey === 'heavy_dinner' ? 'Bariis, Baasto & Muufo (Habeenkii)' : item.nameSo));
+              : (grpKey === 'heavy_dinner' ? 'Bariis, Baasto & Muufo (Habeenkii)' : item.nameSo);
             slotBlockedAdvisories.push({ label, adv });
           }
         }
       });
 
-      const totalFavoritesCount = cfg.carbs.length + cfg.proteins.length + cfg.produce.length + cfg.drinks.length;
+      const totalFavoritesCount = cfg.carbs.length + cfg.proteins.length + cfg.produce.length;
 
       const pairedPreview = pairSomaliBookPlate(slot, cfg.carbs[0], cfg.proteins[0], cfg.produce[0]);
       const preview = solveClinicalBookPlate(
@@ -4895,9 +5019,9 @@
         pairedPreview.protId,
         cfg.fat,
         pairedPreview.produceId,
-        cfg.drinks[0] || cfg.drink,
+        'drink_biyo',
         Boolean(cfg.includeHoney),
-        cfg.sweetenerMode,
+        'unsweetened',
         m
       );
       const ps = preview.catalogStats;
@@ -4986,7 +5110,7 @@
             </button>
           </div>
           <div class="text-[11px] text-amberBrand font-bold tabular-nums">
-            Liiskaaga waqtigan: ${totalFavoritesCount} cunto (Carbs ${cfg.carbs.length} · Protein ${cfg.proteins.length} · Dhinac ${cfg.produce.length} · Cabitaan ${cfg.drinks.length})
+            Liiskaaga waqtigan: ${totalFavoritesCount} cunto (Carbs ${cfg.carbs.length} · Protein ${cfg.proteins.length} · Dhinac ${cfg.produce.length})
           </div>
         </div>
 
@@ -5059,87 +5183,14 @@
                 it.unit === 'piece' ? `${it.kcal} kcal / xabbo` : `${it.kcal} kcal / 100g`
               )).join('')}
             </div>
-            ${!allSelectedAreGainShakes ? `
-              <button type="button" data-cmp-slot="${escapeAttr(slot)}"
-                class="cmp-honey-toggle w-full min-h-[44px] px-3.5 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition ${cfg.includeHoney ? 'bg-amberBrand/20 border-amberBrand text-offWhite' : 'bg-navyLight border-offWhite/15 text-offWhite/75'}">
-                <span>
-                  <span class="block text-xs font-bold">Ku dar Malab Dabiici ah (Ku qas shaaha ama oats/canjeerada)</span>
-                  <span class="block text-[10px] text-offWhite/65 tabular-nums">${escapeHtmlText(rule.honeyLbl)} · +${rule.honeyKcal} kcal (beddelka sonkorta cad)</span>
-                </span>
-                <span class="w-5 h-5 rounded border-2 flex items-center justify-center font-extrabold text-[10px] shrink-0 ${cfg.includeHoney ? 'bg-amberBrand border-amberBrand text-navy' : 'border-offWhite/35 text-transparent'}">✓</span>
-              </button>
-            ` : ''}
-          </div>
-
-          <!-- 5. CABITAAN + SUGAR RULE + MASS-GAIN SHAKES -->
-          <div class="p-3.5 rounded-2xl bg-navy border border-offWhite/15 space-y-2.5">
-            <div class="flex flex-wrap items-center justify-between gap-1 text-xs font-extrabold">
-              <span class="text-emeraldBrand">5. Cabitaan &amp; Xadka Sonkorta</span>
-              <span class="text-amberBrand text-[11px] tabular-nums">La doortay: ${cfg.drinks.length} (Dooro inta aad rabto)</span>
-            </div>
-            <div class="grid grid-cols-2 gap-2">
-              ${regularDrinks.map(it => renderMultiCard(
-                'drinks',
-                it,
-                cfg.drinks.includes(it.id),
-                escapeHtmlText(it.note)
-              )).join('')}
-            </div>
-
-            ${hasSweetDrinkSelected ? `
-              <div class="p-3 rounded-xl bg-navyLight border border-amberBrand/35 space-y-2">
-                <div class="text-[11px] font-bold text-amberBrand">Xadka Sonkorta ee Cabitaanka (Shaah / Qaxwo):</div>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                  <button type="button" data-cmp-slot="${escapeAttr(slot)}" data-cmp-field="sweetenerMode" data-cmp-val="unsweetened"
-                    class="cmp-single-btn min-h-[40px] px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition ${(cfg.sweetenerMode === 'unsweetened' || (isCut && cfg.sweetenerMode !== 'goal_honey')) ? 'bg-emeraldBrand text-navy border-emeraldBrand' : 'bg-navy border-offWhite/20 text-offWhite/80'}">
-                    Sonkor la’aan (0g)
-                  </button>
-                  <button type="button" data-cmp-slot="${escapeAttr(slot)}" data-cmp-field="sweetenerMode" data-cmp-val="goal_honey"
-                    class="cmp-single-btn min-h-[40px] px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition ${cfg.sweetenerMode === 'goal_honey' ? 'bg-amberBrand text-navy border-amberBrand' : 'bg-navy border-offWhite/20 text-offWhite/80'}">
-                    Malab (${rule.honeyG}g)
-                  </button>
-                  <button type="button" ${rule.sugarTsp === 0 ? 'disabled' : ''} data-cmp-slot="${escapeAttr(slot)}" data-cmp-field="sweetenerMode" data-cmp-val="goal_sugar"
-                    class="cmp-single-btn min-h-[40px] px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition disabled:opacity-40 ${cfg.sweetenerMode === 'goal_sugar' && rule.sugarTsp > 0 ? 'bg-amberBrand text-navy border-amberBrand' : 'bg-navy border-offWhite/20 text-offWhite/80'}">
-                    ${rule.sugarTsp === 0 ? 'Sonkor: 0g (Dhimis)' : `Sonkor (${rule.sugarTsp} qaaddo yar)`}
-                  </button>
-                </div>
-                <div class="text-[11px] text-offWhite/75 leading-relaxed">${escapeHtmlText(rule.drinkRuleSo)}</div>
-              </div>
-            ` : ''}
-
-            ${gainShakes.length > 0 ? `
-              <div class="pt-2 border-t border-offWhite/10 space-y-2">
-                <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] font-extrabold">
-                  <span class="text-amberBrand">Cabitaanno Borotiin Badan — Protein Shakes (Miisaan Kordhin)</span>
-                  ${isGain ? '<span class="text-emeraldBrand">Lagugula talinayaa</span>' : (isCut ? '<span class="text-red-300">Looma oggola miisaan dhimis</span>' : '')}
-                </div>
-                <div class="space-y-1.5">
-                  ${gainShakes.map(sh => {
-                    const adv = getClinicalBookFoodAdvisory(sh.id, slot);
-                    const active = cfg.drinks.includes(sh.id);
-                    if (adv.status === 'not_allowed') {
-                      return `
-                        <button type="button" disabled aria-disabled="true" data-cmp-blocked="true" data-cmp-id="${escapeAttr(sh.id)}"
-                          class="w-full min-h-[48px] p-2.5 rounded-xl border-2 border-red-400/35 bg-red-950/20 text-offWhite/55 text-left cursor-not-allowed">
-                          <div class="text-xs font-bold leading-snug line-through decoration-red-400/70">${escapeHtmlText(sh.nameSo)}</div>
-                          <div class="text-[10px] font-extrabold text-red-300 mt-0.5">${escapeHtmlText(adv.badgeSo)} · ${escapeHtmlText(sh.note)}</div>
-                        </button>
-                      `;
-                    }
-                    return `
-                      <button type="button" data-cmp-slot="${escapeAttr(slot)}" data-cmp-cat="drinks" data-cmp-id="${escapeAttr(sh.id)}"
-                        class="cmp-multi-btn w-full min-h-[48px] p-2.5 rounded-xl border-2 text-left transition ${active ? 'bg-emeraldBrand/15 border-emeraldBrand text-offWhite' : 'bg-navyLight border-amberBrand/30 text-offWhite/90 hover:border-emeraldBrand'}">
-                        <div class="flex items-start justify-between gap-2">
-                          <div class="text-xs font-bold leading-snug">${escapeHtmlText(sh.nameSo)}</div>
-                          ${active ? '<span class="text-emeraldBrand text-[11px] font-extrabold shrink-0">✓</span>' : ''}
-                        </div>
-                        <div class="text-[10px] text-emeraldBrand mt-0.5 tabular-nums">${escapeHtmlText(sh.note)}</div>
-                      </button>
-                    `;
-                  }).join('')}
-                </div>
-              </div>
-            ` : ''}
+            <button type="button" data-cmp-slot="${escapeAttr(slot)}"
+              class="cmp-honey-toggle w-full min-h-[44px] px-3.5 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition ${cfg.includeHoney ? 'bg-amberBrand/20 border-amberBrand text-offWhite' : 'bg-navyLight border-offWhite/15 text-offWhite/75'}">
+              <span>
+                <span class="block text-xs font-bold">Ku dar Malab Dabiici ah (Ku dar oats/canjeerada)</span>
+                <span class="block text-[10px] text-offWhite/65 tabular-nums">${escapeHtmlText(rule.honeyLbl)} · +${rule.honeyKcal} kcal (beddelka sonkorta cad)</span>
+              </span>
+              <span class="w-5 h-5 rounded border-2 flex items-center justify-center font-extrabold text-[10px] shrink-0 ${cfg.includeHoney ? 'bg-amberBrand border-amberBrand text-navy' : 'border-offWhite/35 text-transparent'}">✓</span>
+            </button>
           </div>
 
           ${healthAdvisoryBlock}
@@ -5334,32 +5385,115 @@
           </div>
         ` : ''}
 
-        <div class="mb-5">
-          <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
-            1. Cabitaannada Aad Isticmaasho (Biyo waa lama huraan!)
+        ${(() => {
+          const gDrinksState = ensureGlobalDrinksState();
+          const gDrinks = gDrinksState.drinks;
+          const gSweet = gDrinksState.sweetenerMode;
+          const rule = getClinicalSweetOilRule();
+          const isGain = !isPregnantUser() && state.goal === 'gain';
+          const isCut = !isPregnantUser() && !isBreastfeedingUser() && (state.goal === 'loss' || state.goal === 'lean' || isFirmingSkinUser());
+          const allClinicalDrinks = CLINICAL_COMPOUND_DB.filter(x => x.cat === 'drink');
+          const regularDrinks = allClinicalDrinks.filter(d => !d.isGainShake);
+          const gainShakes = allClinicalDrinks.filter(d => d.isGainShake);
+          const hasSweetDrink = gDrinks.some(id => {
+            const d = getClinicalFoodById(id);
+            return d && d.acceptsSweet;
+          });
+          return `
+        <div class="mb-5 p-4 rounded-2xl bg-navy border border-offWhite/15 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand">
+                1. Cabitaannada Aad Jeceshahay (Hal Meel Kaliya)
+              </div>
+              <div class="text-[11px] text-offWhite/70 mt-0.5">
+                Dooro cabitaannada aad rabto — FitPlan ayaa si otomaatig ah ugu kala qeybinaya Quraacda, Qadada iyo Cashada!
+              </div>
+            </div>
+            <span class="px-2.5 py-0.5 rounded-full bg-emeraldBrand/15 text-emeraldBrand font-extrabold text-[11px] tabular-nums">
+              ${gDrinks.length} La Doortay
+            </span>
           </div>
+
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            ${mealDatabase.drinks.map((item, idx) => {
-              const isChecked = state.drinks.includes(item.id);
+            ${regularDrinks.map(item => {
+              const isChecked = gDrinks.includes(item.id);
               const cardStyle = isChecked
                 ? 'bg-emeraldBrand/15 border-emeraldBrand text-offWhite'
-                : 'bg-navy border-offWhite/15 text-offWhite/90 hover:border-emeraldBrand/60';
+                : 'bg-navyLight border-offWhite/15 text-offWhite/90 hover:border-emeraldBrand/60';
               const checkStyle = isChecked
                 ? 'bg-emeraldBrand border-emeraldBrand text-navy'
                 : 'bg-transparent border-offWhite/35 text-transparent';
               return `
-                <button type="button" data-meal="drinks" data-id="${escapeAttr(item.id)}"
-                  class="multi-meal-btn text-left p-3 rounded-xl border-2 transition flex items-start gap-2.5 ${cardStyle}">
+                <button type="button" data-global-drink-id="${escapeAttr(item.id)}"
+                  class="global-drink-btn text-left p-3 rounded-xl border-2 transition flex items-start gap-2.5 ${cardStyle}">
                   <span class="w-5 h-5 rounded border-2 flex items-center justify-center font-extrabold text-[10px] shrink-0 mt-0.5 ${checkStyle}">✓</span>
-                  <span class="block">
-                    <span class="block font-bold text-xs">${idx + 1}. ${item.title}</span>
-                    <span class="block text-[10px] text-offWhite/60 mt-0.5">${item.desc}</span>
+                  <span class="block min-w-0">
+                    <span class="block font-bold text-xs leading-snug">${escapeHtmlText(item.nameSo)}</span>
+                    <span class="block text-[10px] text-offWhite/60 mt-0.5">${escapeHtmlText(item.note)}</span>
                   </span>
                 </button>
               `;
             }).join('')}
           </div>
+
+          ${hasSweetDrink ? `
+            <div class="p-3 rounded-xl bg-navyLight border border-amberBrand/35 space-y-2">
+              <div class="text-[11px] font-bold text-amberBrand">Xadka Sonkorta ee Shaaha &amp; Qaxwada:</div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                <button type="button" data-global-sweet="unsweetened"
+                  class="global-sweet-btn min-h-[40px] px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition ${(gSweet === 'unsweetened' || (isCut && gSweet !== 'goal_honey')) ? 'bg-emeraldBrand text-navy border-emeraldBrand' : 'bg-navy border-offWhite/20 text-offWhite/80'}">
+                  Sonkor la’aan (0g)
+                </button>
+                <button type="button" data-global-sweet="goal_honey"
+                  class="global-sweet-btn min-h-[40px] px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition ${gSweet === 'goal_honey' ? 'bg-amberBrand text-navy border-amberBrand' : 'bg-navy border-offWhite/20 text-offWhite/80'}">
+                  Malab (${rule.honeyG}g)
+                </button>
+                <button type="button" ${rule.sugarTsp === 0 ? 'disabled' : ''} data-global-sweet="goal_sugar"
+                  class="global-sweet-btn min-h-[40px] px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition disabled:opacity-40 ${gSweet === 'goal_sugar' && rule.sugarTsp > 0 ? 'bg-amberBrand text-navy border-amberBrand' : 'bg-navy border-offWhite/20 text-offWhite/80'}">
+                  ${rule.sugarTsp === 0 ? 'Sonkor: 0g (Dhimis)' : `Sonkor (${rule.sugarTsp} qaaddo yar)`}
+                </button>
+              </div>
+              <div class="text-[11px] text-offWhite/75 leading-relaxed">${escapeHtmlText(rule.drinkRuleSo)}</div>
+            </div>
+          ` : ''}
+
+          ${gainShakes.length > 0 ? `
+            <div class="pt-2 border-t border-offWhite/10 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] font-extrabold">
+                <span class="text-amberBrand">Protein Shakes (Miisaan Kordhin)</span>
+                ${isGain ? '<span class="text-emeraldBrand">Lagugula talinayaa</span>' : (isCut ? '<span class="text-red-300">Looma oggola miisaan dhimis</span>' : '')}
+              </div>
+              <div class="space-y-1.5">
+                ${gainShakes.map(sh => {
+                  const adv = getClinicalBookFoodAdvisory(sh.id, 'breakfast');
+                  const active = gDrinks.includes(sh.id);
+                  if (adv.status === 'not_allowed') {
+                    return `
+                      <button type="button" disabled aria-disabled="true"
+                        class="w-full min-h-[48px] p-2.5 rounded-xl border-2 border-red-400/35 bg-red-950/20 text-offWhite/55 text-left cursor-not-allowed">
+                        <div class="text-xs font-bold leading-snug line-through decoration-red-400/70">${escapeHtmlText(sh.nameSo)}</div>
+                        <div class="text-[10px] font-extrabold text-red-300 mt-0.5">${escapeHtmlText(adv.badgeSo)} · ${escapeHtmlText(sh.note)}</div>
+                      </button>
+                    `;
+                  }
+                  return `
+                    <button type="button" data-global-drink-id="${escapeAttr(sh.id)}"
+                      class="global-drink-btn w-full min-h-[48px] p-2.5 rounded-xl border-2 text-left transition flex items-start gap-2.5 ${active ? 'bg-emeraldBrand/15 border-emeraldBrand text-offWhite' : 'bg-navyLight border-amberBrand/30 text-offWhite/90 hover:border-emeraldBrand'}">
+                      <span class="w-5 h-5 rounded border-2 flex items-center justify-center font-extrabold text-[10px] shrink-0 mt-0.5 ${active ? 'bg-emeraldBrand border-emeraldBrand text-navy' : 'border-offWhite/35 text-transparent'}">✓</span>
+                      <span class="block min-w-0">
+                        <span class="block text-xs font-bold leading-snug">${escapeHtmlText(sh.nameSo)}</span>
+                        <span class="block text-[10px] text-emeraldBrand mt-0.5 tabular-nums">${escapeHtmlText(sh.note)}</span>
+                      </span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
         </div>
+          `;
+        })()}
 
         <div class="mb-5 pt-4 border-t border-offWhite/15">
           <div class="text-xs font-extrabold uppercase tracking-wider text-amberBrand mb-2">
@@ -8798,42 +8932,220 @@
                   </button>
                 </div>
               </div>
-            ` : state.paymentMethod === 'manual' ? `
-              <div class="bg-navy border border-amberBrand/45 rounded-xl p-4 mb-3.5 text-xs space-y-3">
-                <div class="p-2.5 rounded-lg bg-amberBrand/10 border border-amberBrand/35 space-y-1 text-[11px]">
-                  <div>• <strong class="text-amberBrand">Loogu talagalay eDahab &amp; Premier Wallet:</strong> Haddii aadan isticmaalin Hormuud EVC Plus ama shirkadaha la bahwadaaga.</div>
-                  <div>• <strong class="text-emeraldBrand">Magaca Ku Soo Baxaya:</strong> <strong class="text-offWhite">${escapeHtmlText(state.hormuudConfig.merchantName || 'FitPlan Somalia')}</strong> · Furitaanku waa 1–5 daqiiqo.</div>
-                </div>
-                <div class="text-[11px] font-bold text-amberBrand mb-1">1. U dir $${activePlan.priceUsd}.00 mid ka mid ah lambaradan (eDahab ama Premier Wallet):</div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div class="p-3 rounded-lg bg-navyLight border border-offWhite/15 flex items-center justify-between gap-2">
-                    <div>
-                      <div class="text-[11px] text-offWhite/75 font-bold">Somtel eDahab</div>
-                      <div class="font-mono font-extrabold text-emeraldBrand text-sm mt-0.5">${escapeAttr(state.hormuudConfig.edahabNumber || '0650000101')}</div>
-                    </div>
-                    <button type="button" class="btnCopyProvider min-h-[36px] px-3 py-1.5 rounded-lg bg-emeraldBrand/20 text-emeraldBrand font-bold text-[11px] hover:bg-emeraldBrand hover:text-navy transition shrink-0" data-copy-num="${escapeAttr(state.hormuudConfig.edahabNumber || '0650000101')}">Koobiyee</button>
-                  </div>
-                  <div class="p-3 rounded-lg bg-navyLight border border-offWhite/15 flex items-center justify-between gap-2">
-                    <div>
-                      <div class="text-[11px] text-offWhite/75 font-bold">Premier Wallet</div>
-                      <div class="font-mono font-extrabold text-emeraldBrand text-sm mt-0.5">${escapeAttr(state.hormuudConfig.premierWalletNumber || '0630000101')}</div>
-                    </div>
-                    <button type="button" class="btnCopyProvider min-h-[36px] px-3 py-1.5 rounded-lg bg-emeraldBrand/20 text-emeraldBrand font-bold text-[11px] hover:bg-emeraldBrand hover:text-navy transition shrink-0" data-copy-num="${escapeAttr(state.hormuudConfig.premierWalletNumber || '0630000101')}">Koobiyee</button>
-                  </div>
-                </div>
-                <div id="evcCopyNotice" class="hidden text-[11px] font-bold text-emeraldBrand"></div>
+            ` : state.paymentMethod === 'manual' ? (() => {
+              const selProvider = state.manualProvider === 'premier' ? 'premier' : 'edahab';
+              const merchantNameSafe = escapeHtmlText(state.hormuudConfig.merchantName || 'FitPlan Somalia');
+              const edahabNum = String(state.hormuudConfig.edahabNumber || '0650000101').trim();
+              const edahabTpl = String(state.hormuudConfig.edahabUssdTemplate || '*113*{MERCHANT}*{AMOUNT}#').trim();
+              const edahabUssdCode = edahabTpl
+                .replace(/\{MERCHANT\}/gi, edahabNum)
+                .replace(/\{AMOUNT\}/gi, String(activePlan.priceUsd));
+              const edahabTelHref = 'tel:' + edahabUssdCode.replace(/[^0-9*#+]/g, '').replace(/#/g, '%23');
+              const premierNum = String(state.hormuudConfig.premierWalletNumber || '0630000101').trim();
+              const rawQrUrl = String(state.hormuudConfig.premierWalletQrImage || '').trim();
+              const isSafeQrUrl =
+                /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(rawQrUrl) ||
+                /^https:\/\//.test(rawQrUrl) ||
+                (rawQrUrl.startsWith('/assets/') && !rawQrUrl.includes('..'));
+              const premierQrAvailable = Boolean(state.hormuudConfig.premierWalletQrConfigured && isSafeQrUrl);
+              const activePremierMode = state.premierPayMode === 'number' ? 'number' : (premierQrAvailable ? 'qr' : 'number');
 
-                <div class="space-y-2">
-                  <label for="manualSenderPhoneInput" class="block text-[11px] font-bold text-amberBrand">
-                    2. Geli Lambarka eDahab / Premier Wallet Ee Aad Lacagta Ka Soo Dirtay:
+              return `
+              <div class="space-y-3.5 mb-3.5 text-xs">
+                <!-- Provider Selector Tabs -->
+                <div class="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-navy border border-offWhite/12">
+                  <button type="button" data-manual-provider="edahab"
+                    class="manual-provider-btn min-h-[50px] px-3 py-2 rounded-xl border text-left transition flex items-center gap-2.5 ${selProvider === 'edahab'
+                      ? 'bg-gradient-to-br from-amber-500/25 to-amber-600/10 border-amber-400/70 text-offWhite shadow-md'
+                      : 'bg-transparent border-transparent text-offWhite/65 hover:bg-navyLight/60 hover:text-offWhite'}">
+                    <span class="w-8 h-8 rounded-lg ${selProvider === 'edahab' ? 'bg-amber-400 text-navy' : 'bg-navyLight text-amber-300'} font-black text-xs flex items-center justify-center shrink-0">eD</span>
+                    <div class="min-w-0">
+                      <div class="font-extrabold text-xs leading-tight truncate">eDahab</div>
+                      <div class="text-[10px] opacity-75 truncate">Merchant &amp; USSD</div>
+                    </div>
+                  </button>
+                  <button type="button" data-manual-provider="premier"
+                    class="manual-provider-btn min-h-[50px] px-3 py-2 rounded-xl border text-left transition flex items-center gap-2.5 ${selProvider === 'premier'
+                      ? 'bg-gradient-to-br from-sky-500/25 to-sky-600/10 border-sky-400/70 text-offWhite shadow-md'
+                      : 'bg-transparent border-transparent text-offWhite/65 hover:bg-navyLight/60 hover:text-offWhite'}">
+                    <span class="w-8 h-8 rounded-lg ${selProvider === 'premier' ? 'bg-sky-400 text-navy' : 'bg-navyLight text-sky-300'} font-black text-xs flex items-center justify-center shrink-0">PW</span>
+                    <div class="min-w-0">
+                      <div class="font-extrabold text-xs leading-tight truncate">Premier Wallet</div>
+                      <div class="text-[10px] opacity-75 truncate">QR Code &amp; Number</div>
+                    </div>
+                  </button>
+                </div>
+
+                <!-- Branded Payment Card -->
+                ${selProvider === 'edahab' ? `
+                <div class="rounded-2xl border border-amber-400/45 bg-gradient-to-br from-[#1C2431] via-[#15202E] to-[#2B2110] p-4 sm:p-5 shadow-xl space-y-3.5">
+                  <div class="flex items-start justify-between gap-3">
+                    <div>
+                      <div class="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                        <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+                        Somtel eDahab • Merchant
+                      </div>
+                      <div class="text-sm sm:text-base font-extrabold text-offWhite mt-0.5">${merchantNameSafe}</div>
+                    </div>
+                    <div class="text-right shrink-0">
+                      <div class="text-[10px] text-offWhite/60 font-semibold">Lacagta</div>
+                      <div class="text-xl sm:text-2xl font-black text-amber-300 tabular-nums leading-none mt-0.5">$${activePlan.priceUsd}.00</div>
+                    </div>
+                  </div>
+
+                  <!-- Merchant Number Box -->
+                  <div class="rounded-xl bg-navy/75 border border-offWhite/12 px-3.5 py-3 flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                      <div class="text-[10px] uppercase tracking-wider text-offWhite/55 font-bold">Merchant Number</div>
+                      <div class="font-mono font-black text-offWhite text-lg sm:text-xl tracking-wider mt-0.5 break-all">${escapeHtmlText(edahabNum)}</div>
+                    </div>
+                    <button type="button" class="btnCopyProvider min-h-[38px] px-3.5 py-2 rounded-lg bg-amber-400/20 hover:bg-amber-400 text-amber-200 hover:text-navy border border-amber-400/40 font-extrabold text-[11px] transition shrink-0"
+                      data-copy-num="${escapeAttr(edahabNum)}" data-copy-label="eDahab Merchant">
+                      Koobiyee
+                    </button>
+                  </div>
+
+                  <!-- USSD Direct Dial Box -->
+                  <div class="rounded-xl bg-amber-500/12 border border-amber-400/40 p-3.5 space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[10px] uppercase tracking-wider font-extrabold text-amber-300">Tilmaanta Wicitaanka (USSD)</span>
+                      <span class="text-[10px] font-bold text-emeraldBrand">Toos u garaac</span>
+                    </div>
+                    <div class="font-mono font-black text-center text-base sm:text-xl text-amber-200 bg-navy/85 rounded-xl py-2.5 px-3 border border-amber-400/25 tracking-wide break-all">
+                      ${escapeHtmlText(edahabUssdCode)}
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                      <a href="${escapeAttr(edahabTelHref)}"
+                        class="min-h-[42px] px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy font-extrabold text-xs flex items-center justify-center gap-1.5 transition shadow">
+                        📞 Garaac Hadda
+                      </a>
+                      <button type="button" class="btnCopyProvider min-h-[42px] px-3 py-2 rounded-xl bg-navy/90 hover:bg-navyLight border border-amber-400/45 text-amber-200 font-extrabold text-xs transition"
+                        data-copy-num="${escapeAttr(edahabUssdCode)}" data-copy-label="Koodhka USSD">
+                        Koobiyee Koodhka
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-3 gap-2 pt-1 text-[10px] text-offWhite/75 leading-snug">
+                    <div class="bg-navy/50 rounded-lg p-2 border border-offWhite/8">
+                      <span class="text-amber-300 font-black">1.</span> Garaac koodhka sare
+                    </div>
+                    <div class="bg-navy/50 rounded-lg p-2 border border-offWhite/8">
+                      <span class="text-amber-300 font-black">2.</span> Xaqiiji <strong class="text-offWhite">${merchantNameSafe}</strong>
+                    </div>
+                    <div class="bg-navy/50 rounded-lg p-2 border border-offWhite/8">
+                      <span class="text-amber-300 font-black">3.</span> Geli lambarkaaga hoose
+                    </div>
+                  </div>
+                </div>
+                ` : `
+                <div class="rounded-2xl border border-sky-400/45 bg-gradient-to-br from-[#0E2438] via-[#122031] to-[#0B2D36] p-4 sm:p-5 shadow-xl space-y-3.5">
+                  <div class="flex items-start justify-between gap-3">
+                    <div>
+                      <div class="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
+                        <span class="w-2 h-2 rounded-full bg-sky-400"></span>
+                        Premier Wallet • Merchant
+                      </div>
+                      <div class="text-sm sm:text-base font-extrabold text-offWhite mt-0.5">${merchantNameSafe}</div>
+                    </div>
+                    <div class="text-right shrink-0">
+                      <div class="text-[10px] text-offWhite/60 font-semibold">Lacagta</div>
+                      <div class="text-xl sm:text-2xl font-black text-sky-300 tabular-nums leading-none mt-0.5">$${activePlan.priceUsd}.00</div>
+                    </div>
+                  </div>
+
+                  <!-- QR vs Merchant Number toggle -->
+                  <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-navy/80 border border-offWhite/12">
+                    <button type="button" data-premier-mode="qr"
+                      class="premier-mode-btn min-h-[38px] rounded-lg font-extrabold text-[11px] transition ${activePremierMode === 'qr' ? 'bg-sky-400 text-navy shadow' : 'text-offWhite/70 hover:text-offWhite'}">
+                      QR Code Scan
+                    </button>
+                    <button type="button" data-premier-mode="number"
+                      class="premier-mode-btn min-h-[38px] rounded-lg font-extrabold text-[11px] transition ${activePremierMode === 'number' ? 'bg-sky-400 text-navy shadow' : 'text-offWhite/70 hover:text-offWhite'}">
+                      Merchant Number
+                    </button>
+                  </div>
+
+                  ${activePremierMode === 'qr' ? (
+                    premierQrAvailable ? `
+                    <div class="flex flex-col items-center text-center space-y-2.5 py-1">
+                      <div class="bg-white rounded-2xl p-3 shadow-lg border-2 border-sky-200/80 w-[210px] max-w-full aspect-square flex items-center justify-center">
+                        <img src="${escapeAttr(rawQrUrl)}" alt="Premier Wallet Merchant QR Code" class="w-full h-full object-contain rounded-lg" />
+                      </div>
+                      <div class="text-[11px] text-offWhite/85 leading-relaxed">
+                        Ku fur app-ka <strong>Premier Wallet</strong> → Scan QR → Xaqiiji <strong class="text-sky-300">${merchantNameSafe}</strong> oo bixi <strong>$${activePlan.priceUsd}.00</strong>.
+                      </div>
+                      <div class="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                        <a href="${escapeAttr(rawQrUrl)}" download="Premier-Wallet-FitPlan-QR.png"
+                          class="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-sky-400/20 hover:bg-sky-400 text-sky-200 hover:text-navy border border-sky-400/40 font-extrabold text-[11px] inline-flex items-center transition">
+                          ↓ Kaydi Sawirka QR
+                        </a>
+                        <button type="button" class="btnCopyProvider min-h-[36px] px-3.5 py-1.5 rounded-lg bg-navy/90 hover:bg-navyLight border border-offWhite/20 text-offWhite/90 font-bold text-[11px] transition"
+                          data-copy-num="${escapeAttr(premierNum)}" data-copy-label="Premier Merchant">
+                          Koobiyee Lambarka
+                        </button>
+                      </div>
+                    </div>
+                    ` : `
+                    <div class="rounded-xl bg-navy/70 border border-sky-400/30 p-4 text-center space-y-2.5">
+                      <div class="text-xs font-extrabold text-sky-300">QR Code weli lama soo gelin</div>
+                      <p class="text-[11px] text-offWhite/75 leading-relaxed">
+                        Fadlan ku bixi <strong>Merchant Number</strong> hoose inta maamulku ka soo gelinayo sawirka QR-ka Premier Wallet.
+                      </p>
+                      <button type="button" data-premier-mode="number"
+                        class="premier-mode-btn min-h-[38px] px-4 py-2 rounded-lg bg-sky-400 text-navy font-extrabold text-xs transition hover:bg-sky-300">
+                        Isticmaal Merchant Number →
+                      </button>
+                    </div>
+                    `
+                  ) : `
+                  <div class="space-y-3">
+                    <div class="rounded-xl bg-navy/75 border border-offWhite/12 px-3.5 py-3 flex items-center justify-between gap-3">
+                      <div class="min-w-0">
+                        <div class="text-[10px] uppercase tracking-wider text-offWhite/55 font-bold">Premier Merchant Number</div>
+                        <div class="font-mono font-black text-offWhite text-lg sm:text-xl tracking-wider mt-0.5 break-all">${escapeHtmlText(premierNum)}</div>
+                      </div>
+                      <button type="button" class="btnCopyProvider min-h-[38px] px-3.5 py-2 rounded-lg bg-sky-400/20 hover:bg-sky-400 text-sky-200 hover:text-navy border border-sky-400/40 font-extrabold text-[11px] transition shrink-0"
+                        data-copy-num="${escapeAttr(premierNum)}" data-copy-label="Premier Merchant">
+                        Koobiyee
+                      </button>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2 text-[10px] text-offWhite/75 leading-snug">
+                      <div class="bg-navy/50 rounded-lg p-2 border border-offWhite/8">
+                        <span class="text-sky-300 font-black">1.</span> Fur Premier Wallet
+                      </div>
+                      <div class="bg-navy/50 rounded-lg p-2 border border-offWhite/8">
+                        <span class="text-sky-300 font-black">2.</span> U dir <strong class="text-offWhite">$${activePlan.priceUsd}</strong> lambarka sare
+                      </div>
+                      <div class="bg-navy/50 rounded-lg p-2 border border-offWhite/8">
+                        <span class="text-sky-300 font-black">3.</span> Geli lambarkaaga hoose
+                      </div>
+                    </div>
+                  </div>
+                  `}
+                </div>
+                `}
+
+                <div id="evcCopyNotice" class="hidden p-2.5 rounded-xl bg-emeraldBrand/15 border border-emeraldBrand/40 text-[11px] font-bold text-emeraldBrand text-center"></div>
+
+                <!-- Step 2: Confirm Sender Details -->
+                <div class="rounded-2xl bg-navy border border-offWhite/12 p-4 space-y-2.5">
+                  <label for="manualSenderPhoneInput" class="block text-[11px] font-bold ${selProvider === 'edahab' ? 'text-amber-300' : 'text-sky-300'}">
+                    Tallaabada 2aad: Geli lambarka ${selProvider === 'edahab' ? 'eDahab' : 'Premier Wallet'} ee aad lacagta ka soo dirtay:
                   </label>
-                  <input type="text" id="manualSenderPhoneInput" placeholder="Tusaale: 065XXXXXXX ama 063XXXXXXX" value="${escapeAttr(state.manualSenderPhone)}"
-                    class="w-full bg-navyLight border border-offWhite/15 rounded-lg px-3 py-2.5 text-xs text-offWhite font-semibold outline-none focus:border-emeraldBrand" />
-                  <input type="text" id="manualNoteInput" placeholder="Fariin / Tixraac gaaban (ikhtiyaari — tusaale: eDahab ama Premier)" value="${escapeAttr(state.manualNote)}"
-                    class="w-full bg-navyLight border border-offWhite/15 rounded-lg px-3 py-2 text-xs text-offWhite outline-none focus:border-emeraldBrand" />
+                  <input type="text" id="manualSenderPhoneInput" placeholder="${selProvider === 'edahab' ? 'Tusaale: 065XXXXXXX' : 'Tusaale: 063XXXXXXX'}" value="${escapeAttr(state.manualSenderPhone)}"
+                    class="w-full bg-navyLight border border-offWhite/15 rounded-xl px-3.5 py-2.5 text-xs text-offWhite font-semibold outline-none focus:border-emeraldBrand" />
+                  <input type="email" id="manualEmailInput" placeholder="Email-kaaga (ikhtiyaari — si xogtaada loogu xiro)" value="${escapeAttr(state.customerEmail || '')}"
+                    class="w-full bg-navyLight border border-offWhite/15 rounded-xl px-3.5 py-2.5 text-xs text-offWhite outline-none focus:border-emeraldBrand" />
+                  <input type="text" id="manualNoteInput" placeholder="Tixraac / Fariin gaaban (ikhtiyaari)" value="${escapeAttr(state.manualNote)}"
+                    class="w-full bg-navyLight border border-offWhite/15 rounded-xl px-3.5 py-2.5 text-xs text-offWhite outline-none focus:border-emeraldBrand" />
+                  <div class="text-[11px] text-offWhite/60 flex items-center justify-between gap-2 pt-0.5">
+                    <span>Furitaanka: <strong class="text-emeraldBrand">1–5 daqiiqo</strong></span>
+                    <span>Magaca: <strong class="text-offWhite/85">${merchantNameSafe}</strong></span>
+                  </div>
                   <div id="errorBanner" class="hidden p-2.5 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs"></div>
-                  <button type="button" id="btnSubmitManualPay" class="w-full min-h-[46px] py-3.5 px-4 rounded-xl bg-amberBrand hover:bg-amber-400 text-navy font-extrabold text-sm transition shadow-lg">
-                    Dir Lambarka &amp; Sug Xaqiijinta ($${activePlan.priceUsd}) →
+                  <button type="button" id="btnSubmitManualPay" class="w-full min-h-[48px] py-3.5 px-4 rounded-xl ${selProvider === 'edahab' ? 'bg-amberBrand hover:bg-amber-400' : 'bg-sky-400 hover:bg-sky-300'} text-navy font-extrabold text-sm transition shadow-lg">
+                    Xaqiiji Bixinta ${selProvider === 'edahab' ? 'eDahab' : 'Premier'} ($${activePlan.priceUsd}) →
                   </button>
                   <button type="button" id="btnSwitchToAutoPay" class="w-full min-h-[40px] py-2 px-3 rounded-xl bg-navyLight border border-emeraldBrand/35 text-emeraldBrand hover:bg-emeraldBrand/15 font-bold text-xs transition">
                     ← Waxaad haysataa Hormuud EVC / ZAAD / Sahal? Ku bixi Automatic (Degdeg ah)
@@ -8856,7 +9168,8 @@
                   ${escapeHtmlText(state.paymentStatusMsg)}
                 </div>
               </div>
-            ` : state.hormuudConfig.waafipayTestOnly ? `
+              `;
+            })() : state.hormuudConfig.waafipayTestOnly ? `
               <div class="bg-navy border border-amberBrand/50 rounded-xl p-4 mb-3.5 text-xs space-y-3">
                 <div class="space-y-1.5">
                   <div class="text-xs font-extrabold text-amberBrand">
@@ -8887,6 +9200,8 @@
                   </label>
                   <input type="text" id="evcPhoneInput" placeholder="Tusaale: 0615XXXXXX ama 252615XXXXXX" value="${escapeAttr(state.customerPhone)}"
                     class="w-full bg-navyLight border border-offWhite/15 rounded-lg px-3 py-2.5 text-xs text-offWhite font-semibold outline-none focus:border-emeraldBrand" />
+                  <input type="email" id="evcEmailInput" placeholder="Email-kaaga (ikhtiyaari — si xogtaada loogu xiro)" value="${escapeAttr(state.customerEmail || '')}"
+                    class="w-full bg-navyLight border border-offWhite/15 rounded-lg px-3 py-2 text-xs text-offWhite outline-none focus:border-emeraldBrand" />
                   <div id="errorBanner" class="hidden p-2.5 rounded-xl bg-red-500/15 border border-red-400/40 text-red-300 text-xs"></div>
                   <button type="button" id="btnSendHormuudApi" class="w-full min-h-[48px] py-3.5 px-4 rounded-xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-sm transition shadow-lg">
                     Bixi Toos Hadda (Automatic — $${activePlan.priceUsd}) →
@@ -10484,6 +10799,37 @@
         });
       });
 
+      document.querySelectorAll('.global-drink-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-global-drink-id');
+          if (!id) return;
+          const adv = getClinicalBookFoodAdvisory(id, 'breakfast');
+          if (adv.status === 'not_allowed') return;
+          const g = ensureGlobalDrinksState();
+          const list = Array.isArray(g.drinks) ? g.drinks.slice() : [];
+          const idx = list.indexOf(id);
+          if (idx > -1) {
+            if (list.length > 1) list.splice(idx, 1);
+          } else {
+            list.push(id);
+          }
+          state.compoundMeals.globalDrinks = list;
+          syncGlobalDrinksToMealSlots();
+          render();
+        });
+      });
+
+      document.querySelectorAll('.global-sweet-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const mode = btn.getAttribute('data-global-sweet');
+          if (!mode) return;
+          ensureGlobalDrinksState();
+          state.compoundMeals.globalSweetenerMode = mode;
+          syncGlobalDrinksToMealSlots();
+          render();
+        });
+      });
+
       const btnNextMeal = document.getElementById('btnNextMeal');
       if (btnNextMeal) {
         btnNextMeal.addEventListener('click', () => {
@@ -10562,10 +10908,12 @@
       const btnFinish = document.getElementById('btnFinish');
       if (btnFinish) {
         btnFinish.addEventListener('click', () => {
-          if (state.drinks.length < 1) {
-            showInlineError('Fadlan dooro ugu yaraan 1 cabitaan (shaah, qaxwo, casiir ama caano).');
+          const gDrinks = ensureGlobalDrinksState();
+          if (!gDrinks.drinks || gDrinks.drinks.length < 1) {
+            showInlineError('Fadlan dooro ugu yaraan 1 cabitaan.');
             return;
           }
+          syncGlobalDrinksToMealSlots();
           if (state.needsSupplements === 'yes' && getSelectedSupplements().length < 1) {
             showInlineError('Fadlan dooro ugu yaraan 1 supplement ama dooro "Maya — Cunto Dabiici Ah".');
             return;
@@ -10645,9 +10993,30 @@
         });
       }
 
+      document.querySelectorAll('.manual-provider-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const prov = btn.getAttribute('data-manual-provider');
+          if (prov === 'edahab' || prov === 'premier') {
+            state.manualProvider = prov;
+            render();
+          }
+        });
+      });
+
+      document.querySelectorAll('.premier-mode-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const mode = btn.getAttribute('data-premier-mode');
+          if (mode === 'qr' || mode === 'number') {
+            state.premierPayMode = mode;
+            render();
+          }
+        });
+      });
+
       document.querySelectorAll('.btnCopyProvider').forEach((btn) => {
         btn.addEventListener('click', () => {
           const num = btn.getAttribute('data-copy-num') || '0615000101';
+          const label = btn.getAttribute('data-copy-label') || 'Lambarka';
           const noticeEl = document.getElementById('evcCopyNotice');
           let copied = false;
           try {
@@ -10660,10 +11029,14 @@
           } catch (_e) {
             copied = false;
           }
+          if (!copied && navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(num).catch(() => {});
+            copied = true;
+          }
           if (noticeEl) {
             noticeEl.textContent = copied
-              ? `Waa la koobiyeeyey: ${num}`
-              : `Lambarka waa: ${num}`;
+              ? `✓ Waa la koobiyeeyey ${label}: ${num}`
+              : `${label}: ${num}`;
             noticeEl.classList.remove('hidden');
           }
         });
@@ -10674,12 +11047,21 @@
         btnSubmitManualPay.addEventListener('click', async () => {
           const activePlan = getSelectedPlanInfo();
           const senderEl = document.getElementById('manualSenderPhoneInput');
+          const emailEl = document.getElementById('manualEmailInput');
           const noteEl = document.getElementById('manualNoteInput');
           const senderVal = senderEl ? senderEl.value.trim() : '';
-          const noteVal = noteEl ? noteEl.value.trim() : '';
+          const emailVal = emailEl ? emailEl.value.trim() : '';
+          const rawNoteVal = noteEl ? noteEl.value.trim() : '';
+          const providerTag = state.manualProvider === 'premier'
+            ? (state.premierPayMode === 'qr' && state.hormuudConfig.premierWalletQrConfigured ? 'Premier Wallet (QR)' : 'Premier Wallet')
+            : 'eDahab';
+          const noteVal = rawNoteVal
+            ? (rawNoteVal.toLowerCase().includes('edahab') || rawNoteVal.toLowerCase().includes('premier') ? rawNoteVal : `[${providerTag}] ${rawNoteVal}`)
+            : providerTag;
 
           state.manualSenderPhone = senderVal;
-          state.manualNote = noteVal;
+          state.customerEmail = emailVal;
+          state.manualNote = rawNoteVal;
 
           if (!state.acceptedTerms) {
             showInlineError('Fadlan calaamadee sanduuqa oggolaanshaha Shuruudaha Adeegga (xaaladda caafimaadka & inaan lacagta la celin doonin) ka hor inta aadan dirin.');
@@ -10712,6 +11094,7 @@
                 planId: activePlan.id,
                 senderPhone: senderVal,
                 customerName: state.fullName || 'Macmiilka FitPlan',
+                customerEmail: emailVal,
                 customerNote: noteVal,
                 goal: state.goal || '',
                 refCode: getStoredReferralCode(),
@@ -10721,7 +11104,7 @@
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data.referenceId) {
               btnSubmitManualPay.disabled = false;
-              btnSubmitManualPay.textContent = `Dir Lambarka & Sug Xaqiijinta ($${activePlan.priceUsd}) →`;
+              btnSubmitManualPay.textContent = `Xaqiiji Bixinta ${state.manualProvider === 'premier' ? 'Premier' : 'eDahab'} ($${activePlan.priceUsd}) →`;
               showInlineError(data.message || 'Dirista xogta lacag-bixinta way fashilantay.');
               return;
             }
@@ -10740,7 +11123,7 @@
             render();
           } catch (_err) {
             btnSubmitManualPay.disabled = false;
-            btnSubmitManualPay.textContent = `Dir Lambarka & Sug Xaqiijinta ($${activePlan.priceUsd}) →`;
+            btnSubmitManualPay.textContent = `Xaqiiji Bixinta ${state.manualProvider === 'premier' ? 'Premier' : 'eDahab'} ($${activePlan.priceUsd}) →`;
             showInlineError('Xiriirka server-ka ayaan shaqayn. Fadlan mar kale isku day.');
           }
         });
@@ -10772,10 +11155,13 @@
         btnSendHormuudApi.addEventListener('click', async () => {
           const activePlan = getSelectedPlanInfo();
           const phoneEl = document.getElementById('evcPhoneInput');
+          const emailEl = document.getElementById('evcEmailInput');
           const feedbackEl = document.getElementById('hormuudApiFeedback');
           const phoneVal = phoneEl ? phoneEl.value.trim() : '';
+          const emailVal = emailEl ? emailEl.value.trim() : '';
 
           state.customerPhone = phoneVal;
+          state.customerEmail = emailVal;
 
           if (state.hormuudConfig.waafipayTestOnly) {
             showInlineError('Adeegga tooska ah ee EVC Plus wuxuu ku jiraa tijaabo xaddidan oo maamulka keliya u furan. Fadlan isticmaal Manual Payment.');
@@ -10815,6 +11201,7 @@
                 planId: activePlan.id,
                 phone: phoneVal,
                 customerName: state.fullName || 'Macmiilka FitPlan',
+                customerEmail: emailVal,
                 goal: state.goal || '',
                 refCode: getStoredReferralCode(),
                 profileSnapshot: buildProfileSnapshot()
@@ -12959,7 +13346,10 @@
         if (data && data.receiverNumber) {
           state.hormuudConfig.merchantCode = data.receiverNumber;
           state.hormuudConfig.edahabNumber = data.edahabNumber || '0650000101';
+          state.hormuudConfig.edahabUssdTemplate = data.edahabUssdTemplate || '*113*{MERCHANT}*{AMOUNT}#';
           state.hormuudConfig.premierWalletNumber = data.premierWalletNumber || '0630000101';
+          state.hormuudConfig.premierWalletQrImage = data.premierWalletQrImage || '';
+          state.hormuudConfig.premierWalletQrConfigured = Boolean(data.premierWalletQrConfigured);
           state.hormuudConfig.merchantName = data.merchantName || 'FitPlan Somalia';
           state.hormuudConfig.supportPhone = data.supportPhone || data.receiverNumber;
           state.hormuudConfig.supportWhatsappNumber = data.supportWhatsappNumber || '';

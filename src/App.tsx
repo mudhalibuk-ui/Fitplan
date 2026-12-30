@@ -217,6 +217,43 @@ export default function App() {
   pwaRef.current = { isInstallable, isInstalled, isIOS, install };
   const isDemoModeRef = useRef<boolean>(isDemoMode);
   isDemoModeRef.current = isDemoMode;
+  const demoTrackedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!isDemoMode || demoTrackedRef.current) return;
+    demoTrackedRef.current = true;
+    try {
+      const storageKey = 'fp_visit_id_v1';
+      let sessionId = sessionStorage.getItem(storageKey) || '';
+      if (!/^[a-zA-Z0-9_-]{8,72}$/.test(sessionId)) {
+        sessionId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID().replace(/[^a-zA-Z0-9_-]/g, '')
+            : `fp_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+        sessionStorage.setItem(storageKey, sessionId);
+      }
+      fetch('/api/analytics/visit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId,
+          step: 1,
+          totalSteps: 11,
+          stepLabel: 'Demo App Fiiriyey',
+          demoViewed: true,
+          deviceType:
+            window.innerWidth <= 767
+              ? 'mobile'
+              : window.innerWidth <= 1024
+                ? 'tablet'
+                : 'desktop',
+        }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {
+      // Ignore storage/network restrictions
+    }
+  }, [isDemoMode]);
 
   const postGoogleSleepStateToIframe = () => {
     const win = iframeRef.current?.contentWindow;

@@ -18,6 +18,7 @@ export interface OrderUpsertInput {
   amount_usd: number;
   payment_method: string;
   customer_name: string;
+  customer_email?: string;
   sender_phone: string;
   receiver_number: string;
   customer_note: string;
@@ -77,6 +78,8 @@ export interface VisitorSessionUpsertInput {
   customer_name: string;
   device_type: string;
   referral_code?: string;
+  demo_viewed?: number;
+  demo_viewed_at?: string;
   started_at: string;
   last_active_at: string;
 }
@@ -234,6 +237,7 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
       amount_usd INT NOT NULL,
       payment_method VARCHAR(32) NOT NULL,
       customer_name VARCHAR(191) NOT NULL,
+      customer_email VARCHAR(191) NOT NULL DEFAULT '',
       sender_phone VARCHAR(40) NOT NULL,
       receiver_number VARCHAR(40) NOT NULL,
       customer_note VARCHAR(512) NOT NULL DEFAULT '',
@@ -330,6 +334,8 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
       customer_name VARCHAR(191) NOT NULL DEFAULT '',
       device_type VARCHAR(32) NOT NULL DEFAULT '',
       referral_code VARCHAR(64) NOT NULL DEFAULT '',
+      demo_viewed TINYINT(1) NOT NULL DEFAULT 0,
+      demo_viewed_at VARCHAR(64) NOT NULL DEFAULT '',
       started_at VARCHAR(64) NOT NULL,
       last_active_at VARCHAR(64) NOT NULL,
       INDEX idx_visitor_sessions_last_active (last_active_at),
@@ -483,6 +489,13 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
     await pool.query(`ALTER TABLE payment_orders ADD COLUMN referral_code VARCHAR(64) NOT NULL DEFAULT ''`);
   }
 
+  const [orderEmailCols] = await pool.query<RowDataPacket[]>(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_orders' AND COLUMN_NAME = 'customer_email'`
+  );
+  if (!orderEmailCols || orderEmailCols.length === 0) {
+    await pool.query(`ALTER TABLE payment_orders ADD COLUMN customer_email VARCHAR(191) NOT NULL DEFAULT ''`);
+  }
+
   const [visitRefCols] = await pool.query<RowDataPacket[]>(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'visitor_sessions' AND COLUMN_NAME = 'referral_code'`
   );
@@ -490,11 +503,28 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
     await pool.query(`ALTER TABLE visitor_sessions ADD COLUMN referral_code VARCHAR(64) NOT NULL DEFAULT ''`);
   }
 
+  const [visitDemoCols] = await pool.query<RowDataPacket[]>(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'visitor_sessions' AND COLUMN_NAME = 'demo_viewed'`
+  );
+  if (!visitDemoCols || visitDemoCols.length === 0) {
+    await pool.query(`ALTER TABLE visitor_sessions ADD COLUMN demo_viewed TINYINT(1) NOT NULL DEFAULT 0`);
+  }
+
+  const [visitDemoAtCols] = await pool.query<RowDataPacket[]>(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'visitor_sessions' AND COLUMN_NAME = 'demo_viewed_at'`
+  );
+  if (!visitDemoAtCols || visitDemoAtCols.length === 0) {
+    await pool.query(`ALTER TABLE visitor_sessions ADD COLUMN demo_viewed_at VARCHAR(64) NOT NULL DEFAULT ''`);
+  }
+
   const now = new Date().toISOString();
   const seeds: Array<[string, string]> = [
     ['evc_number', '0615000101'],
     ['edahab_number', '0650000101'],
+    ['edahab_ussd_template', '*113*{MERCHANT}*{AMOUNT}#'],
     ['premier_wallet_number', '0630000101'],
+    ['premier_wallet_qr_image', ''],
+    ['premier_wallet_qr_payload', ''],
     ['manual_merchant_name', 'FitPlan Somalia'],
     ['support_whatsapp_number', ''],
   ];
@@ -546,6 +576,7 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
       amount_usd INTEGER NOT NULL,
       payment_method TEXT NOT NULL,
       customer_name TEXT NOT NULL,
+      customer_email TEXT NOT NULL DEFAULT '',
       sender_phone TEXT NOT NULL,
       receiver_number TEXT NOT NULL,
       customer_note TEXT NOT NULL DEFAULT '',
@@ -633,6 +664,8 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
       customer_name TEXT NOT NULL DEFAULT '',
       device_type TEXT NOT NULL DEFAULT '',
       referral_code TEXT NOT NULL DEFAULT '',
+      demo_viewed INTEGER NOT NULL DEFAULT 0,
+      demo_viewed_at TEXT NOT NULL DEFAULT '',
       started_at TEXT NOT NULL,
       last_active_at TEXT NOT NULL
     );
@@ -776,7 +809,25 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
   }
 
   try {
+    db.exec(`ALTER TABLE payment_orders ADD COLUMN customer_email TEXT NOT NULL DEFAULT ''`);
+  } catch {
+    // Column already exists
+  }
+
+  try {
     db.exec(`ALTER TABLE visitor_sessions ADD COLUMN referral_code TEXT NOT NULL DEFAULT ''`);
+  } catch {
+    // Column already exists
+  }
+
+  try {
+    db.exec(`ALTER TABLE visitor_sessions ADD COLUMN demo_viewed INTEGER NOT NULL DEFAULT 0`);
+  } catch {
+    // Column already exists
+  }
+
+  try {
+    db.exec(`ALTER TABLE visitor_sessions ADD COLUMN demo_viewed_at TEXT NOT NULL DEFAULT ''`);
   } catch {
     // Column already exists
   }
@@ -790,7 +841,10 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
   `);
   seedSetting.run('evc_number', '0615000101', now);
   seedSetting.run('edahab_number', '0650000101', now);
+  seedSetting.run('edahab_ussd_template', '*113*{MERCHANT}*{AMOUNT}#', now);
   seedSetting.run('premier_wallet_number', '0630000101', now);
+  seedSetting.run('premier_wallet_qr_image', '', now);
+  seedSetting.run('premier_wallet_qr_payload', '', now);
   seedSetting.run('manual_merchant_name', 'FitPlan Somalia', now);
   seedSetting.run('support_whatsapp_number', '', now);
 
@@ -845,15 +899,16 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
       async upsertOrder(o, runner = rootRunner) {
         await runner.run(
           `INSERT INTO payment_orders (
-            id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+            id, reference_id, plan_id, amount_usd, payment_method, customer_name, customer_email,
             sender_phone, receiver_number, customer_note, goal, external_tx_id,
             status, rejection_reason, verified_by, profile_snapshot, referral_code, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE
             plan_id = VALUES(plan_id),
             amount_usd = VALUES(amount_usd),
             payment_method = VALUES(payment_method),
             customer_name = VALUES(customer_name),
+            customer_email = IF(VALUES(customer_email) <> '', VALUES(customer_email), customer_email),
             sender_phone = VALUES(sender_phone),
             receiver_number = VALUES(receiver_number),
             customer_note = VALUES(customer_note),
@@ -872,6 +927,7 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
             o.amount_usd,
             o.payment_method,
             o.customer_name,
+            o.customer_email || '',
             o.sender_phone,
             o.receiver_number,
             o.customer_note,
@@ -958,8 +1014,8 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
           `INSERT INTO visitor_sessions (
             session_id, highest_step, current_step, total_steps, last_step_label,
             completed_questions, reached_payment, payment_submitted, order_reference_id,
-            goal, plan_id, customer_name, device_type, referral_code, started_at, last_active_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            goal, plan_id, customer_name, device_type, referral_code, demo_viewed, demo_viewed_at, started_at, last_active_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE
             highest_step = GREATEST(highest_step, VALUES(highest_step)),
             current_step = VALUES(current_step),
@@ -974,6 +1030,8 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
             customer_name = IF(VALUES(customer_name) <> '', VALUES(customer_name), customer_name),
             device_type = IF(VALUES(device_type) <> '', VALUES(device_type), device_type),
             referral_code = IF(referral_code = '' AND VALUES(referral_code) <> '', VALUES(referral_code), referral_code),
+            demo_viewed = GREATEST(demo_viewed, VALUES(demo_viewed)),
+            demo_viewed_at = IF(demo_viewed_at = '' AND VALUES(demo_viewed_at) <> '', VALUES(demo_viewed_at), demo_viewed_at),
             last_active_at = VALUES(last_active_at)`,
           [
             v.session_id,
@@ -990,6 +1048,8 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
             v.customer_name,
             v.device_type,
             v.referral_code || '',
+            v.demo_viewed ? 1 : 0,
+            v.demo_viewed_at || '',
             v.started_at,
             v.last_active_at,
           ]
@@ -1130,15 +1190,16 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
     async upsertOrder(o, runner = sqliteRunner) {
       await runner.run(
         `INSERT INTO payment_orders (
-          id, reference_id, plan_id, amount_usd, payment_method, customer_name,
+          id, reference_id, plan_id, amount_usd, payment_method, customer_name, customer_email,
           sender_phone, receiver_number, customer_note, goal, external_tx_id,
           status, rejection_reason, verified_by, profile_snapshot, referral_code, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(reference_id) DO UPDATE SET
           plan_id = excluded.plan_id,
           amount_usd = excluded.amount_usd,
           payment_method = excluded.payment_method,
           customer_name = excluded.customer_name,
+          customer_email = CASE WHEN excluded.customer_email <> '' THEN excluded.customer_email ELSE customer_email END,
           sender_phone = excluded.sender_phone,
           receiver_number = excluded.receiver_number,
           customer_note = excluded.customer_note,
@@ -1157,6 +1218,7 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
           o.amount_usd,
           o.payment_method,
           o.customer_name,
+          o.customer_email || '',
           o.sender_phone,
           o.receiver_number,
           o.customer_note,
@@ -1243,8 +1305,8 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
         `INSERT INTO visitor_sessions (
           session_id, highest_step, current_step, total_steps, last_step_label,
           completed_questions, reached_payment, payment_submitted, order_reference_id,
-          goal, plan_id, customer_name, device_type, referral_code, started_at, last_active_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          goal, plan_id, customer_name, device_type, referral_code, demo_viewed, demo_viewed_at, started_at, last_active_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(session_id) DO UPDATE SET
           highest_step = MAX(highest_step, excluded.highest_step),
           current_step = excluded.current_step,
@@ -1259,6 +1321,8 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
           customer_name = CASE WHEN excluded.customer_name <> '' THEN excluded.customer_name ELSE customer_name END,
           device_type = CASE WHEN excluded.device_type <> '' THEN excluded.device_type ELSE device_type END,
           referral_code = CASE WHEN referral_code = '' AND excluded.referral_code <> '' THEN excluded.referral_code ELSE referral_code END,
+          demo_viewed = MAX(demo_viewed, excluded.demo_viewed),
+          demo_viewed_at = CASE WHEN demo_viewed_at = '' AND excluded.demo_viewed_at <> '' THEN excluded.demo_viewed_at ELSE demo_viewed_at END,
           last_active_at = excluded.last_active_at`,
         [
           v.session_id,
@@ -1275,6 +1339,8 @@ export async function createFitPlanDb(baseDir: string): Promise<FitPlanDb> {
           v.customer_name,
           v.device_type,
           v.referral_code || '',
+          v.demo_viewed ? 1 : 0,
+          v.demo_viewed_at || '',
           v.started_at,
           v.last_active_at,
         ]

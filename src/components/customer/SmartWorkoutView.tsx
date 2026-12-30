@@ -33,7 +33,7 @@ import {
 import { ProgressBar, SemanticBanner, WellnessCard } from './ui';
 import { SectionHeroBanner } from './SectionHeroBanner';
 import { ExerciseVideoDemoExample } from '../workout3d/ExerciseVideoDemoExample';
-import { ExerciseCatalog60Browser } from '../workout3d/ExerciseCatalog60Browser';
+import { SpecialMuscleWorkoutSection } from './SpecialMuscleWorkoutSection';
 import { GuidedWorkoutPlayerModal } from '../workout3d/GuidedWorkoutPlayerModal';
 
 interface SmartWorkoutViewProps {
@@ -933,10 +933,10 @@ export function SmartWorkoutView({
         </div>
       </WellnessCard>
 
-      {/* Complete 60-Exercise FitPlan Library — Read-Only Visual Reference (120 AI Videos) */}
-      <ExerciseCatalog60Browser
+      {/* Special Muscle-Target Bonus Workout (replaces 60-exercise library browser) */}
+      <SpecialMuscleWorkoutSection
         lang={lang}
-        defaultGender={activeGender}
+        trainerGender={activeGender}
       />
 
       {/* Guided Set-by-Set Workout Player Modal */}

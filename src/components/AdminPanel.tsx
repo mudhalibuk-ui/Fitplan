@@ -7,13 +7,18 @@ import {
   Copy,
   CreditCard,
   Download,
+  Eye,
   Link2,
   LogOut,
+  Mail,
+  MessageCircle,
   Monitor,
   Phone,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
+  Send,
   Settings,
   ShieldCheck,
   Smartphone,
@@ -30,6 +35,7 @@ interface PaymentOrder {
   amount_usd: number;
   payment_method: 'manual' | 'evc_api' | string;
   customer_name: string;
+  customer_email?: string;
   sender_phone: string;
   receiver_number: string;
   customer_note: string;
@@ -45,7 +51,9 @@ interface PaymentOrder {
   created_at: string;
   updated_at: string;
   pass_code?: string;
+  pass_started_at?: string;
   pass_expires_at?: string;
+  pass_total_days?: number;
   pass_remaining_days?: number;
   pass_recalibrations_used?: number;
   pass_max_recalibrations?: number;
@@ -87,6 +95,7 @@ interface AnalyticsSummary {
   rejectedPaymentCount: number;
   mobileVisitorsCount: number;
   desktopVisitorsCount: number;
+  demoViewersCount?: number;
   completionRatePct: number;
   paidConversionPct: number;
   avgHighestStep: number;
@@ -118,14 +127,42 @@ interface VisitorSessionRow {
   plan_id: string;
   customer_name: string;
   device_type: string;
+  demo_viewed?: boolean;
+  demo_viewed_at?: string;
   started_at: string;
   last_active_at: string;
+}
+
+interface AiConversationRow {
+  id: string;
+  channel: string;
+  pass_code?: string;
+  language?: string;
+  handoff_status: 'AI_ACTIVE' | 'HUMAN_REQUESTED' | 'HUMAN_HANDOFF' | 'RESOLVED' | string;
+  active_specialist?: string;
+  message_count?: number;
+  last_message_at?: string;
+  created_at?: string;
+}
+
+interface AiMessageRow {
+  id: string;
+  direction: 'inbound' | 'outbound' | string;
+  sender_role: 'user' | 'assistant' | 'admin' | string;
+  specialist?: string;
+  body: string;
+  created_at: string;
 }
 
 interface AdminSettings {
   receiverNumber: string;
   edahabNumber: string;
+  edahabUssdTemplate?: string;
   premierWalletNumber: string;
+  premierWalletQrImage?: string;
+  premierWalletQrPayload?: string;
+  premierWalletQrPreview?: string;
+  premierWalletQrConfigured?: boolean;
   merchantName: string;
   supportPhone?: string;
   supportWhatsappNumber?: string;
@@ -229,10 +266,10 @@ interface ReferralsSummary {
   totalReferralRevenueUsd: number;
 }
 
-type AdminSection = 'orders' | 'analytics' | 'referrals' | 'customers' | 'support' | 'settings';
+type AdminSection = 'orders' | 'analytics' | 'referrals' | 'customers' | 'live_chat' | 'support' | 'settings';
 type StatusFilter = 'ALL' | 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED' | 'REFUNDED' | 'REVERSED';
 type MethodFilter = 'ALL' | 'manual' | 'evc_api';
-type VisitorFilter = 'ALL' | 'COMPLETED' | 'DROPPED' | 'PAID' | 'SUBMITTED_UNPAID';
+type VisitorFilter = 'ALL' | 'COMPLETED' | 'DROPPED' | 'DEMO_VIEWED' | 'PAID' | 'SUBMITTED_UNPAID';
 
 const PLAN_LABELS: Record<string, string> = {
   '1m': '1 Bil',
@@ -273,6 +310,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   const [section, setSection] = useState<AdminSection>('orders');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [methodFilter, setMethodFilter] = useState<MethodFilter>('ALL');
+  const [activeCustomerFilter, setActiveCustomerFilter] = useState<'ALL' | 'ACTIVE' | 'EXPIRING' | 'EXPIRED' | 'WITH_EMAIL'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [orders, setOrders] = useState<PaymentOrder[]>([]);
@@ -287,7 +325,11 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   const [settings, setSettings] = useState<AdminSettings>({
     receiverNumber: '0615000101',
     edahabNumber: '0650000101',
+    edahabUssdTemplate: '*113*{MERCHANT}*{AMOUNT}#',
     premierWalletNumber: '0630000101',
+    premierWalletQrImage: '',
+    premierWalletQrPayload: '',
+    premierWalletQrConfigured: false,
     merchantName: 'FitPlan Somalia',
     supportPhone: '0615000101',
     supportWhatsappNumber: '',
@@ -313,7 +355,11 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
 
   const [receiverNumberDraft, setReceiverNumberDraft] = useState<string>('');
   const [edahabNumberDraft, setEdahabNumberDraft] = useState<string>('');
+  const [edahabUssdDraft, setEdahabUssdDraft] = useState<string>('*113*{MERCHANT}*{AMOUNT}#');
   const [premierNumberDraft, setPremierNumberDraft] = useState<string>('');
+  const [premierQrImageDraft, setPremierQrImageDraft] = useState<string>('');
+  const [premierQrPayloadDraft, setPremierQrPayloadDraft] = useState<string>('');
+  const [premierQrUploadError, setPremierQrUploadError] = useState<string>('');
   const [merchantNameDraft, setMerchantNameDraft] = useState<string>('');
   const [supportPhoneDraft, setSupportPhoneDraft] = useState<string>('');
   const [supportWhatsappDraft, setSupportWhatsappDraft] = useState<string>('');
@@ -366,12 +412,23 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
     rejectedPaymentCount: 0,
     mobileVisitorsCount: 0,
     desktopVisitorsCount: 0,
+    demoViewersCount: 0,
     completionRatePct: 0,
     paidConversionPct: 0,
     avgHighestStep: 0,
   });
   const [funnelSteps, setFunnelSteps] = useState<FunnelStepMetric[]>([]);
   const [visitors, setVisitors] = useState<VisitorSessionRow[]>([]);
+
+  const [chatLoading, setChatLoading] = useState<boolean>(false);
+  const [chatConversations, setChatConversations] = useState<AiConversationRow[]>([]);
+  const [chatStatusFilter, setChatStatusFilter] = useState<'ALL' | 'AI_ACTIVE' | 'HUMAN_REQUESTED' | 'HUMAN_HANDOFF' | 'RESOLVED'>('ALL');
+  const [chatChannelFilter, setChatChannelFilter] = useState<'ALL' | 'web' | 'whatsapp'>('ALL');
+  const [selectedChatId, setSelectedChatId] = useState<string>('');
+  const [chatMessagesLoading, setChatMessagesLoading] = useState<boolean>(false);
+  const [chatMessages, setChatMessages] = useState<AiMessageRow[]>([]);
+  const [chatReplyDraft, setChatReplyDraft] = useState<string>('');
+  const [chatReplyBusy, setChatReplyBusy] = useState<boolean>(false);
 
   const [referralsLoading, setReferralsLoading] = useState<boolean>(false);
   const [referralsSummary, setReferralsSummary] = useState<ReferralsSummary>({
@@ -441,7 +498,10 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
             setSettings(data.settings);
             setReceiverNumberDraft((prev) => prev || data.settings.receiverNumber);
             setEdahabNumberDraft((prev) => prev || data.settings.edahabNumber);
+            setEdahabUssdDraft((prev) => prev || data.settings.edahabUssdTemplate || '*113*{MERCHANT}*{AMOUNT}#');
             setPremierNumberDraft((prev) => prev || data.settings.premierWalletNumber);
+            setPremierQrImageDraft(data.settings.premierWalletQrImage || '');
+            setPremierQrPayloadDraft(data.settings.premierWalletQrPayload || '');
             setMerchantNameDraft((prev) => prev || data.settings.merchantName);
             setSupportPhoneDraft((prev) => prev || data.settings.supportPhone || data.settings.receiverNumber);
             setSupportWhatsappDraft(data.settings.supportWhatsappNumber || '');
@@ -637,18 +697,109 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
     }
   }, []);
 
+  const fetchChatConversations = useCallback(async (authToken: string) => {
+    if (!authToken) return;
+    setChatLoading(true);
+    try {
+      const qs = new URLSearchParams();
+      if (chatStatusFilter !== 'ALL') qs.set('status', chatStatusFilter);
+      if (chatChannelFilter !== 'ALL') qs.set('channel', chatChannelFilter);
+      qs.set('limit', '80');
+      const res = await fetch(`/api/admin/assistant/conversations?${qs.toString()}`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.conversations)) {
+        setChatConversations(data.conversations);
+      }
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Soo kicinta wada-hadalka live chat-ka way fashilantay.' });
+    } finally {
+      setChatLoading(false);
+    }
+  }, [chatStatusFilter, chatChannelFilter]);
+
+  const openChatConversation = useCallback(async (authToken: string, convId: string) => {
+    if (!authToken || !convId) return;
+    setSelectedChatId(convId);
+    setChatMessagesLoading(true);
+    try {
+      const res = await fetch(`/api/admin/assistant/conversations/${encodeURIComponent(convId)}/messages?limit=100`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.messages)) {
+        setChatMessages(data.messages);
+      }
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Soo kicinta fariimaha way fashilantay.' });
+    } finally {
+      setChatMessagesLoading(false);
+    }
+  }, []);
+
+  const handleSendChatReply = async () => {
+    const text = chatReplyDraft.trim();
+    if (!token || !selectedChatId || !text) return;
+    setChatReplyBusy(true);
+    try {
+      const res = await fetch(`/api/admin/assistant/conversations/${encodeURIComponent(selectedChatId)}/reply`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ message: text }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setChatReplyDraft('');
+        await openChatConversation(token, selectedChatId);
+        fetchChatConversations(token);
+      } else {
+        setPanelNotice({ type: 'error', text: data.message || 'Dirista jawaabtu way fashilantay.' });
+      }
+    } catch {
+      setPanelNotice({ type: 'error', text: 'Xiriirka server-ka ayaan shaqayn.' });
+    } finally {
+      setChatReplyBusy(false);
+    }
+  };
+
+  const handleUpdateChatStatus = async (status: 'AI_ACTIVE' | 'RESOLVED') => {
+    if (!token || !selectedChatId) return;
+    try {
+      const res = await fetch(`/api/admin/assistant/conversations/${encodeURIComponent(selectedChatId)}/status`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        fetchChatConversations(token);
+      }
+    } catch {
+      // ignore transient error
+    }
+  };
+
   useEffect(() => {
     if (token && section === 'analytics') {
       fetchAnalytics(token);
     } else if (token && section === 'referrals') {
       fetchReferrals(token);
+    } else if (token && section === 'live_chat') {
+      fetchChatConversations(token);
     } else if (token && section === 'support') {
       fetchServiceRequests(token);
     } else if (token && section === 'settings') {
       fetchMigrationStatus(token);
       fetchWebhookEvents(token);
     }
-  }, [token, section, fetchAnalytics, fetchReferrals, fetchServiceRequests, fetchMigrationStatus, fetchWebhookEvents]);
+  }, [token, section, fetchAnalytics, fetchReferrals, fetchChatConversations, fetchServiceRequests, fetchMigrationStatus, fetchWebhookEvents]);
 
   // Auto-refresh orders or analytics every 15 seconds while viewing dashboard
   useEffect(() => {
@@ -658,6 +809,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
         fetchAnalytics(token);
       } else if (section === 'referrals') {
         fetchReferrals(token);
+      } else if (section === 'live_chat') {
+        fetchChatConversations(token);
       } else if (section === 'support') {
         fetchServiceRequests(token);
       } else {
@@ -665,7 +818,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
       }
     }, 15000);
     return () => clearInterval(timer);
-  }, [token, section, fetchOverview, fetchAnalytics, fetchReferrals, fetchServiceRequests]);
+  }, [token, section, fetchOverview, fetchAnalytics, fetchReferrals, fetchChatConversations, fetchServiceRequests]);
 
   async function handleSetupSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -1047,10 +1200,67 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
     }
   }
 
+  function handlePremierQrFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    setPremierQrUploadError('');
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setPremierQrUploadError('Fadlan dooro sawir PNG, JPG, ama WebP (SVG lama oggola).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setPremierQrUploadError('Sawirka aad ayuu u weyn yahay (ugu badnaan 5MB).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 520;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const targetW = Math.max(1, Math.round(img.width * scale));
+        const targetH = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          setPremierQrUploadError('Sawirka lama habayn karin. Isku day sawir kale.');
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        let dataUrl = canvas.toDataURL('image/png');
+        if (dataUrl.length > 200_000) {
+          dataUrl = canvas.toDataURL('image/webp', 0.85);
+        }
+        if (dataUrl.length > 200_000) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        }
+        if (dataUrl.length > 215_000) {
+          setPremierQrUploadError('Sawirka QR-ka weli waa weyn yahay. Fadlan soo crop-garee QR-ka oo keliya.');
+          return;
+        }
+        setPremierQrImageDraft(dataUrl);
+      };
+      img.onerror = () => {
+        setPremierQrUploadError('Sawirka lama furin karin.');
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => {
+      setPremierQrUploadError('Akhrinta sawirka way fashilantay.');
+    };
+    reader.readAsDataURL(file);
+  }
+
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
     setSavingSettings(true);
     setPanelNotice(null);
+    setPremierQrUploadError('');
     try {
       const res = await fetch('/api/admin/settings', {
         method: 'PUT',
@@ -1061,7 +1271,10 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
         body: JSON.stringify({
           receiverNumber: receiverNumberDraft.trim(),
           edahabNumber: edahabNumberDraft.trim(),
+          edahabUssdTemplate: edahabUssdDraft.trim() || '*113*{MERCHANT}*{AMOUNT}#',
           premierWalletNumber: premierNumberDraft.trim(),
+          premierWalletQrImage: premierQrImageDraft.trim(),
+          premierWalletQrPayload: premierQrPayloadDraft.trim(),
           merchantName: merchantNameDraft.trim(),
           supportPhone: supportPhoneDraft.trim(),
           supportWhatsappNumber: supportWhatsappDraft.trim(),
@@ -1077,15 +1290,23 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
         ...prev,
         receiverNumber: data.settings.receiverNumber,
         edahabNumber: data.settings.edahabNumber,
+        edahabUssdTemplate: data.settings.edahabUssdTemplate,
         premierWalletNumber: data.settings.premierWalletNumber,
+        premierWalletQrImage: data.settings.premierWalletQrImage || '',
+        premierWalletQrPayload: data.settings.premierWalletQrPayload || '',
+        premierWalletQrPreview: data.settings.premierWalletQrPreview || '',
+        premierWalletQrConfigured: Boolean(data.settings.premierWalletQrConfigured),
         merchantName: data.settings.merchantName,
         supportPhone: data.settings.supportPhone,
         supportWhatsappNumber: data.settings.supportWhatsappNumber || '',
         supportWhatsappConfigured: Boolean(data.settings.supportWhatsappConfigured),
         supportHours: data.settings.supportHours,
       }));
+      setEdahabUssdDraft(data.settings.edahabUssdTemplate || '*113*{MERCHANT}*{AMOUNT}#');
+      setPremierQrImageDraft(data.settings.premierWalletQrImage || '');
+      setPremierQrPayloadDraft(data.settings.premierWalletQrPayload || '');
       setSupportWhatsappDraft(data.settings.supportWhatsappNumber || '');
-      setPanelNotice({ type: 'success', text: 'Lambarada lacag-qabashada iyo WhatsApp Support waa la cusboonaysiiyey.' });
+      setPanelNotice({ type: 'success', text: 'Dejinta lacag-qabashada (eDahab USSD, Premier Wallet QR & Lambarada) waa la kaydiyey.' });
     } catch {
       setPanelNotice({ type: 'error', text: 'Cilad farsamo ayaa dhacday.' });
     } finally {
@@ -1288,6 +1509,65 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   }
 
   const displayedOrders = useMemo(() => orders, [orders]);
+
+  const activeCustomersData = useMemo(() => {
+    const approved = orders.filter((o) => o.status === 'APPROVED');
+    const items = approved.map((o) => {
+      const totalDays =
+        o.pass_total_days && o.pass_total_days > 0
+          ? o.pass_total_days
+          : o.plan_id === '6m'
+            ? 180
+            : o.plan_id === '3m'
+              ? 90
+              : 30;
+      const remainingDays = Math.max(0, Number(o.pass_remaining_days ?? 0));
+      const pct = totalDays > 0 ? Math.max(0, Math.min(100, Math.round((remainingDays / totalDays) * 100))) : 0;
+      const state: 'ACTIVE' | 'EXPIRING' | 'EXPIRED' =
+        remainingDays <= 0 ? 'EXPIRED' : remainingDays <= 7 ? 'EXPIRING' : 'ACTIVE';
+      return { order: o, totalDays, remainingDays, pct, state };
+    });
+
+    items.sort((a, b) => a.remainingDays - b.remainingDays);
+
+    const activeCount = items.filter((it) => it.state !== 'EXPIRED').length;
+    const expiringCount = items.filter((it) => it.state === 'EXPIRING').length;
+    const expiredCount = items.filter((it) => it.state === 'EXPIRED').length;
+    const emailLinkedCount = items.filter((it) => Boolean(it.order.customer_email?.trim())).length;
+
+    const filtered = items.filter((it) => {
+      if (activeCustomerFilter === 'ACTIVE') return it.state === 'ACTIVE';
+      if (activeCustomerFilter === 'EXPIRING') return it.state === 'EXPIRING';
+      if (activeCustomerFilter === 'EXPIRED') return it.state === 'EXPIRED';
+      if (activeCustomerFilter === 'WITH_EMAIL') return Boolean(it.order.customer_email?.trim());
+      return true;
+    });
+
+    return { items, filtered, activeCount, expiringCount, expiredCount, emailLinkedCount };
+  }, [orders, activeCustomerFilter]);
+
+  const buildSafeWhatsAppUrl = (rawPhone: string, customerName: string, remainingDays: number): string | null => {
+    const digits = String(rawPhone || '').replace(/\D/g, '');
+    if (digits.length < 7) return null;
+    const fullPhone = digits.startsWith('252') ? digits : digits.startsWith('0') ? `252${digits.slice(1)}` : digits;
+    const msg =
+      remainingDays <= 0
+        ? `Salaam ${customerName}, xirmaddaada FitPlan way dhammaatay. Ma rabtaa inaan kuu cusbooneysiinno si aad horumarkaaga u sii wadato?`
+        : `Salaam ${customerName}, xirmaddaada FitPlan waxaa kaa dhiman ${remainingDays} maalmood. Haddii aad su'aal qabto ama aad rabto cusbooneysiin nala soo xiriir.`;
+    return `https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`;
+  };
+
+  const formatExpiryDate = (iso?: string): string => {
+    if (!iso) return '—';
+    try {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '—';
+      return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    } catch {
+      return '—';
+    }
+  };
+
   const funnelTotalSteps = funnelSteps.length || 11;
 
   if (authLoading) {
@@ -1469,14 +1749,34 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
             <button
               type="button"
               onClick={() => setSection('customers')}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
+              className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
                 section === 'customers'
                   ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30'
                   : 'text-slate-300 hover:bg-slate-800/60 hover:text-[#F8FAFC]'
               }`}
             >
-              <Users className="w-4 h-4" />
-              <span>Macaamiisha La Fasaxay</span>
+              <span className="flex items-center gap-2.5">
+                <Users className="w-4 h-4" />
+                <span>Macaamiisha Active</span>
+              </span>
+              {stats.approvedCount > 0 && (
+                <span className="font-mono-tabular text-xs font-bold text-[#10B981]">
+                  {stats.approvedCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSection('live_chat')}
+              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
+                section === 'live_chat'
+                  ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30'
+                  : 'text-slate-300 hover:bg-slate-800/60 hover:text-[#F8FAFC]'
+              }`}
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>Wada-hadalka &amp; Su’aalaha</span>
             </button>
 
             <button
@@ -1541,7 +1841,9 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                 : section === 'referrals'
                 ? 'Linkiyada Xayeysiinta & Xisaabinta'
                 : section === 'customers'
-                ? 'Macaamiisha La Fasaxay'
+                ? 'Macaamiisha Active & Maalmaha Haray'
+                : section === 'live_chat'
+                ? 'Wada-hadalka Live Chat & Su’aalaha Dadka'
                 : section === 'support'
                 ? 'Codsiyada Adeegga Macaamiisha'
                 : 'Dejinta Lambarka & EVC API'}
@@ -1555,12 +1857,13 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                 fetchOverview(token);
                 if (section === 'analytics') fetchAnalytics(token);
                 if (section === 'referrals') fetchReferrals(token);
+                if (section === 'live_chat') fetchChatConversations(token);
                 if (section === 'support') fetchServiceRequests(token);
               }}
-              disabled={dataLoading || analyticsLoading || referralsLoading || supportLoading}
+              disabled={dataLoading || analyticsLoading || referralsLoading || chatLoading || supportLoading}
               className="py-2 px-4 rounded-xl bg-[#152639] border border-slate-700 hover:border-[#10B981] text-xs font-semibold text-[#F8FAFC] flex items-center gap-2 transition whitespace-nowrap shrink-0"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${dataLoading || analyticsLoading || referralsLoading || supportLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${dataLoading || analyticsLoading || referralsLoading || chatLoading || supportLoading ? 'animate-spin' : ''}`} />
               <span>Cusboonaysii</span>
             </button>
             <button
@@ -1651,32 +1954,130 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="edahabNumInput">
-                    Somtel eDahab Number
-                  </label>
-                  <input
-                    id="edahabNumInput"
-                    type="text"
-                    value={edahabNumberDraft}
-                    onChange={(e) => setEdahabNumberDraft(e.target.value)}
-                    placeholder="Tusaale: 0650000101"
-                    className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
-                  />
+                <div className="p-3.5 rounded-xl bg-amber-500/5 border border-amber-500/25 space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-amber-300 mb-1.5" htmlFor="edahabNumInput">
+                      Somtel eDahab Merchant Number
+                    </label>
+                    <input
+                      id="edahabNumInput"
+                      type="text"
+                      value={edahabNumberDraft}
+                      onChange={(e) => setEdahabNumberDraft(e.target.value)}
+                      placeholder="Tusaale: 0650000101 ama 123456"
+                      className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-amber-400 rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="edahabUssdInput">
+                      Tilmaanta / Koodhka Wicitaanka eDahab (USSD Template)
+                    </label>
+                    <input
+                      id="edahabUssdInput"
+                      type="text"
+                      value={edahabUssdDraft}
+                      onChange={(e) => setEdahabUssdDraft(e.target.value)}
+                      placeholder="*113*{MERCHANT}*{AMOUNT}#"
+                      className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-amber-400 rounded-xl px-4 py-2.5 text-sm text-amber-200 outline-none"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2 mt-1.5 text-[11px] text-slate-400">
+                      <span>Isticmaal <code className="text-amber-300">{'{MERCHANT}'}</code> iyo <code className="text-amber-300">{'{AMOUNT}'}</code></span>
+                      <span className="font-mono text-emerald-300 font-bold">
+                        Tusaale ($15):{' '}
+                        {(edahabUssdDraft || '*113*{MERCHANT}*{AMOUNT}#')
+                          .replace(/\{MERCHANT\}/gi, (edahabNumberDraft || '123456').trim())
+                          .replace(/\{AMOUNT\}/gi, '15')}
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5" htmlFor="premierNumInput">
-                    Premier Wallet Number
-                  </label>
-                  <input
-                    id="premierNumInput"
-                    type="text"
-                    value={premierNumberDraft}
-                    onChange={(e) => setPremierNumberDraft(e.target.value)}
-                    placeholder="Tusaale: 0630000101"
-                    className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
-                  />
+                <div className="p-3.5 rounded-xl bg-sky-500/5 border border-sky-500/25 space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-sky-300 mb-1.5" htmlFor="premierNumInput">
+                      Premier Wallet Merchant Number
+                    </label>
+                    <input
+                      id="premierNumInput"
+                      type="text"
+                      value={premierNumberDraft}
+                      onChange={(e) => setPremierNumberDraft(e.target.value)}
+                      placeholder="Tusaale: 0630000101 ama 789012"
+                      className="w-full font-mono-tabular bg-[#0F1E2E] border border-slate-700 focus:border-sky-400 rounded-xl px-4 py-2.5 text-sm text-[#F8FAFC] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="block text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                        <QrCode className="w-3.5 h-3.5 text-sky-300" />
+                        Premier Wallet QR Code (Sawir ama Payload)
+                      </label>
+                      <span
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                          premierQrImageDraft || premierQrPayloadDraft.trim()
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-slate-700/70 text-slate-300'
+                        }`}
+                      >
+                        {premierQrImageDraft
+                          ? 'Sawir Diyaar'
+                          : premierQrPayloadDraft.trim()
+                            ? 'Auto QR'
+                            : 'Weli lama gelin'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-start gap-3">
+                      <div className="w-24 h-24 rounded-xl bg-white p-1.5 border border-slate-600 flex items-center justify-center shrink-0 overflow-hidden">
+                        {premierQrImageDraft || settings.premierWalletQrPreview ? (
+                          <img
+                            src={premierQrImageDraft || settings.premierWalletQrPreview}
+                            alt="Premier Wallet QR"
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <QrCode className="w-10 h-10 text-slate-300" />
+                        )}
+                      </div>
+                      <div className="flex-1 w-full space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-bold cursor-pointer transition">
+                            <Upload className="w-3.5 h-3.5" />
+                            Soo Geli Sawirka QR (PNG/JPG)
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              onChange={handlePremierQrFileChange}
+                              className="hidden"
+                            />
+                          </label>
+                          {premierQrImageDraft && (
+                            <button
+                              type="button"
+                              onClick={() => setPremierQrImageDraft('')}
+                              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-400/30 text-red-300 text-xs font-bold transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Tirtir
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          value={premierQrPayloadDraft}
+                          onChange={(e) => setPremierQrPayloadDraft(e.target.value)}
+                          placeholder="Ama ku dheji QR Code text/payload (ikhtiyaari)"
+                          className="w-full bg-[#0F1E2E] border border-slate-700 focus:border-sky-400 rounded-lg px-3 py-2 text-xs text-[#F8FAFC] outline-none"
+                        />
+                        {premierQrUploadError && (
+                          <p className="text-[11px] text-red-300 font-semibold">{premierQrUploadError}</p>
+                        )}
+                        <p className="text-[11px] text-slate-400">
+                          Soo geli screenshot-ka QR-ka rasmiga ah ee Premier Wallet Merchant si macaamiishu toos ugu scan-gareeyaan.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <div>
@@ -2336,7 +2737,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
           ) : section === 'analytics' ? (
             <div className="space-y-6">
               {/* Visitor Funnel Summary Cards */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
                 <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-4">
                   <div className="text-xs font-medium text-slate-400">Dadka Soo Booqday</div>
                   <div className="font-mono-tabular text-2xl font-bold text-[#F8FAFC] mt-1">
@@ -2344,6 +2745,16 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                   </div>
                   <div className="text-[11px] text-slate-400 mt-1">
                     Mobile: {analyticsSummary.mobileVisitorsCount} · Desktop: {analyticsSummary.desktopVisitorsCount}
+                  </div>
+                </div>
+
+                <div className="bg-[#152639] border border-sky-500/35 rounded-xl p-4">
+                  <div className="text-xs font-medium text-sky-300">Dadka Demo Fiiriyey</div>
+                  <div className="font-mono-tabular text-2xl font-bold text-sky-300 mt-1">
+                    {analyticsSummary.demoViewersCount ?? 0}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">
+                    Inta furtay App Demo-ga
                   </div>
                 </div>
 
@@ -2446,6 +2857,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                     {(
                       [
                         ['ALL', 'Dhammaan'],
+                        ['DEMO_VIEWED', 'Demo Fiiriyey'],
                         ['COMPLETED', 'Dhammeeyey Su’aalaha'],
                         ['DROPPED', 'Ka Haray Su’aalaha'],
                         ['PAID', 'Lacagta Bixiyey'],
@@ -2516,6 +2928,12 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                                   <Monitor className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                                 )}
                                 <span>{v.customer_name || 'Booqde aan magac gelin'}</span>
+                                {v.demo_viewed && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/35 text-sky-300 text-[10px] font-bold">
+                                    <Eye className="w-3 h-3" />
+                                    Demo
+                                  </span>
+                                )}
                               </div>
                               <div className="font-mono-tabular text-[11px] text-slate-400 mt-0.5">
                                 {formatDateTime(v.last_active_at)}
@@ -2603,6 +3021,192 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                     </table>
                   </div>
                 )}
+              </div>
+            </div>
+          ) : section === 'live_chat' ? (
+            <div className="space-y-4">
+              <div className="bg-[#152639] border border-slate-700/70 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-[#F8FAFC]">Wada-hadalka Live Chat &amp; Su’aalaha Dadka</h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Arag dhammaan wada-hadalladii AI-ga iyo su’aalihii ay dadku soo qoreen, kana jawaab si toos ah.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <select
+                    value={chatChannelFilter}
+                    onChange={(e) => setChatChannelFilter(e.target.value as 'ALL' | 'web' | 'whatsapp')}
+                    className="bg-[#0F1E2E] border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-[#F8FAFC] outline-none"
+                  >
+                    <option value="ALL">Dhammaan Channels</option>
+                    <option value="web">Web Live Chat</option>
+                    <option value="whatsapp">WhatsApp</option>
+                  </select>
+                  {(['ALL', 'HUMAN_REQUESTED', 'AI_ACTIVE', 'RESOLVED'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setChatStatusFilter(st)}
+                      className={`px-2.5 py-1.5 rounded-lg font-bold border transition ${
+                        chatStatusFilter === st
+                          ? 'bg-[#10B981]/20 border-[#10B981] text-[#10B981]'
+                          : 'bg-[#0F1E2E] border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {st === 'ALL'
+                        ? 'Dhammaan'
+                        : st === 'HUMAN_REQUESTED'
+                          ? 'U Baahan Jawaab'
+                          : st === 'AI_ACTIVE'
+                            ? 'AI Active'
+                            : 'Resolved'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                {/* Conversation List */}
+                <div className="lg:col-span-4 bg-[#152639] border border-slate-700/70 rounded-xl overflow-hidden flex flex-col max-h-[560px]">
+                  <div className="px-4 py-3 border-b border-slate-700/70 text-xs font-bold text-slate-300">
+                    Wada-hadallada ({chatConversations.length})
+                  </div>
+                  <div className="overflow-y-auto divide-y divide-slate-800 flex-1">
+                    {chatLoading && chatConversations.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-400">Waa la soo dejinayaa...</div>
+                    ) : chatConversations.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-400">
+                        Weli ma jiraan wada-hadallo ama su’aalo la diiwaangeliyey.
+                      </div>
+                    ) : (
+                      chatConversations.map((c) => {
+                        const active = selectedChatId === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => openChatConversation(token, c.id)}
+                            className={`w-full text-left px-4 py-3 transition ${
+                              active ? 'bg-[#10B981]/15 border-l-2 border-[#10B981]' : 'hover:bg-slate-800/40'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-[#F8FAFC] truncate">
+                                {c.pass_code || (c.channel === 'whatsapp' ? 'WhatsApp User' : 'Booqde Web')}
+                              </span>
+                              <span className="text-[10px] font-mono-tabular text-slate-400 shrink-0">
+                                {c.message_count ?? 0} fariin
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 mt-1">
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                c.handoff_status === 'HUMAN_REQUESTED'
+                                  ? 'bg-amber-500/20 text-[#F59E0B]'
+                                  : c.handoff_status === 'RESOLVED'
+                                    ? 'bg-emerald-500/20 text-[#10B981]'
+                                    : 'bg-sky-500/20 text-sky-300'
+                              }`}>
+                                {c.handoff_status}
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                {c.last_message_at ? formatDateTime(c.last_message_at) : ''}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                {/* Transcript & Reply Box */}
+                <div className="lg:col-span-8 bg-[#152639] border border-slate-700/70 rounded-xl overflow-hidden flex flex-col max-h-[560px]">
+                  <div className="px-4 py-3 border-b border-slate-700/70 flex items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-[#F8FAFC]">
+                      {selectedChatId ? 'Faahfaahinta Wada-hadalka & Su’aalaha' : 'Dooro wada-hadal si aad u akhriso'}
+                    </div>
+                    {selectedChatId && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateChatStatus('AI_ACTIVE')}
+                          className="px-2.5 py-1 rounded-lg bg-[#0F1E2E] border border-slate-700 text-[11px] font-bold text-slate-300 hover:border-sky-400"
+                        >
+                          U celi AI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateChatStatus('RESOLVED')}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-[11px] font-bold text-[#10B981]"
+                        >
+                          Xalli (Resolved)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#0F1E2E]/40">
+                    {!selectedChatId ? (
+                      <div className="py-16 text-center text-xs text-slate-400">
+                        <MessageCircle className="w-8 h-8 text-slate-500 mx-auto mb-2" />
+                        Dooro qof dhanka bidix ah si aad u aragto dhammaan su’aalihii uu qoray iyo jawaabihii AI-ga.
+                      </div>
+                    ) : chatMessagesLoading ? (
+                      <div className="py-12 text-center text-xs text-slate-400">Soo dejinaya fariimaha...</div>
+                    ) : chatMessages.length === 0 ? (
+                      <div className="py-12 text-center text-xs text-slate-400">Fariimo lama helin.</div>
+                    ) : (
+                      chatMessages.map((m) => {
+                        const isUser = m.sender_role === 'user' || m.direction === 'inbound';
+                        const isAdmin = m.sender_role === 'admin';
+                        return (
+                          <div key={m.id} className={`flex flex-col ${isUser ? 'items-start' : 'items-end'}`}>
+                            <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
+                              isUser
+                                ? 'bg-[#1E293B] text-[#F8FAFC] border border-slate-700'
+                                : isAdmin
+                                  ? 'bg-[#10B981] text-[#0F1E2E] font-medium'
+                                  : 'bg-[#0D3B2B] text-[#ECF4EF] border border-[#16A36A]/40'
+                            }`}>
+                              <div className={`text-[10px] font-bold mb-1 ${isAdmin ? 'text-[#0F1E2E]/80' : 'text-slate-400'}`}>
+                                {isUser ? 'Macmiil (Su’aal)' : isAdmin ? 'Maamulka (Admin)' : `FitPlan AI${m.specialist ? ` · ${m.specialist}` : ''}`}
+                                {m.created_at ? ` · ${formatDateTime(m.created_at)}` : ''}
+                              </div>
+                              <div>{m.body}</div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {selectedChatId && (
+                    <div className="p-3 border-t border-slate-700/70 flex items-center gap-2 bg-[#152639]">
+                      <input
+                        type="text"
+                        value={chatReplyDraft}
+                        onChange={(e) => setChatReplyDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            handleSendChatReply();
+                          }
+                        }}
+                        placeholder="Qor jawaabtaada maamulka..."
+                        className="flex-1 bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-xl px-3 py-2 text-xs text-[#F8FAFC] outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={chatReplyBusy || !chatReplyDraft.trim()}
+                        onClick={handleSendChatReply}
+                        className="px-4 py-2 rounded-xl bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-[#0F1E2E] text-xs font-extrabold inline-flex items-center gap-1.5"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Dir</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           ) : section === 'support' ? (
@@ -3028,28 +3632,54 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                 </div>
               </div>
             </div>
-          ) : (
-            <div className="bg-[#152639] border border-slate-700/60 rounded-xl overflow-hidden">
-              {/* Filter Toolbar */}
-              <div className="p-4 border-b border-slate-700/60 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                {section === 'orders' ? (
+          ) : section === 'customers' ? (
+            <div className="space-y-4">
+              {/* Active Customers KPI Summary Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="bg-[#152639] border border-slate-700/60 rounded-xl p-4">
+                  <div className="text-[11px] font-semibold text-slate-400">Active Hadda</div>
+                  <div className="text-2xl font-extrabold font-mono-tabular text-[#10B981] mt-1">
+                    {activeCustomersData.activeCount}
+                  </div>
+                </div>
+                <div className="bg-[#152639] border border-amber-500/30 rounded-xl p-4">
+                  <div className="text-[11px] font-semibold text-slate-400">Dhacaya (≤7 Bari)</div>
+                  <div className="text-2xl font-extrabold font-mono-tabular text-[#F59E0B] mt-1">
+                    {activeCustomersData.expiringCount}
+                  </div>
+                </div>
+                <div className="bg-[#152639] border border-red-500/30 rounded-xl p-4">
+                  <div className="text-[11px] font-semibold text-slate-400">Xirmada Dhacday</div>
+                  <div className="text-2xl font-extrabold font-mono-tabular text-red-400 mt-1">
+                    {activeCustomersData.expiredCount}
+                  </div>
+                </div>
+                <div className="bg-[#152639] border border-sky-500/30 rounded-xl p-4">
+                  <div className="text-[11px] font-semibold text-slate-400">Email Ku Xiran</div>
+                  <div className="text-2xl font-extrabold font-mono-tabular text-sky-300 mt-1">
+                    {activeCustomersData.emailLinkedCount}
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-[#152639] border border-slate-700/60 rounded-xl overflow-hidden">
+                <div className="p-4 border-b border-slate-700/60 flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div className="flex items-center gap-1 p-1 bg-[#0F1E2E] rounded-lg overflow-x-auto">
                     {(
                       [
-                        ['ALL', 'Dhammaan'],
-                        ['PENDING_VERIFICATION', 'Sugaya Xaqiijin'],
-                        ['APPROVED', 'La Fasaxay'],
-                        ['REJECTED', 'La Diiday'],
-                        ['REFUNDED', 'Lacag la Celiyey'],
-                        ['REVERSED', 'Dib loo Rogay'],
-                      ] as Array<[StatusFilter, string]>
+                        ['ALL', `Dhammaan (${activeCustomersData.items.length})`],
+                        ['ACTIVE', 'Active'],
+                        ['EXPIRING', '≤7 Bari'],
+                        ['EXPIRED', 'Dhacay'],
+                        ['WITH_EMAIL', 'Leh Email'],
+                      ] as const
                     ).map(([key, label]) => (
                       <button
                         key={key}
                         type="button"
-                        onClick={() => setStatusFilter(key)}
+                        onClick={() => setActiveCustomerFilter(key)}
                         className={`px-3 py-1.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 ${
-                          statusFilter === key
+                          activeCustomerFilter === key
                             ? 'bg-[#152639] text-[#F8FAFC] border border-slate-700'
                             : 'text-slate-400 hover:text-[#F8FAFC]'
                         }`}
@@ -3058,11 +3688,182 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                       </button>
                     ))}
                   </div>
+
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Raadi magac, email, lambar ama QR..."
+                      className="w-full sm:w-64 bg-[#0F1E2E] border border-slate-700 focus:border-[#10B981] rounded-lg pl-8 pr-3 py-2 text-xs text-[#F8FAFC] outline-none"
+                    />
+                  </div>
+                </div>
+
+                {dataLoading && activeCustomersData.filtered.length === 0 ? (
+                  <div className="p-6 space-y-3">
+                    {[1, 2, 3].map((row) => (
+                      <div key={row} className="h-11 rounded-lg bg-[#0F1E2E]/60 animate-pulse" />
+                    ))}
+                  </div>
+                ) : activeCustomersData.filtered.length === 0 ? (
+                  <div className="p-10 text-center">
+                    <Users className="w-8 h-8 text-slate-500 mx-auto mb-2" />
+                    <div className="text-sm font-bold text-[#F8FAFC]">Macmiil active ah lama helin</div>
+                    <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
+                      Marka lacag-bixin la xaqiijiyo, macmiilku halkaan ayuu si toos ah uga soo muuqanayaa iyadoo la arkayo email-kiisa iyo inta bari ee u dhiman.
+                    </p>
+                  </div>
                 ) : (
-                  <div className="text-sm font-bold text-[#F8FAFC]">
-                    Liiska Macaamiisha Buuggoodu Furan Yahay
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-[#0F1E2E]/70 border-b border-slate-700/60 text-slate-400">
+                          <th className="py-3 px-4 font-semibold whitespace-nowrap">Macmiilka</th>
+                          <th className="py-3 px-4 font-semibold whitespace-nowrap">Email &amp; Telefoon</th>
+                          <th className="py-3 px-4 font-semibold whitespace-nowrap">Xirmada &amp; QR</th>
+                          <th className="py-3 px-4 font-semibold whitespace-nowrap">Maalmaha Haray</th>
+                          <th className="py-3 px-4 font-semibold whitespace-nowrap">Xaaladda</th>
+                          <th className="py-3 px-4 font-semibold text-right whitespace-nowrap">Ficil</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800">
+                        {activeCustomersData.filtered.map(({ order, totalDays, remainingDays, pct, state }) => {
+                          const waUrl = buildSafeWhatsAppUrl(order.sender_phone, order.customer_name, remainingDays);
+                          return (
+                            <tr key={order.id} className="hover:bg-slate-800/35 transition-colors">
+                              <td className="py-3 px-4 align-middle">
+                                <div className="font-bold text-[#F8FAFC]">{order.customer_name}</div>
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  {GOAL_LABELS[order.goal] || 'Qorshe FitPlan'}
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-4 align-middle whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5 text-[11px]">
+                                  <Mail className={`w-3.5 h-3.5 ${order.customer_email ? 'text-sky-300' : 'text-slate-500'}`} />
+                                  <span className={order.customer_email ? 'text-sky-200 font-semibold' : 'text-slate-500'}>
+                                    {order.customer_email || 'Email lama gelin'}
+                                  </span>
+                                </div>
+                                <div className="font-mono-tabular text-[11px] text-[#F59E0B] font-bold mt-0.5">
+                                  {order.sender_phone}
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-4 align-middle whitespace-nowrap">
+                                <div className="font-semibold text-[#F8FAFC]">
+                                  {PLAN_LABELS[order.plan_id] || order.plan_id} · <span className="font-mono-tabular">${order.amount_usd}</span>
+                                </div>
+                                <div className="font-mono-tabular text-[11px] text-slate-400 mt-0.5">
+                                  QR: <span className="text-[#F59E0B] font-bold">{order.pass_code || '—'}</span>
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-4 align-middle min-w-[160px]">
+                                <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular mb-1">
+                                  <span className={`font-extrabold ${
+                                    state === 'EXPIRED'
+                                      ? 'text-red-400'
+                                      : state === 'EXPIRING'
+                                        ? 'text-[#F59E0B]'
+                                        : 'text-[#10B981]'
+                                  }`}>
+                                    {remainingDays} / {totalDays} bari
+                                  </span>
+                                  <span className="text-slate-400">{formatExpiryDate(order.pass_expires_at)}</span>
+                                </div>
+                                <div className="h-1.5 w-full rounded-full bg-[#0F1E2E] overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${
+                                      state === 'EXPIRED'
+                                        ? 'bg-red-500'
+                                        : state === 'EXPIRING'
+                                          ? 'bg-[#F59E0B]'
+                                          : 'bg-[#10B981]'
+                                    }`}
+                                    style={{ width: `${Math.max(state === 'EXPIRED' ? 0 : 4, pct)}%` }}
+                                  />
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-4 align-middle whitespace-nowrap">
+                                {state === 'EXPIRED' ? (
+                                  <span className="px-2 py-1 rounded-md bg-red-500/15 border border-red-500/40 text-red-300 text-[11px] font-bold">
+                                    Dhacay
+                                  </span>
+                                ) : state === 'EXPIRING' ? (
+                                  <span className="px-2 py-1 rounded-md bg-amber-500/15 border border-amber-500/40 text-[#F59E0B] text-[11px] font-bold">
+                                    Ku dhow ({remainingDays}b)
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/40 text-[#10B981] text-[11px] font-bold">
+                                    Active
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="py-3 px-4 align-middle text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => openCustomer360(order.pass_code || order.reference_id)}
+                                    className="px-2.5 py-1.5 rounded-lg border border-slate-600 hover:border-[#10B981] text-slate-200 font-semibold text-xs transition whitespace-nowrap shrink-0"
+                                  >
+                                    360 / Xogta
+                                  </button>
+                                  {waUrl && (
+                                    <a
+                                      href={waUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="px-2.5 py-1.5 rounded-lg bg-[#10B981]/15 border border-[#10B981]/40 hover:bg-[#10B981]/25 text-[#10B981] font-bold text-xs inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                                    >
+                                      <MessageCircle className="w-3.5 h-3.5" />
+                                      <span>WhatsApp</span>
+                                    </a>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 )}
+              </div>
+            </div>
+          ) : (
+            <div className="bg-[#152639] border border-slate-700/60 rounded-xl overflow-hidden">
+              {/* Filter Toolbar */}
+              <div className="p-4 border-b border-slate-700/60 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex items-center gap-1 p-1 bg-[#0F1E2E] rounded-lg overflow-x-auto">
+                  {(
+                    [
+                      ['ALL', 'Dhammaan'],
+                      ['PENDING_VERIFICATION', 'Sugaya Xaqiijin'],
+                      ['APPROVED', 'La Fasaxay'],
+                      ['REJECTED', 'La Diiday'],
+                      ['REFUNDED', 'Lacag la Celiyey'],
+                      ['REVERSED', 'Dib loo Rogay'],
+                    ] as Array<[StatusFilter, string]>
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setStatusFilter(key)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                        statusFilter === key
+                          ? 'bg-[#152639] text-[#F8FAFC] border border-slate-700'
+                          : 'text-slate-400 hover:text-[#F8FAFC]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
 
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                   <select
@@ -3139,6 +3940,9 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
 
                               <td className="py-3 px-4 align-middle">
                                 <div className="font-semibold text-[#F8FAFC]">{order.customer_name}</div>
+                                {order.customer_email && (
+                                  <div className="text-[11px] text-sky-300 font-medium mt-0.5">{order.customer_email}</div>
+                                )}
                                 <div className="text-[11px] text-slate-400 mt-0.5">
                                   {GOAL_LABELS[order.goal] || 'Qorshe FitPlan'}
                                   {order.customer_note ? ` · ${order.customer_note}` : ''}
@@ -3439,10 +4243,14 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                 <div className="text-center py-8 text-slate-400">Soo saarista xogta Customer 360...</div>
               ) : customer360Data ? (
                 <>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                     <div className="bg-[#0F1E2E] border border-slate-700 rounded-xl p-3">
                       <div className="text-slate-400">Telefoon</div>
                       <div className="font-mono font-bold text-[#F59E0B] mt-0.5">{customer360Data.phone || 'Lama hayo (Unavailable)'}</div>
+                    </div>
+                    <div className="bg-[#0F1E2E] border border-slate-700 rounded-xl p-3">
+                      <div className="text-slate-400">Email</div>
+                      <div className="font-semibold text-sky-300 mt-0.5 truncate">{customer360Data.email || 'Lama gelin'}</div>
                     </div>
                     <div className="bg-[#0F1E2E] border border-slate-700 rounded-xl p-3">
                       <div className="text-slate-400">Pass Code</div>
