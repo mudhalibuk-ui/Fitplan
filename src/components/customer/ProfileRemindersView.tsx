@@ -1189,6 +1189,50 @@ export function ProfileRemindersView({
 
               <div className="rounded-xl border border-[#E2E8F0] dark:border-[#243B31] p-4 space-y-3">
                 <label className="flex items-center justify-between gap-2 text-sm font-bold text-[#123D2B] dark:text-[#ECF4EF] cursor-pointer">
+                  <span>{so ? 'Xusuusinta Hurdada' : 'Sleep / Bedtime Reminder'}</span>
+                  <input
+                    type="checkbox"
+                    checked={reminders.sleep?.enabled ?? true}
+                    onChange={(e) =>
+                      onChangeReminders({
+                        ...reminders,
+                        sleep: {
+                          enabled: e.target.checked,
+                          bedtime: reminders.sleep?.bedtime || '22:00',
+                        },
+                      })
+                    }
+                    className="w-4 h-4 accent-[#16A36A]"
+                  />
+                </label>
+                <div className="space-y-1.5 text-xs">
+                  <label className="text-[#5C6B63] dark:text-[#98B2A6] block">
+                    {so ? 'Waqtiga hurdada' : 'Bedtime'}
+                  </label>
+                  <input
+                    type="time"
+                    value={reminders.sleep?.bedtime || '22:00'}
+                    onChange={(e) =>
+                      onChangeReminders({
+                        ...reminders,
+                        sleep: {
+                          enabled: reminders.sleep?.enabled ?? true,
+                          bedtime: e.target.value,
+                        },
+                      })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-lg border border-[#CBD5E1] dark:border-[#2B463B] bg-white dark:bg-[#0D1A14] font-mono-tabular font-bold text-[#123D2B] dark:text-[#ECF4EF]"
+                  />
+                  <p className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6]">
+                    {so
+                      ? 'Waxay kuu soo diraysaa su’aal Haa/Maya ah si aad hal taabasho hurdadaada ugu diiwaangeliso.'
+                      : 'Sends a Yes/No check-in so you can log tonight’s sleep in one tap.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E2E8F0] dark:border-[#243B31] p-4 space-y-3">
+                <label className="flex items-center justify-between gap-2 text-sm font-bold text-[#123D2B] dark:text-[#ECF4EF] cursor-pointer">
                   <span>{so ? 'Saacadaha Aamusan' : 'Quiet Hours'}</span>
                   <input
                     type="checkbox"

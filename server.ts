@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
 import QRCode from 'qrcode';
+import * as webpush from 'web-push';
 import {
   ALLOWED_EXERCISE_POSES,
   VEO_VIDEO_MODEL,
@@ -4854,6 +4855,117 @@ Rules:
     try {
       const filter = sanitizeText(req.query.filter, 30).toUpperCase() || 'ALL';
       const searchQ = sanitizeText(req.query.q, 80).toLowerCase();
+      const defaultTotalSteps = QUESTIONNAIRE_FUNNEL_STEPS.length;
+      const requestedLimit = Number(req.query.limit);
+      const listLimit = Number.isFinite(requestedLimit)
+        ? Math.max(50, Math.min(500, Math.floor(requestedLimit)))
+        : 250;
+
+      // 1. Exact summary totals across ALL visitor_sessions (no 1,000-row cap)
+      const aggRow = await db.get<{
+        total_visitors: number;
+        completed_count: number;
+        reached_payment_count: number;
+        payment_submitted_count: number;
+        paid_approved_count: number;
+        pending_payment_count: number;
+        rejected_payment_count: number;
+        demo_viewers_count: number;
+        mobile_visitors_count: number;
+      }>(
+        `SELECT
+           COUNT(*) AS total_visitors,
+           SUM(CASE WHEN vs.completed_questions = 1 OR vs.highest_step >= COALESCE(NULLIF(vs.total_steps, 0), ?) THEN 1 ELSE 0 END) AS completed_count,
+           SUM(CASE WHEN vs.reached_payment = 1 OR vs.completed_questions = 1 OR vs.highest_step >= COALESCE(NULLIF(vs.total_steps, 0), ?) THEN 1 ELSE 0 END) AS reached_payment_count,
+           SUM(CASE WHEN vs.payment_submitted = 1 OR po.status IS NOT NULL THEN 1 ELSE 0 END) AS payment_submitted_count,
+           SUM(CASE WHEN po.status = 'APPROVED' THEN 1 ELSE 0 END) AS paid_approved_count,
+           SUM(CASE WHEN po.status = 'PENDING_VERIFICATION' OR (po.status IS NULL AND vs.payment_submitted = 1) THEN 1 ELSE 0 END) AS pending_payment_count,
+           SUM(CASE WHEN po.status = 'REJECTED' THEN 1 ELSE 0 END) AS rejected_payment_count,
+           SUM(CASE WHEN vs.demo_viewed = 1 THEN 1 ELSE 0 END) AS demo_viewers_count,
+           SUM(CASE WHEN vs.device_type IN ('mobile', 'tablet') THEN 1 ELSE 0 END) AS mobile_visitors_count
+         FROM visitor_sessions vs
+         LEFT JOIN payment_orders po ON vs.order_reference_id <> '' AND vs.order_reference_id = po.reference_id`,
+        [defaultTotalSteps, defaultTotalSteps],
+      );
+
+      const totalVisitors = Number(aggRow?.total_visitors) || 0;
+      const completedQuestionsCount = Number(aggRow?.completed_count) || 0;
+      const reachedPaymentCount = Number(aggRow?.reached_payment_count) || 0;
+      const paymentSubmittedCount = Number(aggRow?.payment_submitted_count) || 0;
+      const paidApprovedCount = Number(aggRow?.paid_approved_count) || 0;
+      const pendingPaymentCount = Number(aggRow?.pending_payment_count) || 0;
+      const rejectedPaymentCount = Number(aggRow?.rejected_payment_count) || 0;
+      const demoViewersCount = Number(aggRow?.demo_viewers_count) || 0;
+      const mobileVisitorsCount = Number(aggRow?.mobile_visitors_count) || 0;
+      const desktopVisitorsCount = Math.max(0, totalVisitors - mobileVisitorsCount);
+
+      // 2. Exact funnel distribution across ALL visitor_sessions via compact GROUP BY
+      const stepBuckets = await db.all<{
+        highest_step: number;
+        total_steps: number;
+        completed_questions: number;
+        cnt: number;
+      }>(
+        `SELECT vs.highest_step, vs.total_steps, vs.completed_questions, COUNT(*) AS cnt
+         FROM visitor_sessions vs
+         GROUP BY vs.highest_step, vs.total_steps, vs.completed_questions`,
+      );
+
+      let highestStepSum = 0;
+      const normalizedBuckets = stepBuckets.map((b) => {
+        const totalSteps = Math.max(1, Number(b.total_steps) || defaultTotalSteps);
+        const highestStep = Math.max(1, Math.min(totalSteps, Number(b.highest_step) || 1));
+        const completed = Number(b.completed_questions) === 1 || highestStep >= totalSteps;
+        const cnt = Number(b.cnt) || 0;
+        highestStepSum += highestStep * cnt;
+        return { highestStep, completed, cnt };
+      });
+
+      const funnelSteps = QUESTIONNAIRE_FUNNEL_STEPS.map((stepMeta) => {
+        let reachedCount = 0;
+        let stoppedHereCount = 0;
+        for (const b of normalizedBuckets) {
+          if (b.highestStep >= stepMeta.step) reachedCount += b.cnt;
+          if (b.highestStep === stepMeta.step && !b.completed) stoppedHereCount += b.cnt;
+        }
+        const reachPct = totalVisitors > 0 ? Math.round((reachedCount / totalVisitors) * 100) : 0;
+        return {
+          step: stepMeta.step,
+          label: stepMeta.label,
+          reachedCount,
+          stoppedHereCount,
+          reachPct,
+        };
+      });
+
+      // 3. Filter & search across ALL visitor_sessions in SQL, returning newest matching rows
+      const whereParts: string[] = [];
+      const whereParams: Array<string | number> = [];
+      const completedExpr = `(vs.completed_questions = 1 OR vs.highest_step >= COALESCE(NULLIF(vs.total_steps, 0), ?))`;
+
+      if (filter === 'COMPLETED') {
+        whereParts.push(completedExpr);
+        whereParams.push(defaultTotalSteps);
+      } else if (filter === 'DROPPED') {
+        whereParts.push(`NOT ${completedExpr}`);
+        whereParams.push(defaultTotalSteps);
+      } else if (filter === 'DEMO_VIEWED') {
+        whereParts.push('vs.demo_viewed = 1');
+      } else if (filter === 'PAID') {
+        whereParts.push(`po.status = 'APPROVED'`);
+      } else if (filter === 'SUBMITTED_UNPAID') {
+        whereParts.push(`(vs.payment_submitted = 1 OR po.status IS NOT NULL) AND COALESCE(po.status, 'PENDING_VERIFICATION') <> 'APPROVED'`);
+      }
+
+      if (searchQ) {
+        const likePattern = `%${searchQ}%`;
+        whereParts.push(
+          `(LOWER(COALESCE(po.customer_name, vs.customer_name, '')) LIKE ? OR LOWER(COALESCE(po.sender_phone, '')) LIKE ? OR LOWER(COALESCE(vs.order_reference_id, '')) LIKE ? OR LOWER(COALESCE(vs.last_step_label, '')) LIKE ? OR LOWER(COALESCE(vs.goal, '')) LIKE ?)`,
+        );
+        whereParams.push(likePattern, likePattern, likePattern, likePattern, likePattern);
+      }
+
+      const whereSql = whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';
 
       interface VisitorJoinedRow {
         session_id: string;
@@ -4882,7 +4994,7 @@ Rules:
         order_plan_id: string | null;
       }
 
-      const allRows = await db.all<VisitorJoinedRow>(
+      const filteredRows = await db.all<VisitorJoinedRow>(
         `SELECT
            vs.session_id,
            vs.highest_step,
@@ -4910,23 +5022,14 @@ Rules:
            po.plan_id AS order_plan_id
          FROM visitor_sessions vs
          LEFT JOIN payment_orders po ON vs.order_reference_id <> '' AND vs.order_reference_id = po.reference_id
+         ${whereSql}
          ORDER BY vs.last_active_at DESC
-         LIMIT 1000`
+         LIMIT ?`,
+        [...whereParams, listLimit],
       );
 
-      let completedQuestionsCount = 0;
-      let reachedPaymentCount = 0;
-      let paymentSubmittedCount = 0;
-      let paidApprovedCount = 0;
-      let pendingPaymentCount = 0;
-      let rejectedPaymentCount = 0;
-      let mobileVisitorsCount = 0;
-      let desktopVisitorsCount = 0;
-      let demoViewersCount = 0;
-      let highestStepSum = 0;
-
-      const normalizedRows = allRows.map((r) => {
-        const totalSteps = Math.max(1, Number(r.total_steps) || QUESTIONNAIRE_FUNNEL_STEPS.length);
+      const filteredVisitors = filteredRows.map((r) => {
+        const totalSteps = Math.max(1, Number(r.total_steps) || defaultTotalSteps);
         const highestStep = Math.max(1, Math.min(totalSteps, Number(r.highest_step) || 1));
         const completed = Number(r.completed_questions) === 1 || highestStep >= totalSteps;
         const reachedPay = Number(r.reached_payment) === 1 || completed;
@@ -4937,19 +5040,6 @@ Rules:
           : submittedPay
           ? 'PENDING_VERIFICATION'
           : 'NONE';
-
-        if (completed) completedQuestionsCount++;
-        if (reachedPay) reachedPaymentCount++;
-        if (submittedPay) paymentSubmittedCount++;
-        if (demoViewed) demoViewersCount++;
-        if (paymentStatus === 'APPROVED') paidApprovedCount++;
-        else if (paymentStatus === 'PENDING_VERIFICATION') pendingPaymentCount++;
-        else if (paymentStatus === 'REJECTED') rejectedPaymentCount++;
-
-        if (r.device_type === 'mobile' || r.device_type === 'tablet') mobileVisitorsCount++;
-        else desktopVisitorsCount++;
-
-        highestStepSum += highestStep;
 
         return {
           session_id: r.session_id,
@@ -4979,45 +5069,6 @@ Rules:
           last_active_at: r.last_active_at,
         };
       });
-
-      const totalVisitors = normalizedRows.length;
-      const funnelSteps = QUESTIONNAIRE_FUNNEL_STEPS.map((stepMeta) => {
-        const reachedCount = normalizedRows.filter((v) => v.highest_step >= stepMeta.step).length;
-        const stoppedHereCount = normalizedRows.filter(
-          (v) => v.highest_step === stepMeta.step && !v.completed_questions
-        ).length;
-        const reachPct = totalVisitors > 0 ? Math.round((reachedCount / totalVisitors) * 100) : 0;
-        return {
-          step: stepMeta.step,
-          label: stepMeta.label,
-          reachedCount,
-          stoppedHereCount,
-          reachPct,
-        };
-      });
-
-      const filteredVisitors = normalizedRows
-        .filter((v) => {
-          if (filter === 'COMPLETED') return v.completed_questions;
-          if (filter === 'DROPPED') return !v.completed_questions;
-          if (filter === 'DEMO_VIEWED') return v.demo_viewed;
-          if (filter === 'PAID') return v.payment_status === 'APPROVED';
-          if (filter === 'SUBMITTED_UNPAID') {
-            return v.payment_submitted && v.payment_status !== 'APPROVED';
-          }
-          return true;
-        })
-        .filter((v) => {
-          if (!searchQ) return true;
-          return (
-            v.customer_name.toLowerCase().includes(searchQ) ||
-            v.sender_phone.toLowerCase().includes(searchQ) ||
-            v.order_reference_id.toLowerCase().includes(searchQ) ||
-            v.last_step_label.toLowerCase().includes(searchQ) ||
-            v.goal.toLowerCase().includes(searchQ)
-          );
-        })
-        .slice(0, 150);
 
       res.json({
         success: true,
@@ -7456,11 +7507,56 @@ Rules:
         handoffTriggered: true,
       });
 
+      const resolvedName =
+        customerContext.customerName ||
+        sanitizeText(req.body?.customerName, 80) ||
+        'Macmiil';
+      const supportWhatsappNumber = sanitizeWhatsappNumber(
+        await getSetting('support_whatsapp_number', ''),
+      );
+      const whatsappConfigured = isWhatsappSupportConfigured(supportWhatsappNumber);
+      const refLine = customerContext.latestOrder?.referenceId
+        ? `\nOrder: ${customerContext.latestOrder.referenceId}`
+        : customerContext.passCode
+          ? `\nPass: ${customerContext.passCode}`
+          : '';
+      const whatsappSummary = [
+        `FitPlan Live Chat — Codsi Qof Toos ah`,
+        `Magaca: ${resolvedName}`,
+        `Ref: ${requestId}${refLine}`,
+        `Sabab/Su’aal: ${reason}`,
+      ].join('\n');
+
+      const whatsappHandoffUrl = whatsappConfigured
+        ? `https://wa.me/${supportWhatsappNumber}?text=${encodeURIComponent(whatsappSummary)}`
+        : '';
+
+      let whatsappForwarded = false;
+      const waConfig = resolveWhatsAppConfig(process.env);
+      if (whatsappConfigured && waConfig.configured) {
+        try {
+          const sendRes = await sendWhatsAppTextMessage({
+            config: waConfig,
+            to: supportWhatsappNumber,
+            body: whatsappSummary,
+          });
+          whatsappForwarded = sendRes.ok;
+          if (!sendRes.ok) {
+            console.warn('WhatsApp handoff forward skipped:', sendRes.safeError);
+          }
+        } catch (waErr) {
+          console.warn('WhatsApp handoff forward error:', redactSensitiveTokens(String(waErr)));
+        }
+      }
+
       return res.json({
         success: true,
         conversationId: conversation.id,
         requestId,
         handoffStatus: 'HUMAN_REQUESTED',
+        whatsappConfigured,
+        whatsappForwarded,
+        whatsappHandoffUrl,
       });
     } catch (err) {
       console.error('AI assistant handoff error:', redactSensitiveTokens(String(err)));
@@ -7470,6 +7566,462 @@ Rules:
       });
     }
   });
+
+  // ---------------------------------------------------------------------------
+  // TRUE BACKGROUND WEB PUSH (VAPID) — Wakes closed phones with Haa / Maya
+  // ---------------------------------------------------------------------------
+  let vapidReadyPromise: Promise<{ publicKey: string }> | null = null;
+  let pushSchedulerRunning = false;
+
+  const ensureVapidConfig = async (): Promise<{ publicKey: string }> => {
+    if (!vapidReadyPromise) {
+      vapidReadyPromise = (async () => {
+        let pub = String(process.env.VAPID_PUBLIC_KEY || '').trim();
+        let priv = String(process.env.VAPID_PRIVATE_KEY || '').trim();
+        if (!pub || !priv) {
+          pub = String((await getSetting('webpush_vapid_public', '')) || '').trim();
+          priv = String((await getSetting('webpush_vapid_private', '')) || '').trim();
+        }
+        if (!pub || !priv) {
+          const keys = webpush.generateVAPIDKeys();
+          pub = keys.publicKey;
+          priv = keys.privateKey;
+          await setSetting('webpush_vapid_public', pub);
+          await setSetting('webpush_vapid_private', priv);
+        }
+        const contact = String(process.env.VAPID_CONTACT_EMAIL || 'mailto:support@fitplansomalia.com').trim();
+        webpush.setVapidDetails(contact, pub, priv);
+        return { publicKey: pub };
+      })().catch((err) => {
+        vapidReadyPromise = null;
+        throw err;
+      });
+    }
+    return vapidReadyPromise;
+  };
+
+  const isValidHttpsPushEndpoint = (raw: unknown): string | null => {
+    const str = typeof raw === 'string' ? raw.trim() : '';
+    if (!str || str.length > 2048) return null;
+    try {
+      const parsed = new URL(str);
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  };
+
+  const parseHhmmToMinServer = (hhmm: unknown): number | null => {
+    if (typeof hhmm !== 'string') return null;
+    const m = hhmm.trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return null;
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+    return h * 60 + min;
+  };
+
+  const getTzDateAndHhmmServer = (timezone: string): { dateIso: string; hhmm: string } => {
+    const safeTz = timezone && timezone.length < 80 ? timezone : 'Africa/Mogadishu';
+    const now = new Date();
+    let dateIso = now.toISOString().slice(0, 10);
+    let hhmm = `${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')}`;
+    try {
+      const dateParts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: safeTz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(now);
+      const y = dateParts.find((p) => p.type === 'year')?.value;
+      const mo = dateParts.find((p) => p.type === 'month')?.value;
+      const d = dateParts.find((p) => p.type === 'day')?.value;
+      if (y && mo && d) dateIso = `${y}-${mo}-${d}`;
+
+      const timeParts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: safeTz,
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(now);
+      const hhRaw = timeParts.find((p) => p.type === 'hour')?.value || '00';
+      const hh = hhRaw === '24' ? '00' : hhRaw;
+      const mm = timeParts.find((p) => p.type === 'minute')?.value || '00';
+      hhmm = `${hh}:${mm}`;
+    } catch {
+      // fallback to UTC
+    }
+    return { dateIso, hhmm };
+  };
+
+  const isInQuietHoursServer = (
+    nowMin: number,
+    quietHours?: { enabled?: boolean; start?: string; end?: string },
+  ): boolean => {
+    if (!quietHours?.enabled) return false;
+    const s = parseHhmmToMinServer(quietHours.start);
+    const e = parseHhmmToMinServer(quietHours.end);
+    if (s === null || e === null || s === e) return false;
+    if (s < e) return nowMin >= s && nowMin < e;
+    return nowMin >= s || nowMin < e;
+  };
+
+  interface ServerPushCandidate {
+    dedupKey: string;
+    title: string;
+    body: string;
+    category: 'water' | 'meal' | 'workout' | 'sleep';
+    mealSlot?: string;
+    yesTitle: string;
+    noTitle: string;
+  }
+
+  const evaluateServerPushReminders = (
+    remindersRaw: unknown,
+    language: 'so' | 'en',
+    dateIso: string,
+    currentHhmm: string,
+    sentKeys: Record<string, string>,
+  ): ServerPushCandidate[] => {
+    if (!remindersRaw || typeof remindersRaw !== 'object') return [];
+    const settings = remindersRaw as Record<string, unknown>;
+    if (!settings.enabled || !settings.browserNotificationsEnabled) return [];
+    const nowMin = parseHhmmToMinServer(currentHhmm);
+    if (nowMin === null) return [];
+    if (isInQuietHoursServer(nowMin, settings.quietHours as { enabled?: boolean; start?: string; end?: string })) {
+      return [];
+    }
+    const so = language !== 'en';
+    const out: ServerPushCandidate[] = [];
+
+    // Meals
+    if (Array.isArray(settings.meals)) {
+      for (const rawMeal of settings.meals) {
+        if (!rawMeal || typeof rawMeal !== 'object') continue;
+        const m = rawMeal as Record<string, unknown>;
+        if (!m.enabled) continue;
+        const mMin = parseHhmmToMinServer(m.time);
+        if (mMin === null || nowMin < mMin || nowMin > mMin + 5) continue;
+        const slot = String(m.slotType || 'meal');
+        const id = String(m.id || slot);
+        const dedupKey = `${dateIso}:meal:${id}:${String(m.time)}`;
+        if (sentKeys[dedupKey]) continue;
+        const label = so
+          ? String(m.labelSo || 'Cuntadaada')
+          : String(m.labelEn || 'Your meal');
+        out.push({
+          dedupKey,
+          category: 'meal',
+          mealSlot: slot,
+          title: so ? `Waqtigii ${label}!` : `Time for ${label}!`,
+          body: so
+            ? `Ma cuntay ${label} (${String(m.time)})? Riix Haa si aan u record gareyno ama Maya si aan gadaal kuugu xasuusinno.`
+            : `Did you eat ${label} (${String(m.time)})? Tap Yes to log it or No to remind you later.`,
+          yesTitle: so ? 'Haa, waan cunay' : 'Yes, ate it',
+          noTitle: so ? 'Maya, gadaal' : 'No, later',
+        });
+      }
+    }
+
+    // Water
+    const water = settings.water as { enabled?: boolean; intervalMinutes?: number; startTime?: string; endTime?: string } | undefined;
+    if (water?.enabled) {
+      const startMin = parseHhmmToMinServer(water.startTime) ?? 8 * 60;
+      const endMin = parseHhmmToMinServer(water.endTime) ?? 21 * 60;
+      const interval = Math.max(30, Math.min(360, Number(water.intervalMinutes) || 120));
+      if (nowMin >= startMin && nowMin <= endMin) {
+        const diff = nowMin - startMin;
+        const rem = diff % interval;
+        if (diff > 0 && rem >= 0 && rem <= 4) {
+          const slotIdx = Math.floor(diff / interval);
+          const dedupKey = `${dateIso}:water:${slotIdx}`;
+          if (!sentKeys[dedupKey]) {
+            out.push({
+              dedupKey,
+              category: 'water',
+              title: so ? 'Biyo ma cabtay?' : 'Did you drink water?',
+              body: so
+                ? 'Cab hal koob oo biyo ah hadda. Riix Haa (+1 koob) si toos loogu record gareeyo ama Maya si 20 daq kadib laguu xasuusiyo.'
+                : 'Have a glass of water now. Tap Yes (+1 cup) to record it or No to remind in 20 min.',
+              yesTitle: so ? 'Haa, +1 koob' : 'Yes, +1 cup',
+              noTitle: so ? 'Maya, gadaal' : 'No, later',
+            });
+          }
+        }
+      }
+    }
+
+    // Workout
+    const workout = settings.workout as { enabled?: boolean; time?: string; leadMinutes?: number } | undefined;
+    if (workout?.enabled) {
+      const wMin = parseHhmmToMinServer(workout.time);
+      const lead = Math.max(0, Math.min(60, Number(workout.leadMinutes) || 0));
+      if (wMin !== null) {
+        const triggerMin = Math.max(0, wMin - lead);
+        if (nowMin >= triggerMin && nowMin <= triggerMin + 5) {
+          const dedupKey = `${dateIso}:workout:${String(workout.time)}:${lead}`;
+          if (!sentKeys[dedupKey]) {
+            out.push({
+              dedupKey,
+              category: 'workout',
+              title: so ? 'Waqtigii Jimicsiga!' : 'Workout Time!',
+              body: so
+                ? `Jimicsigaagu waa ${String(workout.time)}. Ma samaysay jimicsigaaga? Riix Haa ama Maya.`
+                : `Your workout is at ${String(workout.time)}. Did you complete it? Tap Yes or No.`,
+              yesTitle: so ? 'Haa, waan dhammeeyey' : 'Yes, done',
+              noTitle: so ? 'Maya, gadaal' : 'No, later',
+            });
+          }
+        }
+      }
+    }
+
+    // Sleep bedtime
+    const sleep = settings.sleep as { enabled?: boolean; bedtime?: string } | undefined;
+    if (sleep?.enabled) {
+      const sMin = parseHhmmToMinServer(sleep.bedtime);
+      if (sMin !== null && nowMin >= sMin && nowMin <= sMin + 5) {
+        const dedupKey = `${dateIso}:sleep:${String(sleep.bedtime)}`;
+        if (!sentKeys[dedupKey]) {
+          out.push({
+            dedupKey,
+            category: 'sleep',
+            title: so ? 'Waqtigii Hurdada!' : 'Bedtime Reminder!',
+            body: so
+              ? 'Jidhku hurdada ayuu ku soo kabtaa. Ma diyaar u tahay inaad seexato? Riix Haa si loo kaydiyo ama Maya.'
+              : 'Recovery happens during sleep. Ready for bed? Tap Yes to log or No to remind later.',
+            yesTitle: so ? 'Haa, waan seexanayaa' : 'Yes, sleeping',
+            noTitle: so ? 'Maya, gadaal' : 'No, later',
+          });
+        }
+      }
+    }
+
+    return out;
+  };
+
+  interface PushSubRow {
+    endpoint_hash: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    pass_code: string;
+    language: string;
+    timezone: string;
+    reminders_json: string;
+    last_sent_keys_json: string;
+  }
+
+  const sendPushToSubscription = async (
+    row: PushSubRow,
+    candidate: ServerPushCandidate,
+  ): Promise<'sent' | 'expired' | 'error'> => {
+    await ensureVapidConfig();
+    const payload = JSON.stringify({
+      title: candidate.title,
+      body: candidate.body,
+      icon: '/pwa-192x192.png',
+      badge: '/pwa-192x192.png',
+      tag: `fitplan-${candidate.category}`,
+      requireInteraction: true,
+      data: {
+        category: candidate.category,
+        mealSlot: candidate.mealSlot || '',
+        dedupKey: candidate.dedupKey,
+      },
+      actions: [
+        { action: 'yes', title: candidate.yesTitle },
+        { action: 'no', title: candidate.noTitle },
+      ],
+    });
+    try {
+      await webpush.sendNotification(
+        {
+          endpoint: row.endpoint,
+          keys: { p256dh: row.p256dh, auth: row.auth },
+        },
+        payload,
+        { TTL: 3600 },
+      );
+      return 'sent';
+    } catch (err: unknown) {
+      const statusCode =
+        err && typeof err === 'object' && 'statusCode' in err
+          ? Number((err as { statusCode?: unknown }).statusCode)
+          : 0;
+      if (statusCode === 404 || statusCode === 410) {
+        await db.run('DELETE FROM push_subscriptions WHERE endpoint_hash = ?', [row.endpoint_hash]);
+        return 'expired';
+      }
+      console.warn('Web push send failed:', statusCode || String(err));
+      return 'error';
+    }
+  };
+
+  const runBackgroundPushSchedulerTick = async (): Promise<void> => {
+    if (pushSchedulerRunning) return;
+    pushSchedulerRunning = true;
+    try {
+      const rows = await db.all<PushSubRow>(
+        'SELECT endpoint_hash, endpoint, p256dh, auth, pass_code, language, timezone, reminders_json, last_sent_keys_json FROM push_subscriptions',
+      );
+      if (!rows || rows.length === 0) return;
+
+      for (const row of rows) {
+        try {
+          const reminders = JSON.parse(row.reminders_json || '{}');
+          const sentKeysRaw = JSON.parse(row.last_sent_keys_json || '{}');
+          const sentKeys: Record<string, string> =
+            sentKeysRaw && typeof sentKeysRaw === 'object' ? { ...sentKeysRaw } : {};
+          const tz = row.timezone || 'Africa/Mogadishu';
+          const { dateIso, hhmm } = getTzDateAndHhmmServer(tz);
+          const lang: 'so' | 'en' = row.language === 'en' ? 'en' : 'so';
+
+          const due = evaluateServerPushReminders(reminders, lang, dateIso, hhmm, sentKeys);
+          if (due.length === 0) continue;
+
+          const first = due[0];
+          const status = await sendPushToSubscription(row, first);
+          if (status === 'sent') {
+            // Keep only recent keys (current day) to stay compact
+            const nextKeys: Record<string, string> = {};
+            for (const [k, v] of Object.entries(sentKeys)) {
+              if (k.startsWith(dateIso)) nextKeys[k] = String(v);
+            }
+            nextKeys[first.dedupKey] = new Date().toISOString();
+            await db.run(
+              'UPDATE push_subscriptions SET last_sent_keys_json = ?, updated_at = ? WHERE endpoint_hash = ?',
+              [JSON.stringify(nextKeys), new Date().toISOString(), row.endpoint_hash],
+            );
+          }
+        } catch {
+          // continue to next subscription safely
+        }
+      }
+    } catch (err) {
+      console.warn('Background push scheduler tick error:', redactSensitiveTokens(String(err)));
+    } finally {
+      pushSchedulerRunning = false;
+    }
+  };
+
+  app.get('/api/push/public-key', rateLimitMiddleware('push-key', 60, 60_000), async (_req, res) => {
+    try {
+      const { publicKey } = await ensureVapidConfig();
+      return res.json({ success: true, publicKey });
+    } catch (err) {
+      console.error('VAPID public-key error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'VAPID configuration unavailable.' });
+    }
+  });
+
+  app.post('/api/push/subscribe', rateLimitMiddleware('push-sub', 30, 60_000), async (req, res) => {
+    try {
+      const sub = req.body?.subscription as
+        | { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } }
+        | undefined;
+      const endpoint = isValidHttpsPushEndpoint(sub?.endpoint);
+      const p256dh = typeof sub?.keys?.p256dh === 'string' ? sub.keys.p256dh.trim() : '';
+      const auth = typeof sub?.keys?.auth === 'string' ? sub.keys.auth.trim() : '';
+      if (!endpoint || !p256dh || !auth || p256dh.length > 255 || auth.length > 255) {
+        return res.status(400).json({ success: false, message: 'Invalid push subscription payload.' });
+      }
+
+      const endpointHash = sha256Hex(endpoint);
+      const language = req.body?.language === 'en' ? 'en' : 'so';
+      const timezone = sanitizeText(req.body?.timezone, 80) || 'Africa/Mogadishu';
+      const passCode = sanitizeText(req.body?.passCode, 80);
+      const remindersObj =
+        req.body?.reminders && typeof req.body.reminders === 'object' ? req.body.reminders : {};
+      const remindersJson = JSON.stringify(remindersObj).slice(0, 12000);
+      const nowIso = new Date().toISOString();
+
+      const existing = await db.get<{ endpoint_hash: string }>(
+        'SELECT endpoint_hash FROM push_subscriptions WHERE endpoint_hash = ?',
+        [endpointHash],
+      );
+      if (existing) {
+        await db.run(
+          'UPDATE push_subscriptions SET endpoint = ?, p256dh = ?, auth = ?, pass_code = ?, language = ?, timezone = ?, reminders_json = ?, updated_at = ? WHERE endpoint_hash = ?',
+          [endpoint, p256dh, auth, passCode, language, timezone, remindersJson, nowIso, endpointHash],
+        );
+      } else {
+        await db.run(
+          'INSERT INTO push_subscriptions (endpoint_hash, endpoint, p256dh, auth, pass_code, language, timezone, reminders_json, last_sent_keys_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [endpointHash, endpoint, p256dh, auth, passCode, language, timezone, remindersJson, '{}', nowIso, nowIso],
+        );
+      }
+
+      await ensureVapidConfig();
+      return res.json({ success: true });
+    } catch (err) {
+      console.error('Push subscribe error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Could not save push subscription.' });
+    }
+  });
+
+  app.post('/api/push/unsubscribe', rateLimitMiddleware('push-unsub', 30, 60_000), async (req, res) => {
+    try {
+      const endpoint = isValidHttpsPushEndpoint(req.body?.endpoint);
+      if (!endpoint) {
+        return res.status(400).json({ success: false, message: 'Invalid endpoint.' });
+      }
+      const endpointHash = sha256Hex(endpoint);
+      await db.run('DELETE FROM push_subscriptions WHERE endpoint_hash = ?', [endpointHash]);
+      return res.json({ success: true });
+    } catch (err) {
+      console.error('Push unsubscribe error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Could not remove push subscription.' });
+    }
+  });
+
+  app.post('/api/push/test', rateLimitMiddleware('push-test', 10, 60_000), async (req, res) => {
+    try {
+      const endpoint = isValidHttpsPushEndpoint(req.body?.endpoint);
+      if (!endpoint) {
+        return res.status(400).json({ success: false, message: 'Invalid endpoint.' });
+      }
+      const endpointHash = sha256Hex(endpoint);
+      const row = await db.get<PushSubRow>(
+        'SELECT endpoint_hash, endpoint, p256dh, auth, pass_code, language, timezone, reminders_json, last_sent_keys_json FROM push_subscriptions WHERE endpoint_hash = ?',
+        [endpointHash],
+      );
+      if (!row) {
+        return res.status(404).json({ success: false, message: 'Push subscription not found.' });
+      }
+      const so = req.body?.language !== 'en';
+      const status = await sendPushToSubscription(row, {
+        dedupKey: `test:${Date.now()}`,
+        category: 'water',
+        title: so ? 'Biyo ma cabtay?' : 'Did you drink water?',
+        body: so
+          ? 'Tijaabo True Background Push: Riix Haa (+1 koob) si toos loogu record gareeyo ama Maya.'
+          : 'True Background Push test: Tap Yes (+1 cup) to record it or No.',
+        yesTitle: so ? 'Haa, +1 koob' : 'Yes, +1 cup',
+        noTitle: so ? 'Maya, gadaal' : 'No, later',
+      });
+      return res.json({ success: status === 'sent', status });
+    } catch (err) {
+      console.error('Push test error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Push test failed.' });
+    }
+  });
+
+  let pushSchedulerTimer: NodeJS.Timeout | null = null;
+  app.locals.startPushScheduler = () => {
+    if (pushSchedulerTimer) return;
+    pushSchedulerTimer = setInterval(() => {
+      void runBackgroundPushSchedulerTick();
+    }, 60_000);
+    if (typeof pushSchedulerTimer.unref === 'function') {
+      pushSchedulerTimer.unref();
+    }
+    // Kick off first check shortly after boot (non-blocking)
+    setTimeout(() => {
+      void runBackgroundPushSchedulerTick();
+    }, 10_000).unref?.();
+  };
 
   // Meta WhatsApp Cloud API GET webhook verification challenge
   app.get('/api/webhooks/whatsapp', (req, res) => {
@@ -7821,7 +8373,12 @@ export async function startServer() {
     app.use(
       express.static(distPath, {
         setHeaders(res, filePath) {
-          if (filePath.endsWith('.html') || filePath.endsWith('sw.js') || filePath.endsWith('manifest.webmanifest')) {
+          if (
+            filePath.endsWith('.html') ||
+            filePath.endsWith('sw.js') ||
+            filePath.endsWith('sw-notifications.js') ||
+            filePath.endsWith('manifest.webmanifest')
+          ) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           }
         },
@@ -7839,6 +8396,9 @@ export async function startServer() {
 
   httpServer.listen(Number(PORT), '0.0.0.0', () => {
     console.log(`FitPlan server running on port ${PORT}`);
+    if (typeof app.locals?.startPushScheduler === 'function') {
+      app.locals.startPushScheduler();
+    }
   });
 }
 

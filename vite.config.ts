@@ -18,6 +18,7 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
+          'sw-notifications.js',
         ],
         manifest: {
           id: '/',
@@ -25,8 +26,8 @@ export default defineConfig(() => {
           short_name: 'FitPlan',
           description:
             'Qorshe nafaqo iyo jimicsi ah oo 1, 3 ama 6 bilood ah — leh buugga maalinlaha ah, QR Pass, iyo adeeg offline ah.',
-          theme_color: '#0F1E2E',
-          background_color: '#0F1E2E',
+          theme_color: '#0A1F16',
+          background_color: '#0A1F16',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -52,6 +53,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: ['/sw-notifications.js'],
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,

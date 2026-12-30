@@ -686,7 +686,29 @@ export async function runFitPlanAssistantTurn(
       modelUsed: model,
     };
   } catch (err: unknown) {
-    console.error('FitPlan AI assistant error:', String(err instanceof Error ? err.message : err).slice(0, 240));
+    const rawMsg = String(err instanceof Error ? err.message : err);
+    const isCreditsDepleted =
+      /\b402\b/i.test(rawMsg) ||
+      /prepayment credits are depleted|credits are depleted|billing/i.test(rawMsg);
+    if (isCreditsDepleted) {
+      console.warn('FitPlan AI assistant paused: AI Studio prepayment credits depleted (402).');
+      return {
+        ok: false,
+        errorCode: 'ai_upstream_error',
+        language,
+        specialist,
+        handoffSuggested: true,
+        handoffReason: handoffReason || 'ai_credits_depleted',
+        medicalSafetyNotice: medicalRedFlag,
+        groundedSources: grounded.sources,
+        verifiedFacts: grounded.structuredFacts,
+        message:
+          language === 'en'
+            ? 'The automated assistant is temporarily offline. Please tap "Talk to team" below to reach our FitPlan team directly on WhatsApp.'
+            : 'Kaaliyaha AI si ku-meel-gaar ah ayuu u maqan yahay. Fadlan hoosta ka riix "La hadal kooxda" si aad toos ugula xiriirto kooxda FitPlan ee WhatsApp.',
+      };
+    }
+    console.error('FitPlan AI assistant error:', rawMsg.slice(0, 240));
     return {
       ok: false,
       errorCode: 'ai_upstream_error',

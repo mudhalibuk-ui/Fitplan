@@ -82,6 +82,7 @@ export function FitPlanLiveChatWidget({
   const [handoffStatus, setHandoffStatus] = useState<
     'AI_ACTIVE' | 'HUMAN_REQUESTED' | 'HUMAN_HANDOFF' | 'RESOLVED'
   >('AI_ACTIVE');
+  const [whatsappHandoffUrl, setWhatsappHandoffUrl] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [hasLoadedStatus, setHasLoadedStatus] = useState(false);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
@@ -292,14 +293,30 @@ export function FitPlanLiveChatWidget({
         return;
       }
       setHandoffStatus('HUMAN_REQUESTED');
+      const waUrl =
+        typeof json?.whatsappHandoffUrl === 'string' && json.whatsappHandoffUrl.startsWith('https://wa.me/')
+          ? json.whatsappHandoffUrl
+          : '';
+      if (waUrl) {
+        setWhatsappHandoffUrl(waUrl);
+      }
+      const waForwarded = Boolean(json?.whatsappForwarded);
       setMessages((prev) => [
         ...prev,
         {
           id: `handoff_${Date.now()}`,
           senderRole: 'system',
           body: so
-            ? 'Codsigaaga waa loo gudbiyey kooxda FitPlan. Halkan ayay si toos ah kaaga soo jawaabi doonaan.'
-            : 'Your request has been sent to the FitPlan team. They will reply directly here.',
+            ? waForwarded
+              ? 'Codsigaaga waa loo gudbiyey kooxda FitPlan iyo WhatsApp-kooda. Waxaad sidoo kale hoosta ka furi kartaa WhatsApp si toos ah.'
+              : waUrl
+                ? 'Codsigaaga waa loo gudbiyey kooxda FitPlan. Si aad si degdeg ah ugu sheekaysato, riix badhanka WhatsApp-ka ee hoose.'
+                : 'Codsigaaga waa loo gudbiyey kooxda FitPlan. Halkan ayay si toos ah kaaga soo jawaabi doonaan.'
+            : waForwarded
+              ? 'Your request was sent to the FitPlan team and forwarded to WhatsApp. You can also open WhatsApp below.'
+              : waUrl
+                ? 'Your request was sent to the FitPlan team. Tap the WhatsApp button below for a direct reply.'
+                : 'Your request has been sent to the FitPlan team. They will reply directly here.',
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -535,6 +552,23 @@ export function FitPlanLiveChatWidget({
                       : 'Talk to team'}
                 </span>
               </button>
+            </div>
+          )}
+
+          {/* Direct WhatsApp Handoff Action */}
+          {whatsappHandoffUrl && (
+            <div className="shrink-0 px-3 py-2 bg-[#EFFAF4] border-t border-[#BDE8D2] flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold text-[#0E5E3C] leading-tight">
+                {so ? 'Toos u dir fariintaada:' : 'Send directly:'}
+              </span>
+              <a
+                href={whatsappHandoffUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#16A36A] hover:bg-[#0E7B4F] text-white px-3 py-1.5 text-[11px] font-extrabold transition-colors whitespace-nowrap shrink-0 shadow-[0_2px_8px_rgba(22,163,106,0.28)]"
+              >
+                <span>{so ? 'U Dir WhatsApp-ka FitPlan →' : 'Open FitPlan WhatsApp →'}</span>
+              </a>
             </div>
           )}
 

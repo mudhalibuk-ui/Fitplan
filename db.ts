@@ -475,6 +475,24 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      endpoint_hash VARCHAR(64) PRIMARY KEY,
+      endpoint TEXT NOT NULL,
+      p256dh VARCHAR(255) NOT NULL,
+      auth VARCHAR(255) NOT NULL,
+      pass_code VARCHAR(80) NOT NULL DEFAULT '',
+      language VARCHAR(8) NOT NULL DEFAULT 'so',
+      timezone VARCHAR(80) NOT NULL DEFAULT 'Africa/Mogadishu',
+      reminders_json LONGTEXT NOT NULL,
+      last_sent_keys_json LONGTEXT NOT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL,
+      INDEX idx_push_sub_pass (pass_code),
+      INDEX idx_push_sub_updated (updated_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   const [cols] = await pool.query<RowDataPacket[]>(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_orders' AND COLUMN_NAME = 'profile_snapshot'`
   );
@@ -791,6 +809,23 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
     );
 
     CREATE INDEX IF NOT EXISTS idx_ai_msg_conv_created ON ai_messages(conversation_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      endpoint_hash TEXT PRIMARY KEY,
+      endpoint TEXT NOT NULL,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      pass_code TEXT NOT NULL DEFAULT '',
+      language TEXT NOT NULL DEFAULT 'so',
+      timezone TEXT NOT NULL DEFAULT 'Africa/Mogadishu',
+      reminders_json TEXT NOT NULL DEFAULT '{}',
+      last_sent_keys_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_push_sub_pass ON push_subscriptions(pass_code);
+    CREATE INDEX IF NOT EXISTS idx_push_sub_updated ON push_subscriptions(updated_at);
 
     CREATE INDEX IF NOT EXISTS idx_visitor_sessions_last_active ON visitor_sessions(last_active_at);
     CREATE INDEX IF NOT EXISTS idx_visitor_sessions_highest_step ON visitor_sessions(highest_step);

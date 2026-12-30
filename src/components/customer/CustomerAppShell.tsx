@@ -101,7 +101,10 @@ import {
 import {
   dispatchSystemNotification,
   playAlarmChime,
+  sendServerTestPush,
+  subscribeAndSyncWebPush,
   triggerAlarmVibration,
+  unsubscribeFromWebPush,
 } from '../../lib/alarmNotifications';
 import {
   buildPrescribedWorkoutFromBookDay,
@@ -184,6 +187,7 @@ export function CustomerAppShell({
   const [demoSelection, setDemoSelection] = useState<DemoPersonaSelection>(DEFAULT_DEMO_SELECTION);
   const [demoBannerDismissed, setDemoBannerDismissed] = useState<boolean>(false);
   const [demoLockFeature, setDemoLockFeature] = useState<string | null>(null);
+  const [reminderFeedback, setReminderFeedback] = useState<string | null>(null);
   const [customerPrefs, setCustomerPrefs] = useState<CustomerAppPreferences>(() => loadCustomerPrefs());
   const [theme, setTheme] = useState<AppThemeMode>(() => loadCustomerPrefs().theme);
   const [book, setBook] = useState<SavedUnlockedBook | null>(() =>
@@ -688,10 +692,389 @@ export function CustomerAppShell({
     };
   }, [runServerSync, isDemoMode]);
 
-  // Reminder evaluation loop (uses configured timezone, 15s polling + visibilitychange, SW notifications + sound)
+  const showReminderFeedback = useCallback((msg: string) => {
+    setReminderFeedback(msg);
+    window.setTimeout(() => {
+      setReminderFeedback((curr) => (curr === msg ? null : curr));
+    }, 4200);
+  }, []);
+
+  // Helper to persist snoozed reminders so Maya / Snooze re-triggers reliably after 20 min
+  const SNOOZE_STORAGE_KEY = 'fitplan_reminder_snooze_v1';
+  const schedulePersistentSnooze = useCallback(
+    (notif: DueReminderNotification, delayMinutes = 20) => {
+      try {
+        const raw = window.localStorage.getItem(SNOOZE_STORAGE_KEY);
+        const list = raw ? (JSON.parse(raw) as Array<{ dueAt: number; notif: DueReminderNotification }>) : [];
+        const filtered = Array.isArray(list)
+          ? list.filter((item) => item?.notif?.dedupKey !== notif.dedupKey)
+          : [];
+        filtered.push({
+          dueAt: Date.now() + delayMinutes * 60_000,
+          notif,
+        });
+        window.localStorage.setItem(SNOOZE_STORAGE_KEY, JSON.stringify(filtered.slice(-10)));
+      } catch {
+        // ignore storage failures
+      }
+    },
+    [],
+  );
+
+  // Build OS notification action buttons (Haa / Maya)
+  const buildSystemNotifOptions = useCallback(
+    (notif: DueReminderNotification) => ({
+      title: lang === 'so' ? notif.titleSo : notif.titleEn,
+      body: lang === 'so' ? notif.bodySo : notif.bodyEn,
+      tag: notif.dedupKey,
+      requireInteraction: true,
+      data: {
+        category: notif.category,
+        mealSlot: notif.mealSlot || '',
+        dedupKey: notif.dedupKey,
+      },
+      actions: [
+        {
+          action: 'yes' as const,
+          title:
+            lang === 'so'
+              ? notif.yesLabelSo || 'Haa'
+              : notif.yesLabelEn || 'Yes',
+        },
+        {
+          action: 'no' as const,
+          title:
+            lang === 'so'
+              ? notif.noLabelSo || 'Maya'
+              : notif.noLabelEn || 'No',
+        },
+      ],
+    }),
+    [lang],
+  );
+
+  // Handle direct tap on a reminder (Haa / Maya / Open) — works from in-app card, OS tray & SW
+  const handleRespondToNotification = useCallback(
+    (
+      payload: {
+        action: 'yes' | 'no' | 'open';
+        category?: string;
+        mealSlot?: string;
+        notif?: DueReminderNotification | null;
+      },
+    ) => {
+      const cat = payload.category || payload.notif?.category || '';
+      const slot = (payload.mealSlot || payload.notif?.mealSlot || '') as
+        | ''
+        | 'breakfast'
+        | 'lunch'
+        | 'dinner'
+        | 'snack';
+      const nowIso = new Date().toISOString();
+
+      setActiveNotification(null);
+
+      if (payload.action === 'open') {
+        if (cat === 'meal') {
+          if (slot) setFocusedMealSlot(slot);
+          setActiveTab('cuntada');
+        } else if (cat === 'workout') {
+          setActiveTab('jimicsiga');
+        } else if (cat === 'sleep') {
+          setActiveTab('maanta');
+          setFocusSectionId('sleep-section');
+        } else {
+          setActiveTab('maanta');
+        }
+        return;
+      }
+
+      if (payload.action === 'no') {
+        if (payload.notif) {
+          schedulePersistentSnooze(payload.notif, 20);
+        }
+        showReminderFeedback(
+          lang === 'so'
+            ? 'Waayahay — 20 daqiiqo kadib ayaan mar kale ku xasuusinaynaa.'
+            : 'Got it — we will remind you again in 20 minutes.',
+        );
+        return;
+      }
+
+      // action === 'yes' -> immediately record into today's tracker & sync!
+      if (isDemoMode) {
+        setDemoLockFeature(
+          lang === 'so' ? 'Diiwaangelinta & Kaydinta Xogta' : 'Daily Tracking & Saving',
+        );
+        return;
+      }
+
+      const key = String(todayDayNum);
+      setAllTrackers((prevMap) => {
+        const prev = prevMap[key] || {};
+        let updated: ExtendedDayTrackerEntry = prev;
+
+        if (cat === 'water') {
+          const nextGlasses = Math.min(20, (Number(prev.waterGlasses) || 0) + 1);
+          updated = {
+            ...prev,
+            dateIso: todayDateIso,
+            waterGlasses: nextGlasses,
+            dailyCheckin: {
+              dateIso: todayDateIso,
+              mealsChecked: Boolean(prev.breakfast || prev.lunch || prev.dinner || prev.dailyCheckin?.mealsChecked),
+              waterGlasses: nextGlasses,
+              waterLogged: true,
+              workoutStatus: prev.dailyCheckin?.workoutStatus || (prev.workout ? 'completed' : 'pending'),
+              energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+              fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+              sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+              recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+              sleepHours: prev.dailyCheckin?.sleepHours ?? (prev.sleepHours || null),
+              sleepQuality: prev.dailyCheckin?.sleepQuality ?? null,
+              weightKg: prev.dailyCheckin?.weightKg ?? null,
+              note: prev.dailyCheckin?.note ?? '',
+              updatedAt: nowIso,
+            },
+            updatedAt: nowIso,
+            pendingSync: true,
+          };
+          showReminderFeedback(
+            lang === 'so'
+              ? `Mahadsanid! +1 koob oo biyo ah waa laguu qoray (${nextGlasses} koob maanta).`
+              : `Logged! +1 glass of water recorded (${nextGlasses} cups today).`,
+          );
+        } else if (cat === 'meal') {
+          const effectiveSlot = slot || 'lunch';
+          const slotBoolKey = effectiveSlot === 'snack' ? 'snacks' : effectiveSlot;
+          updated = {
+            ...prev,
+            dateIso: todayDateIso,
+            [slotBoolKey]: true,
+            dailyCheckin: {
+              dateIso: todayDateIso,
+              mealsChecked: true,
+              waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
+              waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
+              workoutStatus: prev.dailyCheckin?.workoutStatus || (prev.workout ? 'completed' : 'pending'),
+              energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+              fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+              sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+              recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+              sleepHours: prev.dailyCheckin?.sleepHours ?? (prev.sleepHours || null),
+              sleepQuality: prev.dailyCheckin?.sleepQuality ?? null,
+              weightKg: prev.dailyCheckin?.weightKg ?? null,
+              note: prev.dailyCheckin?.note ?? '',
+              updatedAt: nowIso,
+            },
+            updatedAt: nowIso,
+            pendingSync: true,
+          };
+          const mealNamesSo: Record<string, string> = {
+            breakfast: 'Quraacda',
+            lunch: 'Qadada',
+            dinner: 'Cashada',
+            snack: 'Snack-ga',
+          };
+          showReminderFeedback(
+            lang === 'so'
+              ? `Mahadsanid! ${mealNamesSo[effectiveSlot] || 'Cuntada'} waa laguu diiwaangeliyey.`
+              : `Logged! ${effectiveSlot} marked as eaten.`,
+          );
+        } else if (cat === 'workout') {
+          updated = {
+            ...prev,
+            dateIso: todayDateIso,
+            workout: true,
+            workoutLog: {
+              status: 'completed',
+              actualDurationMin: prev.workoutLog?.actualDurationMin || adaptedWorkout.adjustedDurationMin,
+              difficulty: prev.workoutLog?.difficulty || 'just_right',
+              fatigueLevel: prev.workoutLog?.fatigueLevel || 2,
+              updatedAt: nowIso,
+            },
+            dailyCheckin: {
+              dateIso: todayDateIso,
+              mealsChecked: Boolean(prev.breakfast || prev.lunch || prev.dinner || prev.dailyCheckin?.mealsChecked),
+              waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
+              waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
+              workoutStatus: 'completed',
+              energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+              fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+              sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+              recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+              sleepHours: prev.dailyCheckin?.sleepHours ?? (prev.sleepHours || null),
+              sleepQuality: prev.dailyCheckin?.sleepQuality ?? null,
+              weightKg: prev.dailyCheckin?.weightKg ?? null,
+              note: prev.dailyCheckin?.note ?? '',
+              updatedAt: nowIso,
+            },
+            updatedAt: nowIso,
+            pendingSync: true,
+          };
+          showReminderFeedback(
+            lang === 'so'
+              ? 'Hambalyo! Jimicsiga maanta waa laguu diiwaangeliyey.'
+              : 'Awesome! Today’s workout is marked complete.',
+          );
+        } else if (cat === 'sleep') {
+          const sleepHours = Number(prev.sleepHours || prev.dailyCheckin?.sleepHours || 7.5);
+          updated = {
+            ...prev,
+            dateIso: todayDateIso,
+            sleep: true,
+            sleepHours,
+            sleepSource: prev.sleepSource || 'manual',
+            dailyCheckin: {
+              dateIso: todayDateIso,
+              mealsChecked: Boolean(prev.breakfast || prev.lunch || prev.dinner || prev.dailyCheckin?.mealsChecked),
+              waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
+              waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
+              workoutStatus: prev.dailyCheckin?.workoutStatus || (prev.workout ? 'completed' : 'pending'),
+              energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+              fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+              sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+              recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+              sleepHours,
+              sleepQuality: prev.dailyCheckin?.sleepQuality || 'good',
+              weightKg: prev.dailyCheckin?.weightKg ?? null,
+              note: prev.dailyCheckin?.note ?? '',
+              updatedAt: nowIso,
+            },
+            updatedAt: nowIso,
+            pendingSync: true,
+          };
+          showReminderFeedback(
+            lang === 'so'
+              ? `Mahadsanid! Hurdada (${sleepHours} saac) waa laguu diiwaangeliyey.`
+              : `Logged! Sleep (${sleepHours}h) recorded.`,
+          );
+        } else {
+          return prevMap;
+        }
+
+        const nextMap = { ...prevMap, [key]: updated };
+        saveAllTrackers(nextMap);
+        setHasPendingSync(Boolean(book?.passInfo?.passCode));
+        onTrackersUpdated();
+        if (isOnline && book?.passInfo?.passCode) {
+          void runServerSync(nextMap);
+        }
+        return nextMap;
+      });
+    },
+    [
+      adaptedWorkout.adjustedDurationMin,
+      book?.passInfo?.passCode,
+      isDemoMode,
+      isOnline,
+      lang,
+      onTrackersUpdated,
+      runServerSync,
+      schedulePersistentSnooze,
+      showReminderFeedback,
+      todayDateIso,
+      todayDayNum,
+    ],
+  );
+
+  // Listen for Service Worker notification clicks, desktop Notification clicks & URL action params
+  useEffect(() => {
+    const onSwMessage = (ev: MessageEvent) => {
+      const d = ev.data as
+        | { type?: string; action?: 'yes' | 'no' | 'open'; category?: string; mealSlot?: string }
+        | undefined;
+      if (d?.type === 'FITPLAN_REMINDER_ACTION' && d.action) {
+        handleRespondToNotification({
+          action: d.action,
+          category: d.category,
+          mealSlot: d.mealSlot,
+        });
+      }
+    };
+    const onCustomNotif = (ev: Event) => {
+      const d = (ev as CustomEvent<{ action?: 'yes' | 'no' | 'open'; category?: string; mealSlot?: string }>).detail;
+      if (d?.action) {
+        handleRespondToNotification({
+          action: d.action,
+          category: d.category,
+          mealSlot: d.mealSlot,
+        });
+      }
+    };
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+    window.addEventListener('fitplan-notification-action', onCustomNotif);
+
+    // Handle action passed via query string when OS opened a closed app
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const urlAction = sp.get('fp_notif_action');
+      if (urlAction === 'yes' || urlAction === 'no' || urlAction === 'open') {
+        const urlCat = sp.get('fp_notif_cat') || '';
+        const urlSlot = sp.get('fp_notif_slot') || '';
+        sp.delete('fp_notif_action');
+        sp.delete('fp_notif_cat');
+        sp.delete('fp_notif_slot');
+        sp.delete('fp_notif_key');
+        const nextQuery = sp.toString();
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`,
+        );
+        handleRespondToNotification({
+          action: urlAction,
+          category: urlCat,
+          mealSlot: urlSlot,
+        });
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+
+    return () => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
+      window.removeEventListener('fitplan-notification-action', onCustomNotif);
+    };
+  }, [handleRespondToNotification]);
+
+  // Reminder evaluation loop (15s polling + visibilitychange + focus + persistent snooze queue)
   useEffect(() => {
     if (isDemoMode) return;
     const checkDue = () => {
+      // 1. Check any persisted snoozed reminders whose delay has arrived
+      try {
+        const raw = window.localStorage.getItem(SNOOZE_STORAGE_KEY);
+        if (raw) {
+          const list = JSON.parse(raw) as Array<{ dueAt: number; notif: DueReminderNotification }>;
+          if (Array.isArray(list) && list.length > 0) {
+            const nowMs = Date.now();
+            const ready = list.filter((x) => x && x.dueAt <= nowMs && x.notif);
+            const pending = list.filter((x) => x && x.dueAt > nowMs && x.notif);
+            if (ready.length > 0) {
+              window.localStorage.setItem(SNOOZE_STORAGE_KEY, JSON.stringify(pending));
+              const reNotif = ready[0].notif;
+              setActiveNotification(reNotif);
+              if (reminders.soundEnabled !== false) {
+                playAlarmChime();
+                triggerAlarmVibration();
+              }
+              if (reminders.browserNotificationsEnabled) {
+                void dispatchSystemNotification(buildSystemNotifOptions(reNotif));
+              }
+              return;
+            }
+          }
+        }
+      } catch {
+        // ignore snooze read error
+      }
+
+      // 2. Check scheduled reminders (water, meals, workout, bedtime sleep)
       const hhmm = getCurrentHhmmInTimezone(reminders.timezone);
       const sentKeys = loadSentReminderKeys();
       const due = evaluateDueReminders(reminders, {
@@ -707,6 +1090,7 @@ export function CustomerAppShell({
         },
         workoutCompleted: Boolean(todayTracker.workout || todayTracker.workoutLog?.status === 'completed'),
         plannedWorkoutMin: adaptedWorkout.adjustedDurationMin,
+        sleepLogged: Boolean(todayTracker.sleep || (todayTracker.sleepHours ?? 0) > 0 || (todayTracker.dailyCheckin?.sleepHours ?? 0) > 0),
         sentKeys,
       });
 
@@ -719,11 +1103,7 @@ export function CustomerAppShell({
           triggerAlarmVibration();
         }
         if (reminders.browserNotificationsEnabled) {
-          void dispatchSystemNotification({
-            title: lang === 'so' ? first.titleSo : first.titleEn,
-            body: lang === 'so' ? first.bodySo : first.bodyEn,
-            tag: first.dedupKey,
-          });
+          void dispatchSystemNotification(buildSystemNotifOptions(first));
         }
       }
     };
@@ -733,12 +1113,24 @@ export function CustomerAppShell({
     const onVisible = () => {
       if (document.visibilityState === 'visible') checkDue();
     };
+    const onFocus = () => checkDue();
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
     };
-  }, [isDemoMode, reminders, todayDateIso, todayTracker, targets.waterTargetMl, adaptedWorkout.adjustedDurationMin, lang]);
+  }, [
+    isDemoMode,
+    reminders,
+    todayDateIso,
+    todayTracker,
+    targets.waterTargetMl,
+    adaptedWorkout.adjustedDurationMin,
+    lang,
+    buildSystemNotifOptions,
+  ]);
 
   const snoozeTimerRef = React.useRef<number | null>(null);
   useEffect(() => {
@@ -749,42 +1141,52 @@ export function CustomerAppShell({
 
   const handleSnoozeNotification = (notif: DueReminderNotification) => {
     setActiveNotification(null);
-    if (snoozeTimerRef.current) window.clearTimeout(snoozeTimerRef.current);
-    snoozeTimerRef.current = window.setTimeout(() => {
-      setActiveNotification(notif);
-      if (reminders.soundEnabled !== false) {
-        playAlarmChime();
-        triggerAlarmVibration();
-      }
-      if (reminders.browserNotificationsEnabled) {
-        void dispatchSystemNotification({
-          title: lang === 'so' ? notif.titleSo : notif.titleEn,
-          body: lang === 'so' ? notif.bodySo : notif.bodyEn,
-          tag: `${notif.dedupKey}:snooze`,
-        });
-      }
-    }, 5 * 60_000);
+    schedulePersistentSnooze(notif, 5);
+    showReminderFeedback(
+      lang === 'so'
+        ? 'Xusuusinta 5 daqiiqo kadib ayaan mar kale kuugu soo diraynaa.'
+        : 'Snoozed — we will remind you again in 5 minutes.',
+    );
   };
+
+  // Sync True Background Web Push (VAPID) subscription whenever reminders/permission change
+  useEffect(() => {
+    if (isDemoMode) return;
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (reminders.enabled && reminders.browserNotificationsEnabled && Notification.permission === 'granted') {
+      void subscribeAndSyncWebPush({
+        reminders,
+        timezone: reminders.timezone,
+        language: lang,
+        passCode: book?.passInfo?.passCode || '',
+      });
+    } else if (!reminders.browserNotificationsEnabled) {
+      void unsubscribeFromWebPush();
+    }
+  }, [isDemoMode, reminders, lang, book?.passInfo?.passCode]);
 
   const handleTestAlarm = async (): Promise<{ notifStatus: string; soundPlayed: boolean }> => {
     const nowHhmm = getCurrentHhmmInTimezone(reminders.timezone);
     const sample: DueReminderNotification = {
       dedupKey: `test:${Date.now()}`,
       category: 'water',
-      titleSo: 'Tijaabada Alarm-ka FitPlan',
-      bodySo: `Xusuusintaadu way shaqeynaysaa! Saacadda hadda (${reminders.timezone}): ${nowHhmm}.`,
-      titleEn: 'FitPlan Alarm Test',
-      bodyEn: `Your reminders are working! Current time (${reminders.timezone}): ${nowHhmm}.`,
+      titleSo: 'Biyo ma cabtay?',
+      bodySo: `Tijaabo (${nowHhmm}): Riix Haa (+1 koob) si toos loogu record gareeyo ama Maya si laguu xasuusiyo 20 daq kadib.`,
+      titleEn: 'Did you drink water?',
+      bodyEn: `Test (${nowHhmm}): Tap Yes (+1 cup) to record it right away or No to remind in 20 min.`,
+      yesLabelSo: 'Haa, +1 koob',
+      yesLabelEn: 'Yes, +1 cup',
+      noLabelSo: 'Maya, gadaal',
+      noLabelEn: 'No, later',
       scheduledTime: nowHhmm,
     };
     setActiveNotification(sample);
     const soundPlayed = reminders.soundEnabled !== false ? playAlarmChime() : false;
     if (reminders.soundEnabled !== false) triggerAlarmVibration();
-    const notifStatus = await dispatchSystemNotification({
-      title: lang === 'so' ? sample.titleSo : sample.titleEn,
-      body: lang === 'so' ? sample.bodySo : sample.bodyEn,
-      tag: 'fitplan-alarm-test',
-    });
+    const notifStatus = await dispatchSystemNotification(buildSystemNotifOptions(sample));
+    if (!isDemoMode && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      void sendServerTestPush(lang);
+    }
     return { notifStatus, soundPlayed };
   };
 
@@ -1387,39 +1789,90 @@ export function CustomerAppShell({
           </div>
         </header>
 
-        {/* In-App Due Reminder Banner (Deduplicated per day, with 5m Snooze) */}
+        {/* Interactive Actionable Reminder Card (Haa / Maya + Click to open + 5m Snooze) */}
         {activeNotification && (
-          <div className="bg-[#123D2B] text-white border-b-2 border-[#E8B86D]">
-            <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs min-w-0">
-                <Bell className="w-4 h-4 text-[#E8B86D] shrink-0" />
-                <div className="min-w-0">
-                  <strong className="mr-1">
-                    {so ? activeNotification.titleSo : activeNotification.titleEn}:
-                  </strong>
-                  <span className="text-[#DCE8E1]">
-                    {so ? activeNotification.bodySo : activeNotification.bodyEn}
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+          <div className="bg-[#0E3122] text-white border-b-2 border-[#E8B86D] shadow-lg">
+            <div className="px-3.5 py-3 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
                 <button
                   type="button"
-                  onClick={() => handleSnoozeNotification(activeNotification)}
-                  className="min-h-[32px] px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold whitespace-nowrap"
+                  onClick={() =>
+                    handleRespondToNotification({
+                      action: 'open',
+                      notif: activeNotification,
+                    })
+                  }
+                  className="flex items-start gap-2.5 text-left min-w-0 flex-1"
                 >
-                  {so ? '5 daq' : '5m'}
+                  <div className="w-8 h-8 rounded-xl bg-[#E8B86D]/20 border border-[#E8B86D]/45 text-[#E8B86D] flex items-center justify-center shrink-0 mt-0.5">
+                    <Bell className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-extrabold text-white leading-snug">
+                      {so ? activeNotification.titleSo : activeNotification.titleEn}
+                    </div>
+                    <div className="text-[11px] text-[#DCE8E1] leading-snug mt-0.5">
+                      {so ? activeNotification.bodySo : activeNotification.bodyEn}
+                    </div>
+                  </div>
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveNotification(null)}
                   aria-label={so ? 'Xir xusuusinta' : 'Dismiss reminder'}
-                  className="min-h-[32px] min-w-[32px] rounded-lg hover:bg-white/10 flex items-center justify-center shrink-0"
+                  className="min-h-[30px] min-w-[30px] rounded-lg hover:bg-white/10 flex items-center justify-center shrink-0 text-white/75"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleRespondToNotification({
+                      action: 'yes',
+                      notif: activeNotification,
+                    })
+                  }
+                  className="flex-1 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#16A36A] hover:bg-[#19B878] text-white font-extrabold text-xs flex items-center justify-center gap-1 transition shadow"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>
+                    {so
+                      ? activeNotification.yesLabelSo || 'Haa'
+                      : activeNotification.yesLabelEn || 'Yes'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleRespondToNotification({
+                      action: 'no',
+                      notif: activeNotification,
+                    })
+                  }
+                  className="flex-1 min-h-[36px] px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-[#E8B86D]/45 text-[#F6DFB0] font-extrabold text-xs flex items-center justify-center transition"
+                >
+                  {so
+                    ? activeNotification.noLabelSo || 'Maya'
+                    : activeNotification.noLabelEn || 'No'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSnoozeNotification(activeNotification)}
+                  className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/15 text-[10px] font-bold text-[#DCE8E1] whitespace-nowrap shrink-0"
+                >
+                  {so ? '5 daq' : '5m'}
+                </button>
+              </div>
             </div>
+          </div>
+        )}
+
+        {/* Confirmation Toast after Haa / Maya tap */}
+        {reminderFeedback && (
+          <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[70] w-[calc(100%-24px)] max-w-[390px] rounded-2xl bg-[#123D2B] border border-[#16A36A] text-white px-4 py-2.5 shadow-2xl text-xs font-extrabold text-center">
+            {reminderFeedback}
           </div>
         )}
 

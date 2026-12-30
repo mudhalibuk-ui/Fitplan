@@ -3,10 +3,24 @@
  * so FitPlan reminders work reliably across desktop browsers, Android Chrome PWAs, and iOS.
  */
 
+export interface SystemNotificationAction {
+  action: 'yes' | 'no';
+  title: string;
+}
+
+export interface SystemNotificationData {
+  category?: string;
+  mealSlot?: string;
+  dedupKey?: string;
+}
+
 export async function dispatchSystemNotification(opts: {
   title: string;
   body: string;
   tag?: string;
+  actions?: SystemNotificationAction[];
+  data?: SystemNotificationData;
+  requireInteraction?: boolean;
 }): Promise<'sw' | 'notification' | 'blocked' | 'unsupported'> {
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
@@ -23,13 +37,24 @@ export async function dispatchSystemNotification(opts: {
         new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
       ]);
       if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(opts.title, {
+        const swOptions: NotificationOptions & {
+          renotify?: boolean;
+          actions?: SystemNotificationAction[];
+          data?: SystemNotificationData;
+          requireInteraction?: boolean;
+        } = {
           body: opts.body,
           tag: opts.tag || 'fitplan-reminder',
           icon: '/pwa-192x192.png',
           badge: '/pwa-192x192.png',
           renotify: true,
-        } as NotificationOptions);
+          requireInteraction: opts.requireInteraction ?? true,
+          data: opts.data || {},
+        };
+        if (opts.actions && opts.actions.length > 0) {
+          swOptions.actions = opts.actions;
+        }
+        await reg.showNotification(opts.title, swOptions);
         return 'sw';
       }
     } catch {
@@ -38,11 +63,31 @@ export async function dispatchSystemNotification(opts: {
   }
 
   try {
-    new Notification(opts.title, {
+    const n = new Notification(opts.title, {
       body: opts.body,
       tag: opts.tag || 'fitplan-reminder',
       icon: '/pwa-192x192.png',
+      data: opts.data || {},
+      requireInteraction: opts.requireInteraction ?? false,
     });
+    n.onclick = () => {
+      try {
+        window.focus();
+      } catch {
+        // ignore
+      }
+      window.dispatchEvent(
+        new CustomEvent('fitplan-notification-action', {
+          detail: {
+            action: 'open',
+            category: opts.data?.category || '',
+            mealSlot: opts.data?.mealSlot || '',
+            dedupKey: opts.data?.dedupKey || '',
+          },
+        }),
+      );
+      n.close();
+    };
     return 'notification';
   } catch {
     return 'unsupported';
@@ -130,4 +175,126 @@ export function getReminderTimezoneOptions(currentTz?: string): TimezoneOption[]
     base.unshift({ value: currentTz, label: currentTz });
   }
   return base;
+}
+
+// ---------------------------------------------------------------------------
+// TRUE BACKGROUND WEB PUSH (VAPID) CLIENT HELPERS
+// ---------------------------------------------------------------------------
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const buffer = new ArrayBuffer(rawData.length);
+  const outputArray = new Uint8Array(buffer);
+  for (let i = 0; i < rawData.length; i++) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+export interface WebPushSyncPayload {
+  reminders: unknown;
+  timezone: string;
+  language: 'so' | 'en';
+  passCode?: string;
+}
+
+export async function subscribeAndSyncWebPush(
+  payload: WebPushSyncPayload,
+): Promise<{ ok: boolean; status: 'subscribed' | 'unsupported' | 'denied' | 'error'; endpoint?: string }> {
+  if (
+    typeof window === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window) ||
+    !('Notification' in window)
+  ) {
+    return { ok: false, status: 'unsupported' };
+  }
+  if (Notification.permission !== 'granted') {
+    return { ok: false, status: 'denied' };
+  }
+
+  try {
+    const keyRes = await fetch('/api/push/public-key');
+    const keyJson = (await keyRes.json().catch(() => null)) as
+      | { success?: boolean; publicKey?: string }
+      | null;
+    if (!keyRes.ok || !keyJson?.publicKey) {
+      return { ok: false, status: 'error' };
+    }
+
+    const reg = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
+    ]);
+    if (!reg || !reg.pushManager) {
+      return { ok: false, status: 'unsupported' };
+    }
+
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(keyJson.publicKey),
+      });
+    }
+
+    const jsonSub = sub.toJSON();
+    const saveRes = await fetch('/api/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        subscription: jsonSub,
+        timezone: payload.timezone,
+        language: payload.language,
+        passCode: payload.passCode || '',
+        reminders: payload.reminders,
+      }),
+    });
+    if (!saveRes.ok) {
+      return { ok: false, status: 'error' };
+    }
+    return { ok: true, status: 'subscribed', endpoint: sub.endpoint };
+  } catch {
+    return { ok: false, status: 'error' };
+  }
+}
+
+export async function unsubscribeFromWebPush(): Promise<void> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager?.getSubscription();
+    if (sub) {
+      await fetch('/api/push/unsubscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint: sub.endpoint }),
+      }).catch(() => {});
+      await sub.unsubscribe().catch(() => {});
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export async function sendServerTestPush(language: 'so' | 'en'): Promise<boolean> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return false;
+  try {
+    const reg = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2000)),
+    ]);
+    const sub = await reg?.pushManager?.getSubscription();
+    if (!sub) return false;
+    const res = await fetch('/api/push/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: sub.endpoint, language }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }

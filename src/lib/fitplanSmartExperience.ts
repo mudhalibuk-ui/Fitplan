@@ -1584,16 +1584,25 @@ export interface CustomerReminderSettings {
     leadMinutes: number;
     followUpIfIncomplete: boolean;
   };
+  sleep?: {
+    enabled: boolean;
+    bedtime: string; // HH:MM
+  };
   updatedAt: string;
 }
 
 export interface DueReminderNotification {
   dedupKey: string;
-  category: 'meal' | 'water' | 'workout';
+  category: 'meal' | 'water' | 'workout' | 'sleep';
+  mealSlot?: 'breakfast' | 'lunch' | 'dinner' | 'snack';
   titleSo: string;
   bodySo: string;
   titleEn: string;
   bodyEn: string;
+  yesLabelSo?: string;
+  yesLabelEn?: string;
+  noLabelSo?: string;
+  noLabelEn?: string;
   scheduledTime: string;
 }
 
@@ -1704,6 +1713,10 @@ export function buildDefaultReminderSettings(
       leadMinutes: 15,
       followUpIfIncomplete: true,
     },
+    sleep: {
+      enabled: true,
+      bedtime: '22:00',
+    },
     updatedAt: new Date().toISOString(),
   };
 }
@@ -1741,16 +1754,40 @@ export function evaluateDueReminders(
     mealsCompleted: Partial<Record<'breakfast' | 'lunch' | 'dinner' | 'snack', boolean>>;
     workoutCompleted: boolean;
     plannedWorkoutMin: number;
+    sleepLogged?: boolean;
     sentKeys: Record<string, string>;
   },
 ): DueReminderNotification[] {
   if (!settings.enabled) return [];
-  if (isTimeWithinQuietHours(ctx.currentHhmm, settings.quietHours)) return [];
-
   const nowMin = parseHhmmToMinutes(ctx.currentHhmm);
   const due: DueReminderNotification[] = [];
 
-  // 1. Meal reminders (within 0..45 min window after scheduled time, never duplicate)
+  // Sleep / bedtime reminder (works even at start of quiet hours so customer never misses bedtime!)
+  const sleepCfg = settings.sleep ?? { enabled: true, bedtime: '22:00' };
+  if (sleepCfg.enabled && !ctx.sleepLogged) {
+    const bedMin = parseHhmmToMinutes(sleepCfg.bedtime || '22:00');
+    const diff = nowMin - bedMin;
+    const sleepKey = `${ctx.dateIso}:sleep_bedtime`;
+    if (diff >= 0 && diff <= 45 && !ctx.sentKeys[sleepKey]) {
+      due.push({
+        dedupKey: sleepKey,
+        category: 'sleep',
+        titleSo: 'Waqtiga Hurdada — Hurdo Fiican Ma Heshaa?',
+        bodySo: `Waa waqtigii nasashada (${sleepCfg.bedtime}). Ma rabtaa inaan kuu diiwaangelino hurdadaada caawa?`,
+        titleEn: 'Bedtime Reminder',
+        bodyEn: `It is bedtime (${sleepCfg.bedtime}). Would you like to log tonight’s sleep target?`,
+        yesLabelSo: 'Haa, 7.5 saac',
+        yesLabelEn: 'Yes, 7.5h',
+        noLabelSo: 'Maya, gadaal',
+        noLabelEn: 'No, later',
+        scheduledTime: sleepCfg.bedtime,
+      });
+    }
+  }
+
+  if (isTimeWithinQuietHours(ctx.currentHhmm, settings.quietHours)) return due;
+
+  // 1. Meal reminders (asks direct Yes/No so customer can log with 1 tap)
   for (const meal of settings.meals) {
     if (!meal.enabled) continue;
     if (ctx.mealsCompleted[meal.slotType]) continue;
@@ -1761,16 +1798,21 @@ export function evaluateDueReminders(
       due.push({
         dedupKey,
         category: 'meal',
-        titleSo: `Waqtiga ${meal.labelSo}`,
-        bodySo: `Waa waqtigii ${meal.labelSo} (${meal.time}). Fur FitPlan si aad u aragto qadarkaaga.`,
-        titleEn: `Time for ${meal.labelEn}`,
-        bodyEn: `It is time for ${meal.labelEn} (${meal.time}). Open FitPlan to view your portion.`,
+        mealSlot: meal.slotType,
+        titleSo: `${meal.labelSo} ma cuntay?`,
+        bodySo: `Waa waqtigii ${meal.labelSo} (${meal.time}). Riix Haa si toos loogu diiwaangeliyo ama Maya si laguu xasuusiyo gadaal.`,
+        titleEn: `Did you have ${meal.labelEn}?`,
+        bodyEn: `It is time for ${meal.labelEn} (${meal.time}). Tap Yes to log it right away or No to remind later.`,
+        yesLabelSo: 'Haa, waan cunay',
+        yesLabelEn: 'Yes, ate it',
+        noLabelSo: 'Maya, gadaal',
+        noLabelEn: 'No, later',
         scheduledTime: meal.time,
       });
     }
   }
 
-  // 2. Water reminder (interval slot, skipped if daily target already met)
+  // 2. Water reminder (asks "Biyo ma cabtay?" with +1 cup instant recording)
   const remainingWaterMl = Math.max(0, Math.round(ctx.waterTargetMl - ctx.waterDoneMl));
   if (settings.water.enabled && remainingWaterMl > 0) {
     const startMin = parseHhmmToMinutes(settings.water.startTime);
@@ -1786,17 +1828,21 @@ export function evaluateDueReminders(
         due.push({
           dedupKey,
           category: 'water',
-          titleSo: 'Xusuusin Biyo Cabid',
-          bodySo: `Waxaa maanta kuu haray ${litersLeft}L (${remainingWaterMl} ml) si aad u gaarto bartilmaameedkaaga biyaha.`,
-          titleEn: 'Hydration Reminder',
-          bodyEn: `You have ${litersLeft}L (${remainingWaterMl} ml) remaining to reach today’s water goal.`,
+          titleSo: 'Biyo ma cabtay?',
+          bodySo: `Waxaa kuu haray ${litersLeft}L maanta. Riix Haa (+1 koob) si laguu record gareeyo ama Maya.`,
+          titleEn: 'Did you drink water?',
+          bodyEn: `You have ${litersLeft}L remaining today. Tap Yes (+1 cup) to record it or No to snooze.`,
+          yesLabelSo: 'Haa, +1 koob',
+          yesLabelEn: 'Yes, +1 cup',
+          noLabelSo: 'Maya, gadaal',
+          noLabelEn: 'No, later',
           scheduledTime: ctx.currentHhmm,
         });
       }
     }
   }
 
-  // 3. Workout reminder (lead time before workout, plus single gentle follow-up if incomplete)
+  // 3. Workout reminder (direct Yes/No tracking)
   if (settings.workout.enabled && !ctx.workoutCompleted && ctx.plannedWorkoutMin > 0) {
     const workoutMin = parseHhmmToMinutes(settings.workout.time);
     const leadStart = Math.max(0, workoutMin - (settings.workout.leadMinutes || 15));
@@ -1805,10 +1851,14 @@ export function evaluateDueReminders(
       due.push({
         dedupKey: preKey,
         category: 'workout',
-        titleSo: 'Diyaar u noqo Jimicsiga',
-        bodySo: `Jimicsigaaga maanta (${ctx.plannedWorkoutMin} daqiiqo) wuxuu ku beegan yahay ${settings.workout.time}.`,
-        titleEn: 'Upcoming Workout',
+        titleSo: 'Jimicsigaaga ma dhammaysay?',
+        bodySo: `Jimicsiga maanta (${ctx.plannedWorkoutMin} daq) wuxuu ku beegan yahay ${settings.workout.time}.`,
+        titleEn: 'Workout Check-in',
         bodyEn: `Your ${ctx.plannedWorkoutMin}-minute workout is scheduled for ${settings.workout.time}.`,
+        yesLabelSo: 'Haa, dhammeeyey',
+        yesLabelEn: 'Yes, done',
+        noLabelSo: 'Maya, gadaal',
+        noLabelEn: 'No, later',
         scheduledTime: settings.workout.time,
       });
     } else if (settings.workout.followUpIfIncomplete) {
@@ -1818,10 +1868,14 @@ export function evaluateDueReminders(
         due.push({
           dedupKey: followKey,
           category: 'workout',
-          titleSo: 'Jimicsigaaga Maanta Weli Ma Dhammaan',
-          bodySo: `Haddii aad firaaqo hayso, weli waad qaban kartaa jimicsigaaga ${ctx.plannedWorkoutMin} daqiiqo ah ama ka dhig mid fudud.`,
+          titleSo: 'Jimicsiga maanta weli ma dhammaan',
+          bodySo: `Haddii aad dhammaysay jimicsiga ${ctx.plannedWorkoutMin} daqiiqo ah, riix Haa si laguu diiwaangeliyo.`,
           titleEn: 'Workout Still Open Today',
-          bodyEn: `When ready, you can still complete your ${ctx.plannedWorkoutMin}-minute session or log your recovery status.`,
+          bodyEn: `If you finished your ${ctx.plannedWorkoutMin}-minute session, tap Yes to record it.`,
+          yesLabelSo: 'Haa, dhammeeyey',
+          yesLabelEn: 'Yes, done',
+          noLabelSo: 'Maya, gadaal',
+          noLabelEn: 'No, later',
           scheduledTime: ctx.currentHhmm,
         });
       }
