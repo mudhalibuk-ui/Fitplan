@@ -45,12 +45,12 @@
       theme: {
         extend: {
           colors: {
-            navy: '#0F1E2E',
-            navyLight: '#16283C',
-            emeraldBrand: '#10B981',
-            emeraldDark: '#059669',
-            amberBrand: '#F59E0B',
-            offWhite: '#F8FAFC',
+            navy: '#0A1F16',
+            navyLight: '#123124',
+            emeraldBrand: '#16A36A',
+            emeraldDark: '#0E7B4F',
+            amberBrand: '#E8B86D',
+            offWhite: '#F4F8F5',
           },
           fontFamily: {
             sans: ['Plus Jakarta Sans', 'sans-serif'],
@@ -62,8 +62,8 @@
   </script>
   <style>
     body {
-      background-color: #0F1E2E;
-      color: #F8FAFC;
+      background-color: #0A1F16;
+      color: #F4F8F5;
       font-family: 'Plus Jakarta Sans', sans-serif;
     }
     @keyframes fadeSlideUp {
@@ -96,7 +96,7 @@
     @media print {
       body {
         background-color: #FFFFFF !important;
-        color: #0F1E2E !important;
+        color: #0A1F16 !important;
         padding: 0 !important;
       }
       .no-print {
@@ -104,21 +104,21 @@
       }
       .print-card {
         background-color: #FFFFFF !important;
-        color: #0F1E2E !important;
+        color: #0A1F16 !important;
         border: none !important;
         box-shadow: none !important;
         padding: 0 !important;
         max-width: 100% !important;
       }
       .print-box {
-        background-color: #F8FAFC !important;
-        color: #0F1E2E !important;
+        background-color: #F4F8F5 !important;
+        color: #0A1F16 !important;
         border: 1px solid #CBD5E1 !important;
         page-break-inside: avoid;
       }
       .print-banner {
-        background-color: #0F1E2E !important;
-        color: #F8FAFC !important;
+        background-color: #0A1F16 !important;
+        color: #F4F8F5 !important;
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
       }
@@ -359,6 +359,7 @@
       drinks: ['1', '4'],
       avoid: '',
       selectedPlan: '3m',
+      paywallView: 'summary',
       isPaid: false,
       txCode: '',
       paymentMethod: 'evc_plus',
@@ -388,7 +389,7 @@
         premierWalletQrImage: '',
         premierWalletQrConfigured: false,
         merchantName: 'FitPlan Somalia',
-        supportPhone: '0615000101',
+        supportPhone: '',
         supportWhatsappNumber: '',
         supportWhatsappConfigured: false,
         supportHours: 'Sabti – Khamiis · 08:00 AM – 09:00 PM',
@@ -658,7 +659,7 @@
       if (!el) {
         el = document.createElement('div');
         el.id = 'fpFoodCatalogToast';
-        el.className = 'fixed bottom-4 left-1/2 -translate-x-1/2 z-[90] max-w-[92vw] px-4 py-3 rounded-xl bg-emerald-500 text-[#0F1E2E] font-extrabold text-xs sm:text-sm shadow-2xl transition-opacity duration-300';
+        el.className = 'fixed bottom-4 left-1/2 -translate-x-1/2 z-[90] max-w-[92vw] px-4 py-3 rounded-xl bg-emeraldBrand text-navy font-extrabold text-xs sm:text-sm shadow-2xl transition-opacity duration-300';
         document.body.appendChild(el);
       }
       el.textContent = msg;
@@ -6355,13 +6356,21 @@
         render: () => renderPreferencesFinalStep()
       },
       {
-        tag: () => state.isPaid ? `Buuggaaga FitPlan • ${getSelectedPlanInfo().label}` : 'Natiijada & Xirmooyinka FitPlan (1, 3 ama 6 Bilood) • 11/11',
+        tag: () => state.isPaid
+          ? `Buuggaaga FitPlan • ${getSelectedPlanInfo().label}`
+          : (state.paywallView === 'payment'
+            ? 'Lacag-Bixinta FitPlan • 12/12'
+            : 'Natiijada & Xogtaada FitPlan • 11/12'),
         title: () => state.isPaid
           ? `Buugga Nafaqada & Jimicsiga — ${escapeHtmlText((state.fullName || 'Macmiilka FitPlan').trim())}`
-          : 'Qorshahaagu Waa Diyaar — Dooro Xirmadaada!',
+          : (state.paywallView === 'payment'
+            ? 'Dhammaystir Lacag-Bixinta'
+            : 'Qorshahaagu Waa Diyaar — Arag Xogtaada!'),
         sub: () => state.isPaid
           ? 'Aqri jadwalkaaga maalinlaha ah si nadiif ah oo ballaaran, calaamadee cuntada iyo biyaha, ama u furo buugga PDF oo buuxa.'
-          : 'Waxaa lagu xisaabiyey BMR, TDEE, BMI, Biyaha Maalinlaha ah, Fiber, iyo cuntooyinka aad dooratay. Dooro 1 Bil ($5), 3 Bilood ($10), ama 6 Bilood ($15).',
+          : (state.paywallView === 'payment'
+            ? 'Dooro habka lacag-bixinta (Automatic EVC Plus ama Manual eDahab / Premier Wallet) si buuggaagu toos kuugu furmo.'
+            : 'Waxaa laguu diyaariyey xisaabta jirkaaga, cuntada, iyo jimicsiga. Eeg xogtaada, dooro xirmadaada, ka dibna u gudub bogga lacag-bixinta.'),
         render: () => renderPlanAndPaywall()
       }
     ];
@@ -8464,14 +8473,14 @@
       ` : ''}
 
       <div style="margin-top:8px;padding:8px 11px;border-radius:8px;background:#F8FAFC;border:1px solid #CBD5E1;font-size:8.6px;line-height:1.45;color:#334155;">
-        <strong style="color:#0F1E2E;">Shuruudaha &amp; Adeegga Macaamiisha:</strong>
-        Haddii aad qabto xaalad caafimaad (wadno xanuun, dhiig-kar, sonkorow, uur ama dhaawac), fadlan la tasho dhakhtarkaaga ka hor inta aadan bilaabin jadwalkan. Lacagta xirmooyinka FitPlan dib looma celiyo (Non-refundable) marka buugga iyo QR Pass-ka la diyaariyo. Caawimaad / Adeegga Macaamiisha: <strong style="color:#059669;">${escapeHtmlText(state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101')}</strong>.
+        <strong style="color:#0A1F16;">Shuruudaha &amp; Adeegga Macaamiisha:</strong>
+        Haddii aad qabto xaalad caafimaad (wadno xanuun, dhiig-kar, sonkorow, uur ama dhaawac), fadlan la tasho dhakhtarkaaga ka hor inta aadan bilaabin jadwalkan. Lacagta xirmooyinka FitPlan dib looma celiyo (Non-refundable) marka buugga iyo QR Pass-ka la diyaariyo.${getConfiguredSupportPhone() ? ` Caawimaad / Adeegga Macaamiisha: <strong style="color:#059669;">${escapeHtmlText(getConfiguredSupportPhone())}</strong>.` : ''}
       </div>
     </div>
 
     <div class="canva-footer">
       <span class="footer-brand green-brand">FitPlan</span>
-      <span class="footer-right">FitPlan &nbsp;•&nbsp; ${activePlan.totalDays} Maalmood &nbsp;•&nbsp; Support: ${escapeHtmlText(state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101')}</span>
+      <span class="footer-right">FitPlan &nbsp;•&nbsp; ${activePlan.totalDays} Maalmood${getConfiguredSupportPhone() ? ` &nbsp;•&nbsp; Support: ${escapeHtmlText(getConfiguredSupportPhone())}` : ''}</span>
     </div>
   </section>
 
@@ -8643,11 +8652,14 @@
         const monthlyProjRate = m.weightDiffKg < 0 ? (m.isBreastfeeding ? -1.5 : (state.goal === 'loss' ? -2.8 : -1.9)) : 1.5;
         const month1EstKg = Math.round((m.weightKg + monthlyProjRate) * 10) / 10;
         const clampedMonth1Kg = m.weightDiffKg < 0 ? Math.max(m.targetWeightKg, month1EstKg) : Math.min(m.targetWeightKg, month1EstKg);
-        const supportPhoneDisplay = state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101';
+        const supportPhoneDisplay = getConfiguredSupportPhone();
         const waSupportConfigured = Boolean(state.hormuudConfig.supportWhatsappConfigured && state.hormuudConfig.supportWhatsappNumber);
         const waSupportDigits = waSupportConfigured ? normalizeWhatsAppDigits(state.hormuudConfig.supportWhatsappNumber) : '';
         const waPrePayMsg = encodeURIComponent(`Salaam FitPlan, magacaygu waa ${state.fullName || 'Macmiil'}. Waxaan rabaa xirmada ${activePlan.label} ($${activePlan.priceUsd}), su'aal yar ayaan qabaa kahor bixinta.`);
 
+        const effectivePaywallView = state.paywallView === 'payment' ? 'payment' : 'summary';
+
+        if (effectivePaywallView === 'summary') {
         return `
           ${heartNoticeHtml}
           ${femaleNoticeHtml}
@@ -8854,9 +8866,9 @@
             </div>
           </div>
 
-          <div class="bg-amberBrand/10 border-2 border-dashed border-amberBrand rounded-2xl p-4 sm:p-5 mb-4">
+          <div class="bg-amberBrand/10 border-2 border-amberBrand/60 rounded-2xl p-4 sm:p-5 mb-4">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <h3 class="font-extrabold text-amberBrand text-base sm:text-lg">1. Dooro Xirmadaada (1, 3 ama 6 Bilood)</h3>
+              <h3 class="font-extrabold text-amberBrand text-base sm:text-lg">Dooro Xirmadaada (1, 3 ama 6 Bilood)</h3>
               <span class="bg-amberBrand text-navy font-extrabold text-xs px-2.5 py-1 rounded-full shrink-0">La Doortay: $${activePlan.priceUsd}</span>
             </div>
 
@@ -8878,8 +8890,50 @@
               }).join('')}
             </div>
 
+            <button type="button" id="btnGoToPaymentPage"
+              class="w-full min-h-[52px] py-3.5 px-5 rounded-2xl bg-emeraldBrand hover:bg-emeraldDark text-navy hover:text-offWhite font-extrabold text-sm sm:text-base transition shadow-xl flex items-center justify-center gap-2">
+              U Gudub Lacag-Bixinta (${activePlan.label} — $${activePlan.priceUsd}) →
+            </button>
+            <p class="text-[11px] text-offWhite/65 text-center mt-2">
+              Tallaabada xigta: Dooro habka lacag-bixinta (EVC Plus / ZAAD / Sahal ama eDahab / Premier Wallet).
+            </p>
+          </div>
+
+          <button type="button" id="btnBack" class="w-full py-3 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold text-sm">
+            ← Dib u eeg jawaabahaaga
+          </button>
+        `;
+        }
+
+        return `
+          <!-- Compact Order Summary Header Strip (Payment-Only Page) -->
+          <div class="bg-navy border border-emeraldBrand/40 rounded-2xl p-3.5 mb-4 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-[10px] font-extrabold uppercase tracking-wider text-emeraldBrand">Xirmada La Doortay</div>
+              <div class="text-sm sm:text-base font-extrabold text-offWhite truncate">
+                ${escapeHtmlText(activePlan.label)} <span class="text-offWhite/55 font-semibold text-xs">(${activePlan.totalDays} maalmood)</span>
+              </div>
+              <div class="text-[11px] text-offWhite/65 truncate">${escapeHtmlText(state.fullName || 'Macmiilka FitPlan')} • Hal mar oo keliya</div>
+            </div>
+            <div class="flex items-center gap-2.5 shrink-0">
+              <div class="text-right">
+                <div class="text-xl sm:text-2xl font-black text-amberBrand leading-none tabular-nums">$${activePlan.priceUsd}</div>
+              </div>
+              <button type="button" id="btnBackToSummary"
+                class="min-h-[36px] px-3 py-1.5 rounded-xl bg-navyLight border border-offWhite/20 hover:border-emeraldBrand/60 text-offWhite/85 hover:text-offWhite text-[11px] font-bold transition whitespace-nowrap">
+                ← Beddel
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-amberBrand/10 border-2 border-dashed border-amberBrand rounded-2xl p-4 sm:p-5 mb-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 class="font-extrabold text-amberBrand text-base sm:text-lg">Dooro Habka Lacag-Bixinta</h3>
+              <span class="bg-amberBrand text-navy font-extrabold text-xs px-2.5 py-1 rounded-full shrink-0">$${activePlan.priceUsd}.00</span>
+            </div>
+
             <p class="text-xs sm:text-sm text-offWhite/85 mb-3.5 leading-relaxed">
-              Bixi <strong>$${activePlan.priceUsd} (hal mar oo keliya)</strong> xirmada <strong>${activePlan.label}</strong> adigoo isticmaalaya <strong class="text-emeraldBrand">Bixinta Tooska ah (Automatic)</strong> ee <strong>Hormuud EVC Plus</strong> &amp; shirkadaha la bahwadaaga (ZAAD / Sahal). Haddii aadan isticmaalin Hormuud, riix badhanka <strong class="text-amberBrand">Manual (eDahab / Premier Wallet)</strong>.
+              Bixi <strong>$${activePlan.priceUsd} (hal mar oo keliya)</strong> adigoo isticmaalaya <strong class="text-emeraldBrand">Bixinta Tooska ah (Automatic)</strong> ee <strong>Hormuud EVC Plus</strong> (ZAAD / Sahal), ama dooro <strong class="text-amberBrand">Manual (eDahab / Premier Wallet)</strong>.
             </p>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-3.5">
@@ -9267,7 +9321,7 @@
             <div>
               <div class="font-extrabold text-emeraldBrand">Adeegga Macaamiisha (Customer Service)</div>
               <p class="text-offWhite/75 mt-0.5 leading-relaxed">
-                Caawimaad lacag-bixin, xaqiijin degdeg ah, ama su’aal caafimaad? Nagala soo xiriir <strong class="text-offWhite font-mono">${escapeHtmlText(state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101')}</strong>.
+                Caawimaad lacag-bixin, xaqiijin degdeg ah, ama su’aal caafimaad? ${supportPhoneDisplay ? `Nagala soo xiriir <strong class="text-offWhite font-mono">${escapeHtmlText(supportPhoneDisplay)}</strong>.` : 'Riix badhanka hoose si aad ula xiriirto adeegga macaamiisha.'}
               </p>
             </div>
             <div class="flex items-center gap-2 shrink-0">
@@ -9280,8 +9334,8 @@
             </div>
           </div>
 
-          <button type="button" id="btnBack" class="w-full py-3 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 font-bold text-sm">
-            ← Dib u eeg jawaabahaaga
+          <button type="button" id="btnBackToSummaryBottom" class="w-full py-3 px-4 rounded-2xl bg-navy border border-offWhite/15 text-offWhite/75 hover:text-offWhite font-bold text-sm transition">
+            ← Ku noqo Xogtayda &amp; Xirmooyinka
           </button>
         `;
       }
@@ -10134,7 +10188,7 @@
 
           <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             <span class="text-slate-700">
-              <strong class="text-[#059669]">Adeegga Macaamiisha:</strong> ${escapeHtmlText(state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101')}
+              <strong class="text-[#059669]">Adeegga Macaamiisha:</strong> ${escapeHtmlText(getConfiguredSupportPhone() || 'Riix "La Xiriir Support"')}
             </span>
             <div class="flex flex-wrap items-center gap-3">
               <button type="button" class="open-support-modal font-bold text-[#059669] hover:underline min-h-[36px]">La Xiriir Support</button>
@@ -10293,6 +10347,27 @@
             render();
           }
         });
+      });
+
+      const btnGoToPaymentPage = document.getElementById('btnGoToPaymentPage');
+      if (btnGoToPaymentPage) {
+        btnGoToPaymentPage.addEventListener('click', () => {
+          state.paywallView = 'payment';
+          state.paymentStatusMsg = '';
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      }
+
+      ['btnBackToSummary', 'btnBackToSummaryBottom'].forEach((btnId) => {
+        const el = document.getElementById(btnId);
+        if (el) {
+          el.addEventListener('click', () => {
+            state.paywallView = 'summary';
+            render();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          });
+        }
       });
 
       const btnUnlock = document.getElementById('btnUnlock');
@@ -10929,6 +11004,7 @@
           render();
           setTimeout(() => {
             state.isCalculatingPlan = false;
+            state.paywallView = 'summary';
             state.step++;
             trackFitPlanTikTokEvent('InitiateCheckout', getSelectedPlanInfo());
             render();
@@ -11655,6 +11731,7 @@
           try { sessionStorage.setItem('fitplan_manual_restart', '1'); } catch (_e) {}
           state.showOnboarding = false;
           state.isCalculatingPlan = false;
+          state.paywallView = 'summary';
           state.step = 0;
           state.isPaid = false;
           state.txCode = '';
@@ -12341,12 +12418,28 @@
       }
     }
 
+    function getConfiguredSupportPhone() {
+      const candidates = [
+        state.hormuudConfig && state.hormuudConfig.supportPhone,
+        state.hormuudConfig && state.hormuudConfig.merchantCode
+      ];
+      const placeholders = new Set(['0615000101', '0650000101', '0630000101', '252615000101', '252650000101', '252630000101']);
+      for (let i = 0; i < candidates.length; i++) {
+        const raw = String(candidates[i] || '').trim();
+        if (!raw) continue;
+        const digits = raw.replace(/\D+/g, '');
+        if (!digits || digits.length < 6 || placeholders.has(digits)) continue;
+        return raw;
+      }
+      return '';
+    }
+
     function renderFooterHtml(isHome, isLightReader) {
       const footer = document.getElementById('mainFooter');
       if (!footer) return;
 
       if (isHome) {
-        const supportPhone = state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101';
+        const supportPhone = getConfiguredSupportPhone();
         const supportHours = state.hormuudConfig.supportHours || 'Sabti – Khamiis · 08:00 AM – 09:00 PM';
         footer.className = 'no-print mt-10 sm:mt-16 border-t border-offWhite/12 pt-8 sm:pt-10 pb-8 px-2 sm:px-0 text-offWhite';
         footer.innerHTML = `
@@ -12402,7 +12495,11 @@
                 <li><button type="button" id="btnOpenTermsModal" class="open-terms-modal font-bold text-amberBrand hover:text-amber-300 transition text-left py-0.5">Shuruudaha &amp; Caafimaadka</button></li>
                 <li><button type="button" id="btnFooterCheckin" class="hover:text-offWhite transition text-left py-0.5">QR Check-in Pass &amp; Dib-u-Habayn</button></li>
                 <li class="pt-1 text-[11px] text-offWhite/50 tabular-nums">
-                  Xarunta Taageerada: <span class="text-offWhite/80 font-semibold">${escapeHtmlText(supportPhone)}</span>
+                  ${supportPhone ? `
+                    Xarunta Taageerada: <a href="tel:${escapeAttr(supportPhone)}" class="text-offWhite/85 hover:text-emeraldBrand font-semibold transition">${escapeHtmlText(supportPhone)}</a>
+                  ` : `
+                    <button type="button" class="open-support-modal text-offWhite/75 hover:text-emeraldBrand font-semibold transition text-left">Xarunta Taageerada: La Xiriir Kooxda →</button>
+                  `}
                   <div class="mt-0.5">${escapeHtmlText(supportHours)}</div>
                 </li>
               </ul>
@@ -12936,8 +13033,8 @@
         if (progressTrack) progressTrack.className = 'w-full h-2 bg-slate-200 rounded-full overflow-hidden';
         if (card) card.className = 'print-card bg-transparent border-0 shadow-none p-0';
       } else {
-        document.body.style.backgroundColor = '#0F1E2E';
-        document.body.style.color = '#F8FAFC';
+        document.body.style.backgroundColor = '#0A1F16';
+        document.body.style.color = '#F4F8F5';
         if (brandWordmark) brandWordmark.className = 'text-xl sm:text-2xl font-extrabold tracking-tight text-offWhite whitespace-nowrap shrink-0 transition-colors';
         if (brandAccentSpan) brandAccentSpan.className = 'text-emeraldBrand';
         if (stepBadgeEl) stepBadgeEl.className = 'text-xs sm:text-sm font-semibold text-amberBrand tabular-nums whitespace-nowrap shrink-0';
@@ -13053,14 +13150,17 @@
 
       const current = steps[state.step] || steps[0];
       const totalSteps = steps.length;
-      const percent = Math.min(100, Math.round(((state.step + 1) / totalSteps) * 100));
+      const isOnSeparatedPayment = !state.isPaid && state.step >= totalSteps - 1 && state.paywallView === 'payment';
+      const displayTotalSteps = state.isPaid ? totalSteps : totalSteps + 1;
+      const displayCurrentStep = isOnSeparatedPayment ? displayTotalSteps : state.step + 1;
+      const percent = Math.min(100, Math.round((displayCurrentStep / displayTotalSteps) * 100));
       const activePlan = getSelectedPlanInfo();
 
       if (stepBadgeEl) {
         stepBadgeEl.textContent =
           isPaidBookReader
             ? (state.isDemoReadOnly ? `Buugga Demo · ${activePlan.label}` : `Buugga · ${activePlan.label}`)
-            : (state.step < totalSteps ? `Tallaabada ${state.step + 1} / ${totalSteps}` : `Qorshaha ${activePlan.label}`);
+            : (displayCurrentStep <= displayTotalSteps ? `Tallaabada ${displayCurrentStep} / ${displayTotalSteps}` : `Qorshaha ${activePlan.label}`);
       }
       if (progressBarEl) progressBarEl.style.width = `${percent}%`;
 
@@ -13177,7 +13277,7 @@
       }
 
       const isSupport = state.activeInfoModal === 'support';
-      const supportPhone = state.hormuudConfig.supportPhone || state.hormuudConfig.merchantCode || '0615000101';
+      const supportPhone = getConfiguredSupportPhone();
       const supportHours = state.hormuudConfig.supportHours || 'Sabti – Khamiis · 08:00 AM – 09:00 PM';
       const waConfigured = Boolean(state.hormuudConfig.supportWhatsappConfigured && state.hormuudConfig.supportWhatsappNumber);
       const waDigits = waConfigured ? normalizeWhatsAppDigits(state.hormuudConfig.supportWhatsappNumber) : '';
@@ -13221,7 +13321,7 @@
                 <div class="p-4 rounded-2xl bg-navy border border-emeraldBrand/40 space-y-2.5">
                   <div class="flex items-center justify-between gap-2">
                     <span class="text-offWhite/70 text-xs">Lambarka Adeegga &amp; WhatsApp</span>
-                    <span class="font-mono font-extrabold text-emeraldBrand text-sm">${escapeHtmlText(supportPhone)}</span>
+                    <span class="font-mono font-extrabold ${supportPhone ? 'text-emeraldBrand' : 'text-offWhite/45'} text-sm">${escapeHtmlText(supportPhone || 'Weli lama dejin')}</span>
                   </div>
                   <div class="text-[11px] text-offWhite/65">
                     Saacadaha Shaqada: <strong class="text-offWhite">${escapeHtmlText(supportHours)}</strong>
@@ -13238,6 +13338,7 @@
                       WhatsApp Lama Dejin
                     </button>
                     `}
+                    ${supportPhone ? `
                     <a href="tel:${escapeAttr(supportPhone)}"
                       class="py-2.5 px-3 rounded-xl bg-amberBrand/20 border border-amberBrand/50 text-amberBrand hover:bg-amberBrand hover:text-navy font-extrabold text-xs text-center transition">
                       Wac Hadda
@@ -13246,6 +13347,12 @@
                       class="py-2.5 px-3 rounded-xl bg-navyLight border border-offWhite/20 text-offWhite hover:border-emeraldBrand font-bold text-xs transition">
                       Koobiyee Lambarka
                     </button>
+                    ` : `
+                    <button type="button" disabled
+                      class="py-2.5 px-3 rounded-xl bg-navyLight border border-offWhite/15 text-offWhite/40 font-bold text-xs text-center cursor-not-allowed sm:col-span-2">
+                      Lambar Wicitaan Lama Dejin
+                    </button>
+                    `}
                   </div>
                   <div id="supportCopyNotice" class="hidden text-[11px] font-bold text-emeraldBrand"></div>
                 </div>
@@ -13360,8 +13467,12 @@
           if (state.activeInfoModal) {
             renderInfoModal();
           }
-          if (state.step === steps.length - 1 && !state.isPaid) {
+          if (state.showHome) {
+            renderFooterHtml(true, false);
+          } else if (state.step === steps.length - 1 && !state.isPaid) {
             render();
+          } else {
+            renderFooterHtml(false, Boolean(state.isPaid));
           }
         }
       } catch (_err) {}

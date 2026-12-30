@@ -1,18 +1,24 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
   Calendar,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Droplets,
   Dumbbell,
   Flame,
   Moon,
   RefreshCw,
   Scale,
+  TrendingDown,
+  TrendingUp,
   Utensils,
 } from 'lucide-react';
 import {
   resolveSectionHeroImage,
   type CustomerProgressSummary,
+  type ExtendedDayTrackerEntry,
   type WeeklyProgressSummary,
 } from '../../lib/fitplanSmartExperience';
 import type { AppLanguage, CustomerNavTab } from '../../lib/customerStore';
@@ -30,6 +36,74 @@ interface ProgressHistoryViewProps {
   onOpenGoogleSleep?: () => void;
   googleSleepConnected?: boolean;
   googleSleepEmail?: string;
+  allTrackers?: Record<string, ExtendedDayTrackerEntry>;
+  todayDayNum?: number;
+  userGoal?: string;
+}
+
+interface WeekComparisonStats {
+  weekNum: number;
+  daysLogged: number;
+  avgWeightKg: number | null;
+  workoutsDone: number;
+  avgWaterGlasses: number | null;
+  avgSleepHours: number | null;
+  mealAdherencePct: number | null;
+}
+
+function computeWeekComparisonStats(
+  weekNum: number,
+  entries: ExtendedDayTrackerEntry[],
+): WeekComparisonStats {
+  let weightSum = 0;
+  let weightCount = 0;
+  let workoutsDone = 0;
+  let waterSum = 0;
+  let waterCount = 0;
+  let sleepSum = 0;
+  let sleepCount = 0;
+  let mealsChecked = 0;
+  let mealsPossible = 0;
+
+  for (const entry of entries) {
+    const w = entry.dailyCheckin?.weightKg;
+    if (typeof w === 'number' && Number.isFinite(w) && w > 20 && w < 300) {
+      weightSum += w;
+      weightCount += 1;
+    }
+    if (entry.workout === true || entry.dailyCheckin?.workoutStatus === 'completed') {
+      workoutsDone += 1;
+    }
+    const glasses = entry.waterGlasses ?? entry.dailyCheckin?.waterGlasses ?? 0;
+    if (typeof glasses === 'number' && glasses > 0) {
+      waterSum += glasses;
+      waterCount += 1;
+    }
+    const sleep = entry.sleepHours ?? entry.dailyCheckin?.sleepHours ?? 0;
+    if (typeof sleep === 'number' && sleep > 0 && sleep <= 24) {
+      sleepSum += sleep;
+      sleepCount += 1;
+    }
+    const hasMealActivity =
+      entry.breakfast !== undefined || entry.lunch !== undefined || entry.dinner !== undefined;
+    if (hasMealActivity) {
+      mealsPossible += 3;
+      if (entry.breakfast) mealsChecked += 1;
+      if (entry.lunch) mealsChecked += 1;
+      if (entry.dinner) mealsChecked += 1;
+    }
+  }
+
+  return {
+    weekNum,
+    daysLogged: entries.length,
+    avgWeightKg: weightCount > 0 ? Math.round((weightSum / weightCount) * 10) / 10 : null,
+    workoutsDone,
+    avgWaterGlasses: waterCount > 0 ? Math.round((waterSum / waterCount) * 10) / 10 : null,
+    avgSleepHours: sleepCount > 0 ? Math.round((sleepSum / sleepCount) * 10) / 10 : null,
+    mealAdherencePct:
+      mealsPossible > 0 ? Math.round((mealsChecked / mealsPossible) * 100) : null,
+  };
 }
 
 export function ProgressHistoryView({
@@ -42,11 +116,53 @@ export function ProgressHistoryView({
   onOpenGoogleSleep,
   googleSleepConnected = false,
   googleSleepEmail = '',
+  allTrackers,
+  todayDayNum,
+  userGoal,
 }: ProgressHistoryViewProps) {
   const so = lang === 'so';
   const [selectedDayNum, setSelectedDayNum] = useState<number | null>(
     progress.historyRows[0]?.dayNum ?? null,
   );
+
+  const [activeWeekSlide, setActiveWeekSlide] = useState<number>(0);
+  const weekCarouselRef = useRef<HTMLDivElement | null>(null);
+
+  // Weekly slides (Isbuuca 1aad, Isbuuca 2aad, Isbuuca 3aad...) from real/demo tracker entries
+  const weeklySlides = useMemo(() => {
+    if (!allTrackers) return [];
+    const buckets = new Map<number, ExtendedDayTrackerEntry[]>();
+    for (const [dayKey, entry] of Object.entries(allTrackers)) {
+      const dayNum = Number(dayKey);
+      if (!Number.isFinite(dayNum) || dayNum < 1 || !entry) continue;
+      if (typeof todayDayNum === 'number' && todayDayNum > 0 && dayNum > todayDayNum) continue;
+      const hasAnyData =
+        Boolean(entry.breakfast || entry.lunch || entry.dinner || entry.workout) ||
+        (entry.waterGlasses ?? 0) > 0 ||
+        (entry.sleepHours ?? 0) > 0 ||
+        typeof entry.dailyCheckin?.weightKg === 'number';
+      if (!hasAnyData) continue;
+      const weekNum = Math.floor((dayNum - 1) / 7) + 1;
+      const list = buckets.get(weekNum) || [];
+      list.push(entry);
+      buckets.set(weekNum, list);
+    }
+    const sortedWeeks = Array.from(buckets.keys()).sort((a, b) => a - b);
+    return sortedWeeks.map((weekNum) => ({
+      ...computeWeekComparisonStats(weekNum, buckets.get(weekNum) || []),
+      startDay: (weekNum - 1) * 7 + 1,
+      endDay: weekNum * 7,
+    }));
+  }, [allTrackers, todayDayNum]);
+
+  const scrollToWeekSlide = (index: number) => {
+    const clamped = Math.max(0, Math.min(weeklySlides.length - 1, index));
+    setActiveWeekSlide(clamped);
+    const el = weekCarouselRef.current;
+    if (el) {
+      el.scrollTo({ left: clamped * el.clientWidth, behavior: 'smooth' });
+    }
+  };
 
   const selectedRow =
     progress.historyRows.find((r) => r.dayNum === selectedDayNum) || progress.historyRows[0] || null;
@@ -112,20 +228,40 @@ export function ProgressHistoryView({
             strokeLinejoin="round"
             points={polyline}
           />
-          {coords.map((c) => (
-            <g key={c.dayNum}>
-              <circle cx={c.x} cy={c.y} r="5" fill="#123D2B" stroke="#FFFFFF" strokeWidth="2" />
-              <text
-                x={c.x}
-                y={c.y - 11}
-                textAnchor="middle"
-                className="fill-[#123D2B] text-[10px] font-bold"
-                style={{ fontVariantNumeric: 'tabular-nums' }}
-              >
-                {c.weightKg}kg
-              </text>
-            </g>
-          ))}
+          {coords.map((c, idx) => {
+            const total = coords.length;
+            const maxLabels = 5;
+            const showLabel =
+              total <= maxLabels ||
+              idx === 0 ||
+              idx === total - 1 ||
+              idx % Math.max(1, Math.round((total - 1) / (maxLabels - 1))) === 0;
+            const isNearEnd = idx === total - 1 && total > maxLabels;
+            const anchor = idx === 0 ? 'start' : isNearEnd ? 'end' : 'middle';
+            return (
+              <g key={c.dayNum}>
+                <circle
+                  cx={c.x}
+                  cy={c.y}
+                  r={showLabel ? '5' : '3'}
+                  fill={showLabel ? '#123D2B' : '#16A36A'}
+                  stroke="#FFFFFF"
+                  strokeWidth={showLabel ? '2' : '1.5'}
+                />
+                {showLabel && (
+                  <text
+                    x={c.x}
+                    y={c.y - 11}
+                    textAnchor={anchor}
+                    className="fill-[#123D2B] text-[10px] font-bold"
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                  >
+                    {c.weightKg}kg
+                  </text>
+                )}
+              </g>
+            );
+          })}
         </svg>
       </div>
     );
@@ -228,6 +364,320 @@ export function ProgressHistoryView({
             : 'Remember: Daily weight fluctuates naturally due to hydration and food volume — focus on your multi-week direction.'}
         </p>
       </WellnessCard>
+
+      {/* Isbarbardhigga Todobaadkiiba — Swipeable Week 1 · Week 2 · Week 3 Slides */}
+      {weeklySlides.length > 0 && (() => {
+        const baseline = weeklySlides[0];
+        const goalLower = (userGoal || '').toLowerCase();
+        const isLossGoal = goalLower.includes('loss') || goalLower.includes('lean') || goalLower.includes('dhim');
+        const isGainGoal = goalLower.includes('gain') || goalLower.includes('muscle') || goalLower.includes('kordh');
+
+        const formatDelta = (
+          from: number | null,
+          to: number | null,
+          unit: string,
+          mode: 'up_good' | 'weight',
+        ) => {
+          if (from === null || to === null) {
+            return null;
+          }
+          const diff = Math.round((to - from) * 10) / 10;
+          if (diff === 0) return { text: `0${unit}`, tone: 'neutral' as const, dir: 'flat' as const };
+          const sign = diff > 0 ? '+' : '';
+          const dir = diff > 0 ? ('up' as const) : ('down' as const);
+          let tone: 'good' | 'warn' | 'neutral' = 'neutral';
+          if (mode === 'up_good') {
+            tone = diff > 0 ? 'good' : 'warn';
+          } else if (isLossGoal) {
+            tone = diff < 0 ? 'good' : 'warn';
+          } else if (isGainGoal) {
+            tone = diff > 0 ? 'good' : 'warn';
+          }
+          return { text: `${sign}${diff}${unit}`, tone, dir };
+        };
+
+        const renderDeltaBadge = (
+          delta: { text: string; tone: 'good' | 'warn' | 'neutral'; dir: 'up' | 'down' | 'flat' } | null,
+        ) => {
+          if (!delta) return null;
+          return (
+            <span
+              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-extrabold font-mono-tabular ${
+                delta.tone === 'good'
+                  ? 'bg-[#EFFAF4] text-[#0E7B4F] border border-[#BCE6D1]'
+                  : delta.tone === 'warn'
+                    ? 'bg-[#FDF8EE] text-[#8A5A12] border border-[#EFE0BC]'
+                    : 'bg-[#F5F4EF] text-[#5C6B63]'
+              }`}
+            >
+              {delta.dir === 'down' && <TrendingDown className="w-2.5 h-2.5" />}
+              {delta.dir === 'up' && <TrendingUp className="w-2.5 h-2.5" />}
+              <span>{delta.text}</span>
+            </span>
+          );
+        };
+
+        return (
+          <WellnessCard className="space-y-3.5 overflow-hidden">
+            {/* Header + Arrow Controls */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#123D2B] text-[#E8B86D] flex items-center justify-center shrink-0">
+                  <TrendingUp className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base sm:text-lg font-extrabold text-[#123D2B] leading-snug truncate">
+                    {so ? 'Isbeddelka Todobaadkiiba' : 'Weekly Progress Slides'}
+                  </h2>
+                  <p className="text-[11px] text-[#5C6B63]">
+                    {so
+                      ? 'U jiid dhinacyada si aad u aragto isbuuc kasta'
+                      : 'Swipe across cards to view each week'}
+                  </p>
+                </div>
+              </div>
+              {weeklySlides.length > 1 && (
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => scrollToWeekSlide(activeWeekSlide - 1)}
+                    disabled={activeWeekSlide === 0}
+                    aria-label={so ? 'Isbuucii hore' : 'Previous week'}
+                    className="w-8 h-8 rounded-lg border border-[#D4DFD8] bg-white hover:bg-[#F5F4EF] disabled:opacity-35 flex items-center justify-center text-[#123D2B] transition"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollToWeekSlide(activeWeekSlide + 1)}
+                    disabled={activeWeekSlide === weeklySlides.length - 1}
+                    aria-label={so ? 'Isbuuca xiga' : 'Next week'}
+                    className="w-8 h-8 rounded-lg border border-[#D4DFD8] bg-white hover:bg-[#F5F4EF] disabled:opacity-35 flex items-center justify-center text-[#123D2B] transition"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Week Tabs */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {weeklySlides.map((wk, idx) => {
+                const isActive = idx === activeWeekSlide;
+                return (
+                  <button
+                    key={wk.weekNum}
+                    type="button"
+                    onClick={() => scrollToWeekSlide(idx)}
+                    className={`min-h-[34px] px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap transition shrink-0 ${
+                      isActive
+                        ? 'bg-[#123D2B] text-white shadow-sm'
+                        : 'bg-[#F5F4EF] text-[#5C6B63] hover:bg-[#E7ECE9]'
+                    }`}
+                  >
+                    {so ? `Isbuuca ${wk.weekNum}aad` : `Week ${wk.weekNum}`}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Horizontal Snap Carousel of Week Cards */}
+            <div
+              ref={weekCarouselRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                if (el.clientWidth > 0) {
+                  const idx = Math.round(el.scrollLeft / el.clientWidth);
+                  if (idx !== activeWeekSlide && idx >= 0 && idx < weeklySlides.length) {
+                    setActiveWeekSlide(idx);
+                  }
+                }
+              }}
+              className="flex overflow-x-auto snap-x snap-mandatory scroll-smooth -mx-1 px-1 pb-1"
+              style={{ scrollbarWidth: 'none' }}
+            >
+              {weeklySlides.map((wk, idx) => {
+                const isFirst = idx === 0;
+                const weightDelta = isFirst
+                  ? null
+                  : formatDelta(baseline.avgWeightKg, wk.avgWeightKg, ' kg', 'weight');
+                const workoutDelta = isFirst
+                  ? null
+                  : formatDelta(baseline.workoutsDone, wk.workoutsDone, '', 'up_good');
+                const waterDelta = isFirst
+                  ? null
+                  : formatDelta(baseline.avgWaterGlasses, wk.avgWaterGlasses, '', 'up_good');
+                const sleepDelta = isFirst
+                  ? null
+                  : formatDelta(baseline.avgSleepHours, wk.avgSleepHours, ' h', 'up_good');
+                const mealDelta = isFirst
+                  ? null
+                  : formatDelta(baseline.mealAdherencePct, wk.mealAdherencePct, '%', 'up_good');
+
+                return (
+                  <div
+                    key={wk.weekNum}
+                    className="w-full min-w-full snap-center shrink-0 pr-1 last:pr-0"
+                  >
+                    <div className="rounded-2xl border border-[#DCE6DF] bg-[#F8FAF8] p-3.5 space-y-3">
+                      {/* Card Header */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-sm font-extrabold text-[#123D2B]">
+                              {so ? `Isbuuca ${wk.weekNum}aad` : `Week ${wk.weekNum}`}
+                            </span>
+                            <span className="text-[10px] font-bold text-[#5C6B63]">
+                              ({so ? `Maal. ${wk.startDay}–${wk.endDay}` : `Days ${wk.startDay}–${wk.endDay}`})
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-[#5C6B63]">
+                            {isFirst
+                              ? so
+                                ? 'Bilowga safarkaaga & cabbirka aasaasiga ah'
+                                : 'Starting baseline week'
+                              : so
+                                ? `Isbarbardhigga Isbuuca ${baseline.weekNum}aad → ${wk.weekNum}aad`
+                                : `Compared to Week ${baseline.weekNum}`}
+                          </div>
+                        </div>
+                        {isFirst ? (
+                          <span className="px-2.5 py-1 rounded-lg bg-[#FDF8EE] border border-[#EFE0BC] text-[10px] font-extrabold text-[#8A5A12] shrink-0">
+                            {so ? 'Bilowga' : 'Baseline'}
+                          </span>
+                        ) : (
+                          renderDeltaBadge(weightDelta) || (
+                            <span className="px-2 py-0.5 rounded-lg bg-[#EFFAF4] border border-[#BCE6D1] text-[10px] font-extrabold text-[#0E7B4F] shrink-0">
+                              {so ? `${wk.daysLogged} maal.` : `${wk.daysLogged} days`}
+                            </span>
+                          )
+                        )}
+                      </div>
+
+                      {/* 2×2 Metrics Grid */}
+                      <div className="grid grid-cols-2 gap-2 font-mono-tabular">
+                        <div className="rounded-xl bg-white border border-[#E4EAE6] p-2.5 space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="inline-flex items-center gap-1 text-[10px] font-sans font-bold text-[#5C6B63]">
+                              <Scale className="w-3 h-3 text-[#16A36A]" />
+                              {so ? 'Miisaanka' : 'Weight'}
+                            </span>
+                            {weightDelta && renderDeltaBadge(weightDelta)}
+                          </div>
+                          <div className="text-base font-extrabold text-[#123D2B]">
+                            {wk.avgWeightKg !== null ? `${wk.avgWeightKg} kg` : '—'}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-white border border-[#E4EAE6] p-2.5 space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="inline-flex items-center gap-1 text-[10px] font-sans font-bold text-[#5C6B63]">
+                              <Dumbbell className="w-3 h-3 text-[#16A36A]" />
+                              {so ? 'Jimicsiga' : 'Workouts'}
+                            </span>
+                            {workoutDelta && renderDeltaBadge(workoutDelta)}
+                          </div>
+                          <div className="text-base font-extrabold text-[#123D2B]">
+                            {wk.workoutsDone} <span className="text-[10px] font-sans font-semibold text-[#5C6B63]">{so ? 'maalmood' : 'days'}</span>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-white border border-[#E4EAE6] p-2.5 space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="inline-flex items-center gap-1 text-[10px] font-sans font-bold text-[#5C6B63]">
+                              <Droplets className="w-3 h-3 text-[#16A36A]" />
+                              {so ? 'Biyaha' : 'Water'}
+                            </span>
+                            {waterDelta && renderDeltaBadge(waterDelta)}
+                          </div>
+                          <div className="text-base font-extrabold text-[#123D2B]">
+                            {wk.avgWaterGlasses !== null ? `${wk.avgWaterGlasses}` : '—'}{' '}
+                            {wk.avgWaterGlasses !== null && (
+                              <span className="text-[10px] font-sans font-semibold text-[#5C6B63]">
+                                {so ? 'koob/maal.' : 'cups/d'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-white border border-[#E4EAE6] p-2.5 space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="inline-flex items-center gap-1 text-[10px] font-sans font-bold text-[#5C6B63]">
+                              <Moon className="w-3 h-3 text-[#123D2B]" />
+                              {so ? 'Hurdada' : 'Sleep'}
+                            </span>
+                            {sleepDelta && renderDeltaBadge(sleepDelta)}
+                          </div>
+                          <div className="text-base font-extrabold text-[#123D2B]">
+                            {wk.avgSleepHours !== null ? `${wk.avgSleepHours} h` : '—'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Meal Adherence Bar */}
+                      <div className="rounded-xl bg-white border border-[#E4EAE6] p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="inline-flex items-center gap-1.5 font-bold text-[#123D2B]">
+                            <Utensils className="w-3.5 h-3.5 text-[#D49A45]" />
+                            {so ? 'Raacidda Cuntada' : 'Meal Adherence'}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {mealDelta && renderDeltaBadge(mealDelta)}
+                            <span className="font-mono-tabular font-extrabold text-[#123D2B]">
+                              {wk.mealAdherencePct !== null ? `${wk.mealAdherencePct}%` : '—'}
+                            </span>
+                          </div>
+                        </div>
+                        <ProgressBar percent={wk.mealAdherencePct ?? 0} tone="green" heightClass="h-2" />
+                      </div>
+
+                      {/* Encouraging Takeaway Footer */}
+                      <div className="text-[11px] text-[#123D2B] bg-[#EFFAF4] border border-[#CDEBD9] rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                        <span className="leading-snug">
+                          {isFirst
+                            ? so
+                              ? `Tallaabada 1aad: ${wk.workoutsDone} jimicsi & raacidda cuntada ${wk.mealAdherencePct ?? 0}%.`
+                              : `Great start: ${wk.workoutsDone} workouts & ${wk.mealAdherencePct ?? 0}% meal adherence.`
+                            : so
+                              ? `Horumar muuqda oo Isbuuca ${wk.weekNum}aad ah — sii wad joogteynta!`
+                              : `Steady progress in Week ${wk.weekNum} — keep the streak going!`}
+                        </span>
+                        {idx < weeklySlides.length - 1 && (
+                          <button
+                            type="button"
+                            onClick={() => scrollToWeekSlide(idx + 1)}
+                            className="inline-flex items-center gap-0.5 font-extrabold text-[#0E7B4F] shrink-0"
+                          >
+                            <span>{so ? `Isbuuca ${weeklySlides[idx + 1].weekNum}` : `Wk ${weeklySlides[idx + 1].weekNum}`}</span>
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Pagination Dots */}
+            {weeklySlides.length > 1 && (
+              <div className="flex items-center justify-center gap-1.5 pt-0.5">
+                {weeklySlides.map((wk, idx) => (
+                  <button
+                    key={wk.weekNum}
+                    type="button"
+                    onClick={() => scrollToWeekSlide(idx)}
+                    aria-label={so ? `Tag Isbuuca ${wk.weekNum}aad` : `Go to Week ${wk.weekNum}`}
+                    className={`h-1.5 rounded-full transition-all ${
+                      idx === activeWeekSlide ? 'w-6 bg-[#16A36A]' : 'w-1.5 bg-[#CBD5CF]'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+          </WellnessCard>
+        );
+      })()}
 
       {/* Visual Progress Rings & Summary Metrics Grid */}
       <div className="grid grid-cols-2 gap-3">

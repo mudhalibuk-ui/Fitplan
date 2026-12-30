@@ -4,9 +4,11 @@ import {
   ArrowLeft,
   BookOpen,
   CalendarCheck,
+  Check,
   Dumbbell,
   FileDown,
   Home,
+  Lock,
   Settings,
   TrendingUp,
   User,
@@ -89,6 +91,12 @@ import {
   buildDemoBook,
   buildDemoCatalogState,
   buildDemoTrackers,
+  DEFAULT_DEMO_SELECTION,
+  getDemoPersonaProfile,
+  type DemoGenderKey,
+  type DemoGoalKey,
+  type DemoLocationKey,
+  type DemoPersonaSelection,
 } from '../../lib/demoMockData';
 import {
   dispatchSystemNotification,
@@ -172,6 +180,10 @@ export function CustomerAppShell({
   const [pendingSwapSlot, setPendingSwapSlot] = useState<ReplaceableMealSlot | null>(null);
   const [focusedMealSlot, setFocusedMealSlot] = useState<ReplaceableMealSlot | null>(null);
   const [lang, setLang] = useState<AppLanguage>(() => (isDemoMode ? 'so' : loadLanguagePreference()));
+  const [demoPersonaChosen, setDemoPersonaChosen] = useState<boolean>(false);
+  const [demoSelection, setDemoSelection] = useState<DemoPersonaSelection>(DEFAULT_DEMO_SELECTION);
+  const [demoBannerDismissed, setDemoBannerDismissed] = useState<boolean>(false);
+  const [demoLockFeature, setDemoLockFeature] = useState<string | null>(null);
   const [customerPrefs, setCustomerPrefs] = useState<CustomerAppPreferences>(() => loadCustomerPrefs());
   const [theme, setTheme] = useState<AppThemeMode>(() => loadCustomerPrefs().theme);
   const [book, setBook] = useState<SavedUnlockedBook | null>(() =>
@@ -335,12 +347,34 @@ export function CustomerAppShell({
 
   const [weekOffset, setWeekOffset] = useState<number>(0);
 
+  const handleApplyDemoPersona = useCallback(
+    (nextSel: DemoPersonaSelection) => {
+      setDemoSelection(nextSel);
+      setBook(buildDemoBook(nextSel));
+      setAllTrackers(buildDemoTrackers(nextSel));
+      setCatalogState(buildDemoCatalogState(nextSel));
+      setTrainerGender(nextSel.gender);
+      setAppMealOverrides({});
+      setRecentReplacements([]);
+      setWeekOffset(0);
+      setActiveTab('hoyga');
+      setDemoBannerDismissed(false);
+      setDemoPersonaChosen(true);
+    },
+    [],
+  );
+
+  const activeDemoPersona = useMemo(
+    () => getDemoPersonaProfile(demoSelection),
+    [demoSelection],
+  );
+
   const effectiveBook = useMemo<SavedUnlockedBook | null>(() => {
-    if (isDemoMode && demoBookPlanSnapshot && book) {
+    if (isDemoMode && !demoPersonaChosen && demoBookPlanSnapshot && book) {
       return { ...book, bookPlanSnapshot: demoBookPlanSnapshot };
     }
     return book;
-  }, [isDemoMode, demoBookPlanSnapshot, book]);
+  }, [isDemoMode, demoPersonaChosen, demoBookPlanSnapshot, book]);
 
   const bookPlanActive = useMemo(() => hasBookPlanSnapshot(effectiveBook), [effectiveBook]);
 
@@ -473,15 +507,15 @@ export function CustomerAppShell({
   const progress = useMemo(
     () =>
       computeCustomerProgressSummary({
-        startingWeightKg: Number(book?.profile?.weight) || null,
-        targetWeightKg: Number(book?.profile?.targetWeight) || null,
+        startingWeightKg: Number(effectiveBook?.profile?.weight) || null,
+        targetWeightKg: Number(effectiveBook?.profile?.targetWeight) || null,
         waterTargetGlasses: targets.waterTargetGlasses,
         plannedDailyKcal: snapshot.dailyTotals.kcal || targets.targetCalories,
         plannedDailyProteinG: snapshot.dailyTotals.proteinG || targets.proteinGrams,
-        startDateIso: book?.profile?.startDate,
+        startDateIso: effectiveBook?.profile?.startDate,
         allTrackers,
       }),
-    [book, targets, snapshot, allTrackers],
+    [effectiveBook, targets, snapshot, allTrackers],
   );
 
   const subscriptionCountdown = useMemo(
@@ -754,16 +788,27 @@ export function CustomerAppShell({
     return { notifStatus, soundPlayed };
   };
 
+  const requireSubscriptionInDemo = useCallback(
+    (featureSo: string, featureEn: string): boolean => {
+      if (!isDemoMode) return false;
+      setDemoLockFeature(lang === 'so' ? featureSo : featureEn);
+      return true;
+    },
+    [isDemoMode, lang],
+  );
+
   const handleUpdateTodayTracker = (
     updater: (prev: ExtendedDayTrackerEntry) => ExtendedDayTrackerEntry,
   ) => {
+    if (requireSubscriptionInDemo('Diiwaangelinta & Kaydinta Xogta', 'Daily Tracking & Saving')) {
+      return;
+    }
     const key = String(todayDayNum);
     const nextMap = {
       ...allTrackers,
       [key]: updater(allTrackers[key] || {}),
     };
     setAllTrackers(nextMap);
-    if (isDemoMode) return;
     saveAllTrackers(nextMap);
     setHasPendingSync(Boolean(book?.passInfo?.passCode));
     onTrackersUpdated();
@@ -773,6 +818,7 @@ export function CustomerAppShell({
   };
 
   const handleQuickWaterAdd = () => {
+    if (requireSubscriptionInDemo('Diiwaangelinta Biyaha', 'Water Logging')) return;
     const nowIso = new Date().toISOString();
     handleUpdateTodayTracker((prev) => {
       const nextGlasses = Math.min(20, (Number(prev.waterGlasses) || 0) + 1);
@@ -808,6 +854,7 @@ export function CustomerAppShell({
   };
 
   const handleSelectInitialMode = (mode: ActiveMealPlanningMode) => {
+    if (requireSubscriptionInDemo('Habeynta Qorshaha Cuntada', 'Meal Plan Setup')) return;
     const legacyMode = toLegacySelectionMode(mode);
     const customItems =
       legacyMode === 'my_food_choice' ? catalogState.customSelectedItems || [] : [];
@@ -863,6 +910,7 @@ export function CustomerAppShell({
   };
 
   const handleConfirmSwitchMode = (targetMode: ActiveMealPlanningMode) => {
+    if (requireSubscriptionInDemo('Beddelidda Habka Cuntada', 'Switching Meal Mode')) return;
     const res = switchMealPlanningModeSafely({
       currentMode:
         catalogState.activeMealPlanningMode || toActiveMealPlanningMode(catalogState.selectionMode),
@@ -941,11 +989,13 @@ export function CustomerAppShell({
   };
 
   const handleResetMealSlotToBook = (slot: ReplaceableMealSlot) => {
+    if (requireSubscriptionInDemo('Beddelidda Cuntada', 'Meal Customization')) return;
     const next = clearAppMealOverrideInMap(appMealOverrides, todayDayNum, slot as BookMealSlotKey);
     persistAppMealOverrides(next);
   };
 
   const handleApplyMyFoodChoiceReplacement = (res: MyFoodChoiceSlotResultSuccess) => {
+    if (requireSubscriptionInDemo('Beddelidda Cuntada', 'Meal Swapping')) return;
     if (bookPlanActive) {
       const nextOverrides = setAppMealOverrideInMap(
         appMealOverrides,
@@ -978,6 +1028,7 @@ export function CustomerAppShell({
     updatedSnapshot: SyncedCatalogPlanSnapshot,
     updatedSelectedItems: SavedFoodCatalogState['selectedItems'],
   ) => {
+    if (requireSubscriptionInDemo('Beddelidda Cuntada', 'Meal Customization')) return;
     if (bookPlanActive) {
       const cleared = updatedSnapshot.daySlots.find(
         (ds, i) => ds.isEmpty && !snapshot.daySlots[i]?.isEmpty,
@@ -1009,6 +1060,7 @@ export function CustomerAppShell({
   const handleApplyAutomaticFeedbackReplacement = (
     res: AutomaticFeedbackReplacementSuccess,
   ) => {
+    if (requireSubscriptionInDemo('Beddelidda Cuntada', 'Meal Swapping')) return;
     if (bookPlanActive) {
       const nextOverrides = setAppMealOverrideInMap(
         appMealOverrides,
@@ -1043,6 +1095,7 @@ export function CustomerAppShell({
     entry: SyncedMealEntry,
     eaten: boolean,
   ) => {
+    if (requireSubscriptionInDemo('Calaamadeynta Cuntada', 'Checking Off Meals')) return;
     const consumedRecord = calculateConsumedMealFromPlanned(
       entry,
       slot,
@@ -1080,6 +1133,9 @@ export function CustomerAppShell({
   };
 
   const handleChangeFrequency = (freq: EatingFrequency) => {
+    if (requireSubscriptionInDemo('Beddelidda Tirada Cuntooyinka', 'Changing Meal Frequency')) {
+      return;
+    }
     const effectiveSelectedItems =
       catalogState.selectionMode === 'my_food_choice'
         ? catalogState.customSelectedItems || catalogState.selectedItems || []
@@ -1143,6 +1199,7 @@ export function CustomerAppShell({
   };
 
   const handleSaveWeeklyWeight = (weightKg: number) => {
+    if (requireSubscriptionInDemo('Diiwaangelinta Miisaanka', 'Logging Weight')) return;
     const clean = Math.round(weightKg * 10) / 10;
     if (!Number.isFinite(clean) || clean < 25 || clean > 260) return;
     const nowIso = new Date().toISOString();
@@ -1238,28 +1295,32 @@ export function CustomerAppShell({
   return (
     <div className="min-h-screen bg-[#E9EFEA] dark:bg-[#070F0C] flex justify-center transition-colors">
       <div className="w-full max-w-[430px] min-h-screen bg-[#F8FAF8] dark:bg-[#0B1511] text-[#202A25] dark:text-[#ECF4EF] flex flex-col relative shadow-[0_20px_60px_-15px_rgba(18,61,43,0.22)] dark:shadow-none border-x border-[#DCE5DF]/80 dark:border-[#1E332A] transition-colors">
-        {/* Demo Mode Top Bar with Back to Home & Demo Book shortcut */}
+        {/* Demo Mode Top Bar with Back to Home, Demo Book & Instant Buy CTA */}
         {isDemoMode && (
-          <div className="bg-[#0E3122] text-white border-b border-[#E8B86D]/30">
-            <div className="px-3 min-h-[42px] py-1.5 flex items-center justify-between gap-2">
+          <div className="bg-[#0E3122] text-white border-b border-[#E8B86D]/35">
+            <div className="px-2.5 min-h-[44px] py-1.5 flex items-center justify-between gap-1.5">
               <button
                 type="button"
                 onClick={() => (onBackToHome ? onBackToHome() : onOpenClassicView('home'))}
-                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                className="min-h-[32px] px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>{so ? 'Bogga Hore' : 'Home'}</span>
+                <span>{so ? 'Hore' : 'Home'}</span>
               </button>
-              <span className="px-2 py-0.5 rounded bg-[#E8B86D]/20 text-[#E8B86D] font-extrabold uppercase tracking-wider text-[10px]">
-                DEMO
-              </span>
               <button
                 type="button"
                 onClick={() => onOpenClassicView('book')}
-                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#16A36A] hover:bg-[#128A59] text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                className="min-h-[32px] px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[#E8B86D] text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition"
               >
-                <BookOpen className="w-3.5 h-3.5" />
+                <BookOpen className="w-3 h-3" />
                 <span>{so ? 'Buugga Demo' : 'Demo Book'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenClassicView('onboarding')}
+                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#E8B86D] hover:bg-[#f0c57e] text-[#0E3122] text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs transition"
+              >
+                <span>{so ? 'Hel Kaaga ($5) →' : 'Get Yours ($5) →'}</span>
               </button>
             </div>
           </div>
@@ -1363,7 +1424,231 @@ export function CustomerAppShell({
         )}
 
         {/* Mobile Main Content Workspace */}
-        <main className="flex-1 min-w-0 w-full px-3.5 pt-4 pb-24">
+        <main className={`flex-1 min-w-0 w-full px-3.5 pt-4 ${isDemoMode ? 'pb-36' : 'pb-24'}`}>
+          {isDemoMode && !demoPersonaChosen ? (
+            <div className="py-2 space-y-4">
+              <div className="rounded-3xl bg-gradient-to-br from-[#123D2B] via-[#0F3324] to-[#0A241A] border border-[#E8B86D]/45 p-5 text-white shadow-xl space-y-4">
+                <div>
+                  <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#E8B86D]/20 text-[#E8B86D] text-[10px] font-extrabold uppercase tracking-wider">
+                    {so ? 'Demo Shaqsi Ah • 3 Ilbiriqsi' : 'Personalized Demo • 3 Seconds'}
+                  </span>
+                  <h1 className="text-xl font-extrabold leading-tight mt-2">
+                    {so
+                      ? 'Noocee natiijo ah ayaad rabtaa inaad aragto?'
+                      : 'Which result do you want to preview?'}
+                  </h1>
+                  <p className="text-xs text-[#DCE8E1] mt-1 leading-relaxed">
+                    {so
+                      ? 'Dooro yoolkaaga — waxaan kuu tusaynaa tusaale qof adiga kula mid ah oo 21 maalmood FitPlan raacay (cunto, jimicsi & isbeddel).'
+                      : 'Pick your goal — we will load a realistic 21-day sample journey tailored to you.'}
+                  </p>
+                </div>
+
+                {/* 1. Goal */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-extrabold text-[#E8B86D] uppercase tracking-wider">
+                    {so ? '1. Yoolkaaga (Goal)' : '1. Your Goal'}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    {(
+                      [
+                        {
+                          id: 'loss' as DemoGoalKey,
+                          titleSo: 'Miisaan Dhimis',
+                          subSo: 'Dux yar · calool deggan · tusaale: −4.6 kg / 21 maalmood',
+                          titleEn: 'Weight Loss',
+                          subEn: 'Lower fat · steady energy · sample: −4.6 kg / 21 days',
+                        },
+                        {
+                          id: 'gain' as DemoGoalKey,
+                          titleSo: 'Miisaan & Murqo Kordhin',
+                          subSo: 'Protein shakes + 4 waqti cunto · tusaale: +3.6 kg',
+                          titleEn: 'Weight & Muscle Gain',
+                          subEn: 'Protein shakes + 4 meals · sample: +3.6 kg',
+                        },
+                        {
+                          id: 'lean' as DemoGoalKey,
+                          titleSo: 'Jir Fudud & Toning',
+                          subSo: 'Adkayn murqo & dhexda · tusaale: −4cm dhexda',
+                          titleEn: 'Lean & Toning',
+                          subEn: 'Tighter waist & definition · sample: −4cm waist',
+                        },
+                      ]
+                    ).map((opt) => {
+                      const active = demoSelection.goal === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setDemoSelection((prev) => ({ ...prev, goal: opt.id }))}
+                          className={`w-full p-3 rounded-2xl border-2 text-left transition flex items-center justify-between gap-2 ${
+                            active
+                              ? 'bg-[#16A36A]/25 border-[#E8B86D] text-white shadow'
+                              : 'bg-white/5 border-white/15 text-white/85 hover:border-white/35'
+                          }`}
+                        >
+                          <div>
+                            <div className="text-sm font-extrabold">{so ? opt.titleSo : opt.titleEn}</div>
+                            <div className="text-[11px] text-[#DCE8E1]/90 mt-0.5">{so ? opt.subSo : opt.subEn}</div>
+                          </div>
+                          <span
+                            className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                              active ? 'bg-[#E8B86D] border-[#E8B86D] text-[#0E3122]' : 'border-white/35 text-transparent'
+                            }`}
+                          >
+                            <Check className="w-3 h-3" />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2. Gender / Trainer */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-extrabold text-[#E8B86D] uppercase tracking-wider">
+                    {so ? '2. Qaabka Jimicsiga (Video)' : '2. Workout Videos'}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: 'rag' as DemoGenderKey, labelSo: 'Rag', subSo: 'Tababare rag' },
+                        { id: 'dumar' as DemoGenderKey, labelSo: 'Dumar', subSo: 'Dumar xijaaban' },
+                      ]
+                    ).map((g) => {
+                      const active = demoSelection.gender === g.id;
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => setDemoSelection((prev) => ({ ...prev, gender: g.id }))}
+                          className={`p-3 rounded-2xl border-2 text-left transition ${
+                            active
+                              ? 'bg-[#16A36A]/25 border-[#E8B86D] text-white'
+                              : 'bg-white/5 border-white/15 text-white/85 hover:border-white/35'
+                          }`}
+                        >
+                          <div className="text-sm font-extrabold">{g.labelSo}</div>
+                          <div className="text-[10px] text-[#DCE8E1]/85 mt-0.5">{g.subSo}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3. Location */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-extrabold text-[#E8B86D] uppercase tracking-wider">
+                    {so ? '3. Meesha Tababarka' : '3. Training Location'}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: 'home' as DemoLocationKey, labelSo: 'Guriga (Qalab la’aan)', labelEn: 'Home' },
+                        { id: 'gym' as DemoLocationKey, labelSo: 'Gym (Qalab leh)', labelEn: 'Gym' },
+                      ]
+                    ).map((loc) => {
+                      const active = demoSelection.location === loc.id;
+                      return (
+                        <button
+                          key={loc.id}
+                          type="button"
+                          onClick={() => setDemoSelection((prev) => ({ ...prev, location: loc.id }))}
+                          className={`min-h-[42px] px-3 py-2 rounded-xl border-2 text-xs font-extrabold transition ${
+                            active
+                              ? 'bg-[#16A36A]/25 border-[#E8B86D] text-white'
+                              : 'bg-white/5 border-white/15 text-white/85 hover:border-white/35'
+                          }`}
+                        >
+                          {so ? loc.labelSo : loc.labelEn}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleApplyDemoPersona(demoSelection)}
+                  className="w-full min-h-[48px] rounded-2xl bg-[#E8B86D] hover:bg-[#f0c57e] text-[#0E3122] font-extrabold text-sm shadow-lg transition flex items-center justify-center"
+                >
+                  {so ? 'Arag Tusaalahayga (21 Maalmood) →' : 'View My 21-Day Demo →'}
+                </button>
+                <div className="text-center text-[10px] text-[#BFD4C8]">
+                  {so
+                    ? 'Xogtani waa tusaale (Demo) si aad u aragto sida FitPlan kuugu shaqaynayo.'
+                    : 'Sample mock journey to preview how FitPlan works for you.'}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+          {isDemoMode && activeTab === 'hoyga' && !demoBannerDismissed && (
+            <div className="mb-3.5 rounded-2xl bg-gradient-to-br from-[#123D2B] via-[#0F3324] to-[#0A241A] border border-[#E8B86D]/45 p-4 text-white shadow-lg relative overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setDemoBannerDismissed(true)}
+                aria-label={so ? 'Qari fariintan' : 'Dismiss banner'}
+                className="absolute top-2.5 right-2.5 w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white/80 flex items-center justify-center transition"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+              <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#E8B86D] pr-8">
+                <span className="px-1.5 py-0.5 rounded bg-[#E8B86D]/20">
+                  {so ? 'XOG TUSAALE AH' : 'SAMPLE DATA'}
+                </span>
+                <span>{activeDemoPersona.fullName}</span>
+              </div>
+              <h2 className="text-[15px] font-extrabold leading-snug mt-1.5 pr-6">
+                {so ? activeDemoPersona.headlineSo : activeDemoPersona.headlineEn}
+              </h2>
+              <div className="mt-2.5 grid grid-cols-3 gap-1.5 text-center">
+                <div className="rounded-xl bg-white/10 border border-white/10 px-2 py-2">
+                  <div className="text-[11px] font-extrabold text-[#E8B86D] leading-tight">
+                    {so ? activeDemoPersona.deltaLabelSo.split(' (')[0] : activeDemoPersona.deltaLabelEn.split(' (')[0]}
+                  </div>
+                  <div className="text-[9px] text-[#DCE8E1]/85 mt-0.5">
+                    {activeDemoPersona.startWeightKg} → {activeDemoPersona.currentWeightKg}kg
+                  </div>
+                </div>
+                <div className="rounded-xl bg-white/10 border border-white/10 px-2 py-2">
+                  <div className="text-[11px] font-extrabold text-[#22C583] leading-tight">
+                    {activeDemoPersona.workoutsCompleted}/{activeDemoPersona.totalDaysSample}
+                  </div>
+                  <div className="text-[9px] text-[#DCE8E1]/85 mt-0.5">
+                    {so ? 'Jimicsi' : 'Workouts'}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-white/10 border border-white/10 px-2 py-2">
+                  <div className="text-[11px] font-extrabold text-sky-300 leading-tight">
+                    {activeDemoPersona.waterLitersLabel}
+                  </div>
+                  <div className="text-[9px] text-[#DCE8E1]/85 mt-0.5">
+                    {so ? 'Biyo / maalin' : 'Water / day'}
+                  </div>
+                </div>
+              </div>
+              <p className="mt-2.5 text-[11px] text-[#DCE8E1] leading-relaxed italic">
+                “{so ? activeDemoPersona.storyQuoteSo : activeDemoPersona.storyQuoteEn}”
+              </p>
+              <div className="mt-3 grid grid-cols-5 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onOpenClassicView('onboarding')}
+                  className="col-span-3 min-h-[40px] px-2.5 rounded-xl bg-[#E8B86D] hover:bg-[#f0c57e] text-[#0E3122] font-extrabold text-[11px] shadow transition flex items-center justify-center whitespace-nowrap"
+                >
+                  {so ? 'Samee Kaaga ($5) →' : 'Get Yours ($5) →'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDemoPersonaChosen(false)}
+                  className="col-span-2 min-h-[40px] px-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-[11px] transition flex items-center justify-center whitespace-nowrap"
+                >
+                  {so ? 'Beddel Yoolka' : 'Switch Goal'}
+                </button>
+              </div>
+            </div>
+          )}
           {activeTab === 'hoyga' && (
             <DashboardView
               lang={lang}
@@ -1402,11 +1687,15 @@ export function CustomerAppShell({
               onExportPdf={() => onOpenClassicView(isDemoMode ? 'book' : 'pdf')}
               onOpenGoogleSleep={
                 onOpenGoogleSleep
-                  ? () =>
+                  ? () => {
+                      if (requireSubscriptionInDemo('Ku Xiridda Google Sleep', 'Google Sleep Sync')) {
+                        return;
+                      }
                       onOpenGoogleSleep({
                         startIsoDate: effectiveBook?.profile?.startDate || undefined,
                         endIsoDate: todayDateIso,
-                      })
+                      });
+                    }
                   : undefined
               }
               googleSleepConnected={googleSleepConnected}
@@ -1434,11 +1723,15 @@ export function CustomerAppShell({
               onOpenSupport={() => handleNavigate('profile', 'support-section')}
               onOpenGoogleSleep={
                 onOpenGoogleSleep
-                  ? () =>
+                  ? () => {
+                      if (requireSubscriptionInDemo('Ku Xiridda Google Sleep', 'Google Sleep Sync')) {
+                        return;
+                      }
                       onOpenGoogleSleep({
                         startIsoDate: effectiveBook?.profile?.startDate || undefined,
                         endIsoDate: todayDateIso,
-                      })
+                      });
+                    }
                   : undefined
               }
               googleSleepConnected={googleSleepConnected}
@@ -1465,7 +1758,7 @@ export function CustomerAppShell({
               onToggleMealEaten={handleToggleMealEaten}
               onChangeFrequency={handleChangeFrequency}
               onOpenFullCatalogPrefs={() => {
-                if (isDemoMode) {
+                if (requireSubscriptionInDemo('Doorashada Cuntooyinka Gaarka ah', 'Custom Food Preferences')) {
                   return;
                 }
                 onOpenFoodCatalogModal({
@@ -1535,7 +1828,17 @@ export function CustomerAppShell({
               adaptedWorkout={adaptedWorkout}
               concerningSymptoms={concerningSymptoms}
               onToggleConcerningSymptoms={setConcerningSymptoms}
-              onUpdateTracker={handleUpdateTodayTracker}
+              onUpdateTracker={(updater) => {
+                if (
+                  requireSubscriptionInDemo(
+                    'Jimicsiga & Calaamadeynta Tababarka',
+                    'Workout Tracking & Completion',
+                  )
+                ) {
+                  return;
+                }
+                handleUpdateTodayTracker(updater);
+              }}
               isFromBook={baseWorkout.source === 'book'}
               bookTimeRange={baseWorkout.timeRangeText}
               bookSafetyNote={baseWorkout.safetyNote}
@@ -1584,15 +1887,22 @@ export function CustomerAppShell({
               waterTargetGlasses={targets.waterTargetGlasses}
               onOpenGoogleSleep={
                 onOpenGoogleSleep
-                  ? () =>
+                  ? () => {
+                      if (requireSubscriptionInDemo('Ku Xiridda Google Sleep', 'Google Sleep Sync')) {
+                        return;
+                      }
                       onOpenGoogleSleep({
                         startIsoDate: effectiveBook?.profile?.startDate || undefined,
                         endIsoDate: todayDateIso,
-                      })
+                      });
+                    }
                   : undefined
               }
               googleSleepConnected={googleSleepConnected}
               googleSleepEmail={googleSleepEmail}
+              allTrackers={allTrackers}
+              todayDayNum={todayDayNum}
+              userGoal={String(effectiveBook?.profile?.goal || '')}
             />
           )}
 
@@ -1629,11 +1939,15 @@ export function CustomerAppShell({
               onTestAlarm={handleTestAlarm}
               onOpenGoogleSleep={
                 onOpenGoogleSleep
-                  ? () =>
+                  ? () => {
+                      if (requireSubscriptionInDemo('Ku Xiridda Google Sleep', 'Google Sleep Sync')) {
+                        return;
+                      }
                       onOpenGoogleSleep({
                         startIsoDate: effectiveBook?.profile?.startDate || undefined,
                         endIsoDate: todayDateIso,
-                      })
+                      });
+                    }
                   : undefined
               }
               googleSleepConnected={googleSleepConnected}
@@ -1641,7 +1955,106 @@ export function CustomerAppShell({
               focusSectionId={focusSectionId}
             />
           )}
+            </>
+          )}
         </main>
+
+        {/* Demo Read-Only Subscription Lock Modal */}
+        {isDemoMode && demoLockFeature && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-[360px] rounded-3xl bg-white border border-[#DCE6DF] shadow-2xl overflow-hidden text-center">
+              <div className="bg-gradient-to-br from-[#0E3122] to-[#123D2B] px-5 pt-6 pb-5 text-white relative">
+                <button
+                  type="button"
+                  onClick={() => setDemoLockFeature(null)}
+                  aria-label={so ? 'Xir' : 'Close'}
+                  className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+                <div className="mx-auto w-12 h-12 rounded-2xl bg-[#E8B86D]/20 border border-[#E8B86D]/50 text-[#E8B86D] flex items-center justify-center mb-3">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#E8B86D]">
+                  {so ? 'XIRMO LAMA HAYO' : 'SUBSCRIPTION REQUIRED'}
+                </div>
+                <h3 className="text-lg font-extrabold mt-1 leading-snug">
+                  {so ? 'Subscription Ma Haysatid' : 'No Active Subscription'}
+                </h3>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <p className="text-xs sm:text-sm text-[#415349] leading-relaxed">
+                  {so ? (
+                    <>
+                      Qaybta <strong className="text-[#123D2B]">{demoLockFeature}</strong> waxay u
+                      furan tahay macaamiisha leh xirmo firfircoon. Demo-ga waad ka daawan kartaa
+                      wax walba, laakiin si aad u taabato oo aad xogtaada u kaydiso, samee
+                      xirmadaada gaarka ah.
+                    </>
+                  ) : (
+                    <>
+                      <strong className="text-[#123D2B]">{demoLockFeature}</strong> requires an
+                      active FitPlan subscription. You can freely browse the Demo preview, and
+                      unlock full tracking anytime with your own plan.
+                    </>
+                  )}
+                </p>
+
+                <div className="rounded-xl bg-[#EFFAF4] border border-[#CDEBD9] px-3 py-2 text-[11px] font-bold text-[#123D2B]">
+                  {so
+                    ? 'Hal mar bixi · 1 bil $5 · 3 bil $10 · 6 bil $15'
+                    : 'One-time · 1m $5 · 3m $10 · 6m $15'}
+                </div>
+
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDemoLockFeature(null);
+                      onOpenClassicView('onboarding');
+                    }}
+                    className="w-full min-h-[44px] rounded-xl bg-[#E8B86D] hover:bg-[#f0c57e] text-[#0E3122] font-extrabold text-sm transition"
+                  >
+                    {so ? 'Hel Kaaga ($5) →' : 'Get My Plan ($5) →'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDemoLockFeature(null)}
+                    className="w-full min-h-[38px] rounded-xl bg-[#F5F4EF] hover:bg-[#E7ECE9] text-[#415349] font-bold text-xs transition"
+                  >
+                    {so ? 'Sii Daawashada Demo-ga' : 'Continue Browsing Demo'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Demo Sticky Conversion Bar above Bottom Nav */}
+        {isDemoMode && (
+          <div className="fixed bottom-[62px] left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 bg-[#0E3122]/97 backdrop-blur-md border-t border-x border-[#E8B86D]/40 px-3 py-2 flex items-center justify-between gap-2 text-white shadow-lg">
+            <div className="min-w-0">
+              <div className="text-[11px] font-extrabold text-white truncate">
+                {so ? 'Ma rabtaa qorshe adiga kuu gaar ah?' : 'Want your own personalized plan?'}
+              </div>
+              <div className="text-[10px] text-[#BFD4C8] truncate">
+                {so ? 'Hal mar bixi · 1 bil $5 · 3 bil $10 · 6 bil $15' : 'One-time · 1m $5 · 3m $10 · 6m $15'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenClassicView('onboarding')}
+              className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[#E8B86D] hover:bg-[#f0c57e] text-[#0E3122] font-extrabold text-[11px] whitespace-nowrap shrink-0 transition"
+            >
+              {so ? 'Bilow ($5) →' : 'Start ($5) →'}
+            </button>
+          </div>
+        )}
 
         {/* Mobile Bottom Navigation Bar — Always Active (5 Primary Tabs) */}
         <nav
