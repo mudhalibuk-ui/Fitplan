@@ -7767,11 +7767,21 @@ Rules:
     dedupKey: string;
     title: string;
     body: string;
-    category: 'water' | 'meal' | 'workout' | 'sleep';
+    category: 'water' | 'meal' | 'workout' | 'sleep' | 'sleep_wake';
     mealSlot?: string;
     yesTitle: string;
     noTitle: string;
   }
+
+  const computeWakeTimeServer = (bedtime: string, targetHours: number): string => {
+    const startMin = parseHhmmToMinServer(bedtime);
+    if (startMin === null) return '06:00';
+    const hrs = Math.max(4, Math.min(12, Number(targetHours) || 8));
+    const wakeMin = (startMin + Math.round(hrs * 60)) % (24 * 60);
+    const h = String(Math.floor(wakeMin / 60)).padStart(2, '0');
+    const m = String(wakeMin % 60).padStart(2, '0');
+    return `${h}:${m}`;
+  };
 
   const evaluateServerPushReminders = (
     remindersRaw: unknown,
@@ -7785,11 +7795,56 @@ Rules:
     if (!settings.enabled || !settings.browserNotificationsEnabled) return [];
     const nowMin = parseHhmmToMinServer(currentHhmm);
     if (nowMin === null) return [];
-    if (isInQuietHoursServer(nowMin, settings.quietHours as { enabled?: boolean; start?: string; end?: string })) {
-      return [];
-    }
     const so = language !== 'en';
     const out: ServerPushCandidate[] = [];
+
+    // Sleep bedtime & wake-up alarm run even during quiet hours (bedtime/morning naturally touch quiet hours)
+    const sleep = settings.sleep as
+      | { enabled?: boolean; bedtime?: string; targetHours?: number; wakeTime?: string }
+      | undefined;
+    if (sleep?.enabled) {
+      const bedtimeStr = String(sleep.bedtime || '22:00');
+      const targetHrs = Math.max(4, Math.min(12, Number(sleep.targetHours) || 8));
+      const wakeStr = String(sleep.wakeTime || computeWakeTimeServer(bedtimeStr, targetHrs));
+
+      const wAlarmMin = parseHhmmToMinServer(wakeStr);
+      if (wAlarmMin !== null && nowMin >= wAlarmMin && nowMin <= wAlarmMin + 5) {
+        const dedupKey = `${dateIso}:sleep_wake:${wakeStr}`;
+        if (!sentKeys[dedupKey]) {
+          out.push({
+            dedupKey,
+            category: 'sleep_wake',
+            title: so ? 'Alarm-kii Hurdada — Ma Soo Kacday?' : 'Sleep Alarm — Are You Awake?',
+            body: so
+              ? `Waqtigii soo kicidda (${wakeStr} · ${targetHrs} saac) waa la gaaray. Riix Haa si hurdada laguu diiwaangeliyo, ama dooro "Hore ayaan u soo kacay".`
+              : `Wake-up time (${wakeStr} · ${targetHrs}h). Tap Yes to log your sleep, or tap "Woke Up Earlier" to enter your exact time.`,
+            yesTitle: so ? `Haa, soo kacay (${targetHrs}h)` : `Yes, awake (${targetHrs}h)`,
+            noTitle: so ? 'Hore ayaan u soo kacay' : 'Woke up earlier',
+          });
+        }
+      }
+
+      const sMin = parseHhmmToMinServer(bedtimeStr);
+      if (sMin !== null && nowMin >= sMin && nowMin <= sMin + 5) {
+        const dedupKey = `${dateIso}:sleep:${bedtimeStr}`;
+        if (!sentKeys[dedupKey]) {
+          out.push({
+            dedupKey,
+            category: 'sleep',
+            title: so ? 'Waa Waqtiga Hurdada — Ma Seexanaysaa?' : 'Bedtime — Going to Sleep?',
+            body: so
+              ? `Waqtiga hurdada (${bedtimeStr}) waa la gaaray. Riix Haa si Alarm-ka (${wakeStr} · ${targetHrs} saac) uu kuugu diyaar noqdo.`
+              : `It is bedtime (${bedtimeStr}). Tap Yes to set your ${wakeStr} (${targetHrs}h) wake-up alarm.`,
+            yesTitle: so ? 'Haa, waan seexanayaa' : 'Yes, going to sleep',
+            noTitle: so ? 'Maya, 20 daq kadib' : 'No, 20m later',
+          });
+        }
+      }
+    }
+
+    if (isInQuietHoursServer(nowMin, settings.quietHours as { enabled?: boolean; start?: string; end?: string })) {
+      return out;
+    }
 
     // Meals
     if (Array.isArray(settings.meals)) {
@@ -7869,27 +7924,6 @@ Rules:
               noTitle: so ? 'Maya, gadaal' : 'No, later',
             });
           }
-        }
-      }
-    }
-
-    // Sleep bedtime
-    const sleep = settings.sleep as { enabled?: boolean; bedtime?: string } | undefined;
-    if (sleep?.enabled) {
-      const sMin = parseHhmmToMinServer(sleep.bedtime);
-      if (sMin !== null && nowMin >= sMin && nowMin <= sMin + 5) {
-        const dedupKey = `${dateIso}:sleep:${String(sleep.bedtime)}`;
-        if (!sentKeys[dedupKey]) {
-          out.push({
-            dedupKey,
-            category: 'sleep',
-            title: so ? 'Waqtigii Hurdada!' : 'Bedtime Reminder!',
-            body: so
-              ? 'Jidhku hurdada ayuu ku soo kabtaa. Ma diyaar u tahay inaad seexato? Riix Haa si loo kaydiyo ama Maya.'
-              : 'Recovery happens during sleep. Ready for bed? Tap Yes to log or No to remind later.',
-            yesTitle: so ? 'Haa, waan seexanayaa' : 'Yes, sleeping',
-            noTitle: so ? 'Maya, gadaal' : 'No, later',
-          });
         }
       }
     }

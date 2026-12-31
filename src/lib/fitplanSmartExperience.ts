@@ -1587,13 +1587,23 @@ export interface CustomerReminderSettings {
   sleep?: {
     enabled: boolean;
     bedtime: string; // HH:MM
+    targetHours?: number; // e.g. 6..10, default 8
+    wakeTime?: string; // computed HH:MM
   };
   updatedAt: string;
 }
 
+export interface ActiveSleepSession {
+  bedtimeHhmm: string;
+  targetHours: number;
+  wakeTimeHhmm: string;
+  startedAtIso: string;
+  dateIso: string;
+}
+
 export interface DueReminderNotification {
   dedupKey: string;
-  category: 'meal' | 'water' | 'workout' | 'sleep';
+  category: 'meal' | 'water' | 'workout' | 'sleep' | 'sleep_wake';
   mealSlot?: 'breakfast' | 'lunch' | 'dinner' | 'snack';
   titleSo: string;
   bodySo: string;
@@ -1604,6 +1614,8 @@ export interface DueReminderNotification {
   noLabelSo?: string;
   noLabelEn?: string;
   scheduledTime: string;
+  sleepTargetHours?: number;
+  sleepBedtimeHhmm?: string;
 }
 
 export const DEFAULT_SOMALIA_TIMEZONE = 'Africa/Mogadishu';
@@ -1716,6 +1728,8 @@ export function buildDefaultReminderSettings(
     sleep: {
       enabled: true,
       bedtime: '22:00',
+      targetHours: 8,
+      wakeTime: '06:00',
     },
     updatedAt: new Date().toISOString(),
   };
@@ -1726,6 +1740,25 @@ function parseHhmmToMinutes(hhmm: string): number {
   const h = clamp(Number(hStr) || 0, 0, 23);
   const m = clamp(Number(mStr) || 0, 0, 59);
   return h * 60 + m;
+}
+
+export function computeWakeTimeHhmm(bedtimeHhmm: string, targetHours: number): string {
+  const bedMin = parseHhmmToMinutes(bedtimeHhmm || '22:00');
+  const safeHours = clamp(Number(targetHours) || 8, 4, 12);
+  const totalMin = (bedMin + Math.round(safeHours * 60)) % (24 * 60);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function computeSleepDurationHours(bedtimeHhmm: string, wakeHhmm: string): number {
+  const bedMin = parseHhmmToMinutes(bedtimeHhmm || '22:00');
+  const wakeMin = parseHhmmToMinutes(wakeHhmm || '06:00');
+  let diffMin = wakeMin - bedMin;
+  if (diffMin <= 0) diffMin += 24 * 60;
+  // Cap reasonable human sleep log between 0.5h and 16h
+  const hours = clamp(diffMin / 60, 0.5, 16);
+  return Math.round(hours * 10) / 10;
 }
 
 export function isTimeWithinQuietHours(
@@ -1755,6 +1788,7 @@ export function evaluateDueReminders(
     workoutCompleted: boolean;
     plannedWorkoutMin: number;
     sleepLogged?: boolean;
+    activeSleepSession?: ActiveSleepSession | null;
     sentKeys: Record<string, string>;
   },
 ): DueReminderNotification[] {
@@ -1762,25 +1796,58 @@ export function evaluateDueReminders(
   const nowMin = parseHhmmToMinutes(ctx.currentHhmm);
   const due: DueReminderNotification[] = [];
 
-  // Sleep / bedtime reminder (works even at start of quiet hours so customer never misses bedtime!)
-  const sleepCfg = settings.sleep ?? { enabled: true, bedtime: '22:00' };
+  const sleepCfg = settings.sleep ?? { enabled: true, bedtime: '22:00', targetHours: 8 };
+  const targetHours = clamp(Number(sleepCfg.targetHours) || 8, 4, 12);
+  const bedtime = sleepCfg.bedtime || '22:00';
+  const wakeTime = sleepCfg.wakeTime || computeWakeTimeHhmm(bedtime, targetHours);
+
+  // 0A. Morning Wake-Up Alarm (fires even during quiet hours when wake-up time arrives!)
   if (sleepCfg.enabled && !ctx.sleepLogged) {
-    const bedMin = parseHhmmToMinutes(sleepCfg.bedtime || '22:00');
+    const activeWakeHhmm = ctx.activeSleepSession?.wakeTimeHhmm || wakeTime;
+    const activeBedHhmm = ctx.activeSleepSession?.bedtimeHhmm || bedtime;
+    const activeHours = ctx.activeSleepSession?.targetHours || targetHours;
+    const wakeMin = parseHhmmToMinutes(activeWakeHhmm);
+    const wakeDiff = nowMin - wakeMin;
+    const wakeKey = `${ctx.dateIso}:sleep_wake:${activeWakeHhmm}`;
+    if (wakeDiff >= 0 && wakeDiff <= 45 && !ctx.sentKeys[wakeKey]) {
+      due.push({
+        dedupKey: wakeKey,
+        category: 'sleep_wake',
+        titleSo: 'Alarm-kii Hurdada — Ma Soo Kacday?',
+        bodySo: `Subax wanaagsan! Waxaa la gaaray waqtigii toosidda (${activeWakeHhmm} · ${activeHours} saac laga bilaabo ${activeBedHhmm}). Haddii aad hore u soo kacday, dooro waqtigaaga.`,
+        titleEn: 'Sleep Alarm — Are You Awake?',
+        bodyEn: `Good morning! It is wake-up time (${activeWakeHhmm} · ${activeHours}h from ${activeBedHhmm}). If you woke up earlier, tap to enter your wake time.`,
+        yesLabelSo: `Haa, soo kacay (${activeHours}h)`,
+        yesLabelEn: `Yes, awake (${activeHours}h)`,
+        noLabelSo: 'Hore ayaan u soo kacay',
+        noLabelEn: 'Woke up earlier',
+        scheduledTime: activeWakeHhmm,
+        sleepTargetHours: activeHours,
+        sleepBedtimeHhmm: activeBedHhmm,
+      });
+    }
+  }
+
+  // 0B. Bedtime reminder (asks if customer is going to sleep now, then sets wake-up alarm)
+  if (sleepCfg.enabled && !ctx.sleepLogged && !ctx.activeSleepSession) {
+    const bedMin = parseHhmmToMinutes(bedtime);
     const diff = nowMin - bedMin;
-    const sleepKey = `${ctx.dateIso}:sleep_bedtime`;
+    const sleepKey = `${ctx.dateIso}:sleep_bedtime:${bedtime}`;
     if (diff >= 0 && diff <= 45 && !ctx.sentKeys[sleepKey]) {
       due.push({
         dedupKey: sleepKey,
         category: 'sleep',
-        titleSo: 'Waqtiga Hurdada — Hurdo Fiican Ma Heshaa?',
-        bodySo: `Waa waqtigii nasashada (${sleepCfg.bedtime}). Ma rabtaa inaan kuu diiwaangelino hurdadaada caawa?`,
-        titleEn: 'Bedtime Reminder',
-        bodyEn: `It is bedtime (${sleepCfg.bedtime}). Would you like to log tonight’s sleep target?`,
-        yesLabelSo: 'Haa, 7.5 saac',
-        yesLabelEn: 'Yes, 7.5h',
-        noLabelSo: 'Maya, gadaal',
-        noLabelEn: 'No, later',
-        scheduledTime: sleepCfg.bedtime,
+        titleSo: 'Waa Waqtiga Hurdada — Ma Seexanaysaa?',
+        bodySo: `Waa ${bedtime}. Haddii aad hadda seexato, Alarm-ka “Ma soo kacday?” wuxuu kuu dhacayaa ${wakeTime} (${targetHours} saac kadib).`,
+        titleEn: 'Bedtime — Going to Sleep Now?',
+        bodyEn: `It is ${bedtime}. If you sleep now, your wake-up alarm will ring at ${wakeTime} (${targetHours}h later).`,
+        yesLabelSo: 'Haa, waan seexanayaa',
+        yesLabelEn: 'Yes, going to sleep',
+        noLabelSo: 'Maya, 20 daq kadib',
+        noLabelEn: 'No, in 20 min',
+        scheduledTime: bedtime,
+        sleepTargetHours: targetHours,
+        sleepBedtimeHhmm: bedtime,
       });
     }
   }

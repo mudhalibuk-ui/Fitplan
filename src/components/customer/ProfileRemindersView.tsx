@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { buildSafeWhatsAppSupportUrl, isWhatsappSupportConfigured } from '../../lib/fitplanDomain';
 import {
+  computeWakeTimeHhmm,
   getCurrentHhmmInTimezone,
   resolveSectionHeroImage,
   type CustomerReminderSettings,
@@ -1189,46 +1190,84 @@ export function ProfileRemindersView({
 
               <div className="rounded-xl border border-[#E2E8F0] dark:border-[#243B31] p-4 space-y-3">
                 <label className="flex items-center justify-between gap-2 text-sm font-bold text-[#123D2B] dark:text-[#ECF4EF] cursor-pointer">
-                  <span>{so ? 'Xusuusinta Hurdada' : 'Sleep / Bedtime Reminder'}</span>
+                  <span>{so ? 'Xusuusinta & Alarm-ka Hurdada' : 'Sleep Bedtime & Wake-Up Alarm'}</span>
                   <input
                     type="checkbox"
                     checked={reminders.sleep?.enabled ?? true}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const bed = reminders.sleep?.bedtime || '22:00';
+                      const hrs = Number(reminders.sleep?.targetHours) || 8;
                       onChangeReminders({
                         ...reminders,
                         sleep: {
                           enabled: e.target.checked,
-                          bedtime: reminders.sleep?.bedtime || '22:00',
+                          bedtime: bed,
+                          targetHours: hrs,
+                          wakeTime: computeWakeTimeHhmm(bed, hrs),
                         },
-                      })
-                    }
+                      });
+                    }}
                     className="w-4 h-4 accent-[#16A36A]"
                   />
                 </label>
-                <div className="space-y-1.5 text-xs">
-                  <label className="text-[#5C6B63] dark:text-[#98B2A6] block">
-                    {so ? 'Waqtiga hurdada' : 'Bedtime'}
-                  </label>
-                  <input
-                    type="time"
-                    value={reminders.sleep?.bedtime || '22:00'}
-                    onChange={(e) =>
-                      onChangeReminders({
-                        ...reminders,
-                        sleep: {
-                          enabled: reminders.sleep?.enabled ?? true,
-                          bedtime: e.target.value,
-                        },
-                      })
-                    }
-                    className="w-full min-h-[40px] px-3 rounded-lg border border-[#CBD5E1] dark:border-[#2B463B] bg-white dark:bg-[#0D1A14] font-mono-tabular font-bold text-[#123D2B] dark:text-[#ECF4EF]"
-                  />
-                  <p className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6]">
-                    {so
-                      ? 'Waxay kuu soo diraysaa su’aal Haa/Maya ah si aad hal taabasho hurdadaada ugu diiwaangeliso.'
-                      : 'Sends a Yes/No check-in so you can log tonight’s sleep in one tap.'}
-                  </p>
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="space-y-1">
+                    <label className="text-[#5C6B63] dark:text-[#98B2A6] block">
+                      {so ? 'Waqtiga hurdada' : 'Bedtime'}
+                    </label>
+                    <input
+                      type="time"
+                      value={reminders.sleep?.bedtime || '22:00'}
+                      onChange={(e) => {
+                        const bed = e.target.value || '22:00';
+                        const hrs = Number(reminders.sleep?.targetHours) || 8;
+                        onChangeReminders({
+                          ...reminders,
+                          sleep: {
+                            enabled: reminders.sleep?.enabled ?? true,
+                            bedtime: bed,
+                            targetHours: hrs,
+                            wakeTime: computeWakeTimeHhmm(bed, hrs),
+                          },
+                        });
+                      }}
+                      className="w-full min-h-[40px] px-3 rounded-lg border border-[#CBD5E1] dark:border-[#2B463B] bg-white dark:bg-[#0D1A14] font-mono-tabular font-bold text-[#123D2B] dark:text-[#ECF4EF]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[#5C6B63] dark:text-[#98B2A6] block">
+                      {so ? 'Saacadaha hurdada' : 'Sleep duration'}
+                    </label>
+                    <select
+                      value={Number(reminders.sleep?.targetHours) || 8}
+                      onChange={(e) => {
+                        const bed = reminders.sleep?.bedtime || '22:00';
+                        const hrs = Number(e.target.value) || 8;
+                        onChangeReminders({
+                          ...reminders,
+                          sleep: {
+                            enabled: reminders.sleep?.enabled ?? true,
+                            bedtime: bed,
+                            targetHours: hrs,
+                            wakeTime: computeWakeTimeHhmm(bed, hrs),
+                          },
+                        });
+                      }}
+                      className="w-full min-h-[40px] px-3 rounded-lg border border-[#CBD5E1] dark:border-[#2B463B] bg-white dark:bg-[#0D1A14] font-mono-tabular font-bold text-[#123D2B] dark:text-[#ECF4EF]"
+                    >
+                      <option value={6}>6 {so ? 'saac' : 'hours'}</option>
+                      <option value={7}>7 {so ? 'saac' : 'hours'}</option>
+                      <option value={7.5}>7.5 {so ? 'saac' : 'hours'}</option>
+                      <option value={8}>8 {so ? 'saac' : 'hours'}</option>
+                      <option value={9}>9 {so ? 'saac' : 'hours'}</option>
+                    </select>
+                  </div>
                 </div>
+                <p className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6] leading-relaxed">
+                  {so
+                    ? `Alarm-ka “Ma soo kacday?” wuxuu kuu dhacayaa ${computeWakeTimeHhmm(reminders.sleep?.bedtime || '22:00', Number(reminders.sleep?.targetHours) || 8)}. Haddii aad ka hor soo kacdo waqtigaaga ayaad sheegi kartaa si toos loogu diiwaangeliyo.`
+                    : `Wake-up alarm (“Are you awake?”) will ring at ${computeWakeTimeHhmm(reminders.sleep?.bedtime || '22:00', Number(reminders.sleep?.targetHours) || 8)}. You can also log an earlier wake-up time anytime.`}
+                </p>
               </div>
 
               <div className="rounded-xl border border-[#E2E8F0] dark:border-[#243B31] p-4 space-y-3">

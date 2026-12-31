@@ -20,8 +20,10 @@ import {
 } from 'lucide-react';
 import type { SyncedCatalogPlanSnapshot, SyncedMealEntry } from '../../lib/fitplanDomain';
 import type {
+  ActiveSleepSession,
   AdaptedDailyWorkoutPlan,
   CustomerProgressSummary,
+  CustomerReminderSettings,
   DailyCheckinValidationResult,
   DashboardHeroContext,
   ExtendedDayTrackerEntry,
@@ -43,6 +45,8 @@ import {
 import { FoodPhotoFrame, ProgressBar, ProgressRing, SemanticBanner, WellnessCard } from './ui';
 import { DashboardHeroBanner } from './DashboardHeroBanner';
 import { MotivationalQuoteCard } from './MotivationalQuoteCard';
+import { ProgressCelebrationCard } from './ProgressCelebrationCard';
+import { SmartSleepAlarmCard } from './SmartSleepAlarmCard';
 import { WeeklyProgressSection } from './WeeklyProgressSection';
 
 type DerivedNutritionTargets = ReturnType<typeof deriveNutritionTargetsFromBook>;
@@ -82,6 +86,13 @@ interface DashboardViewProps {
   onOpenGoogleSleep?: () => void;
   googleSleepConnected?: boolean;
   googleSleepEmail?: string;
+  reminders?: CustomerReminderSettings;
+  activeSleepSession?: ActiveSleepSession | null;
+  onUpdateSleepSchedule?: (next: { bedtime: string; targetHours: number; enabled: boolean }) => void;
+  onStartSleepNow?: (bedtimeHhmm: string, targetHours: number) => void;
+  onCompleteSleepWake?: (wakeTimeHhmm: string, computedHours: number, bedtimeHhmm: string) => void;
+  onCancelActiveSleep?: () => void;
+  userGoal?: string;
 }
 
 const MEAL_PREVIEW_SLOTS: Array<{
@@ -118,6 +129,7 @@ export function DashboardView({
   onSaveWeeklyWeight,
   onDismissWeeklyWeight,
   validation,
+  progress,
   onNavigate,
   onOpenMealSlot,
   onQuickWaterAdd,
@@ -127,6 +139,13 @@ export function DashboardView({
   onOpenGoogleSleep,
   googleSleepConnected = false,
   googleSleepEmail = '',
+  reminders,
+  activeSleepSession = null,
+  onUpdateSleepSchedule,
+  onStartSleepNow,
+  onCompleteSleepWake,
+  onCancelActiveSleep,
+  userGoal = '',
 }: DashboardViewProps) {
   const so = lang === 'so';
   const [weeklyWeightInput, setWeeklyWeightInput] = useState<string>(() =>
@@ -317,6 +336,35 @@ export function DashboardView({
 
       {/* Rotating Somali Fitness & Nutrition Motivational Quote */}
       <MotivationalQuoteCard lang={lang} todayDateIso={todayDateIso} />
+
+      {/* Progress Encouragement & Celebration Card */}
+      <ProgressCelebrationCard
+        lang={lang}
+        customerName={customerName}
+        progress={progress}
+        weeklyProgress={weeklyProgress}
+        userGoal={userGoal}
+        compact
+        onNavigate={onNavigate}
+      />
+
+      {/* Smart Sleep Bedtime + Wake-Up Alarm (works on all phones without Google Fit) */}
+      {reminders &&
+        onUpdateSleepSchedule &&
+        onStartSleepNow &&
+        onCompleteSleepWake &&
+        onCancelActiveSleep && (
+          <SmartSleepAlarmCard
+            lang={lang}
+            reminders={reminders}
+            activeSleepSession={activeSleepSession}
+            loggedSleepHours={sleepHours}
+            onUpdateSleepSchedule={onUpdateSleepSchedule}
+            onStartSleepNow={onStartSleepNow}
+            onCompleteSleepWake={onCompleteSleepWake}
+            onCancelActiveSleep={onCancelActiveSleep}
+          />
+        )}
 
       {/* Weekly Weight Check-In Prompt (Once every 7 days) */}
       {weeklyWeightSavedToast && <SemanticBanner tone="green" title={weeklyWeightSavedToast} />}

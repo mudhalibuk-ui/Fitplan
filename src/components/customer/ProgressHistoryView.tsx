@@ -24,6 +24,7 @@ import {
 import type { AppLanguage, CustomerNavTab } from '../../lib/customerStore';
 import { ProgressBar, ProgressRing, WellnessCard } from './ui';
 import { SectionHeroBanner } from './SectionHeroBanner';
+import { ProgressCelebrationCard } from './ProgressCelebrationCard';
 import { WeeklyProgressSection } from './WeeklyProgressSection';
 
 interface ProgressHistoryViewProps {
@@ -39,6 +40,7 @@ interface ProgressHistoryViewProps {
   allTrackers?: Record<string, ExtendedDayTrackerEntry>;
   todayDayNum?: number;
   userGoal?: string;
+  customerName?: string;
 }
 
 interface WeekComparisonStats {
@@ -119,6 +121,7 @@ export function ProgressHistoryView({
   allTrackers,
   todayDayNum,
   userGoal,
+  customerName,
 }: ProgressHistoryViewProps) {
   const so = lang === 'so';
   const [selectedDayNum, setSelectedDayNum] = useState<number | null>(
@@ -292,6 +295,15 @@ export function ProgressHistoryView({
             ? 'Eeg isbeddelka miisaankaaga, raacidda cuntada, kalooriyada celceliska ah, iyo joogteynta jimicsiga — xog dhab ah oo keliya.'
             : 'Track your real weight trend, meal adherence, average nutrition intake, and workout consistency.'
         }
+      />
+
+      {/* Progress Encouragement & Achievement Card */}
+      <ProgressCelebrationCard
+        lang={lang}
+        customerName={customerName}
+        progress={progress}
+        weeklyProgress={weeklyProgress}
+        userGoal={userGoal}
       />
 
       {/* Weight Overview & Smooth Trend Chart */}

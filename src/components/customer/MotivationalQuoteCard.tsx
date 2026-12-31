@@ -134,7 +134,7 @@ export function MotivationalQuoteCard({ lang, todayDateIso }: MotivationalQuoteC
   };
 
   return (
-    <WellnessCard className="relative overflow-hidden border-l-4 border-l-[#16A36A] bg-[#F5FBF7] dark:bg-[#10221A] border-[#D8EAE0] dark:border-[#20382D] p-4 sm:p-5">
+    <WellnessCard className="relative overflow-hidden bg-[#F5FBF7] dark:bg-[#10221A] border-[#D8EAE0] dark:border-[#20382D] p-4 sm:p-5">
       <div
         className="flex items-start gap-3"
         onMouseEnter={() => setPaused(true)}

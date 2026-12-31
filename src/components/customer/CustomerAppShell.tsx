@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlarmClock,
   Bell,
   ArrowLeft,
   BookOpen,
@@ -9,6 +10,7 @@ import {
   FileDown,
   Home,
   Lock,
+  Moon,
   Settings,
   TrendingUp,
   User,
@@ -28,6 +30,8 @@ import {
   adaptDailyWorkoutForCustomer,
   calculateConsumedMealFromPlanned,
   computeCustomerProgressSummary,
+  computeSleepDurationHours,
+  computeWakeTimeHhmm,
   computeWeeklyProgressSummary,
   evaluateDueReminders,
   getCurrentHhmmInTimezone,
@@ -36,6 +40,7 @@ import {
   resolveDashboardHeroContext,
   switchMealPlanningModeSafely,
   validateDailyCheckin,
+  type ActiveSleepSession,
   type AutomaticFeedbackReplacementSuccess,
   type CustomerReminderSettings,
   type DueReminderNotification,
@@ -222,6 +227,29 @@ export function CustomerAppShell({
   const [supportConfig, setSupportConfig] = useState<PublicSupportConfig | null>(null);
   const [concerningSymptoms, setConcerningSymptoms] = useState(false);
   const [activeNotification, setActiveNotification] = useState<DueReminderNotification | null>(null);
+  const ACTIVE_SLEEP_STORAGE_KEY = 'fitplan_active_sleep_session_v1';
+  const [activeSleepSession, setActiveSleepSession] = useState<ActiveSleepSession | null>(() => {
+    if (isDemoMode || typeof window === 'undefined') return null;
+    try {
+      const raw = window.localStorage.getItem('fitplan_active_sleep_session_v1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as ActiveSleepSession;
+      if (parsed && parsed.bedtimeHhmm && parsed.wakeTimeHhmm && parsed.startedAtIso) {
+        const ageHours = (Date.now() - new Date(parsed.startedAtIso).getTime()) / 3_600_000;
+        if (Number.isFinite(ageHours) && ageHours >= 0 && ageHours <= 20) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  });
+  const [earlyWakeModalState, setEarlyWakeModalState] = useState<{
+    open: boolean;
+    bedtimeHhmm: string;
+    wakeHhmm: string;
+  } | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -753,6 +781,168 @@ export function CustomerAppShell({
     [lang],
   );
 
+  const persistActiveSleepSession = useCallback(
+    (session: ActiveSleepSession | null) => {
+      setActiveSleepSession(session);
+      if (isDemoMode || typeof window === 'undefined') return;
+      try {
+        if (session) {
+          window.localStorage.setItem(ACTIVE_SLEEP_STORAGE_KEY, JSON.stringify(session));
+        } else {
+          window.localStorage.removeItem(ACTIVE_SLEEP_STORAGE_KEY);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [isDemoMode],
+  );
+
+  const handleUpdateSleepSchedule = useCallback(
+    (nextSleep: { bedtime: string; targetHours: number; enabled: boolean }) => {
+      const wakeTime = computeWakeTimeHhmm(nextSleep.bedtime, nextSleep.targetHours);
+      setReminders((prev) => {
+        const updated: CustomerReminderSettings = {
+          ...prev,
+          sleep: {
+            enabled: nextSleep.enabled,
+            bedtime: nextSleep.bedtime,
+            targetHours: nextSleep.targetHours,
+            wakeTime,
+          },
+        };
+        if (!isDemoMode) {
+          clearSentReminderKeysByPrefix([`${todayDateIso}:sleep`]);
+          saveReminderSettings(updated);
+        }
+        return updated;
+      });
+    },
+    [isDemoMode, todayDateIso],
+  );
+
+  const handleStartSleepNow = useCallback(
+    (bedtimeHhmm: string, targetHours: number) => {
+      if (isDemoMode) {
+        setDemoLockFeature(
+          lang === 'so' ? 'Alarm-ka & Diiwaangelinta Hurdada' : 'Sleep Alarm & Tracking',
+        );
+        return;
+      }
+      const cleanTarget = Math.max(4, Math.min(12, Number(targetHours) || 8));
+      const wakeTimeHhmm = computeWakeTimeHhmm(bedtimeHhmm, cleanTarget);
+      const session: ActiveSleepSession = {
+        bedtimeHhmm,
+        targetHours: cleanTarget,
+        wakeTimeHhmm,
+        startedAtIso: new Date().toISOString(),
+        dateIso: todayDateIso,
+      };
+      persistActiveSleepSession(session);
+      handleUpdateSleepSchedule({
+        bedtime: bedtimeHhmm,
+        targetHours: cleanTarget,
+        enabled: true,
+      });
+      showReminderFeedback(
+        lang === 'so'
+          ? `Habeen wanaagsan! Alarm-ka “Ma soo kacday?” wuxuu kuu dhacayaa ${wakeTimeHhmm} (${cleanTarget} saac).`
+          : `Good night! Your wake-up alarm will ring at ${wakeTimeHhmm} (${cleanTarget}h).`,
+      );
+    },
+    [
+      handleUpdateSleepSchedule,
+      isDemoMode,
+      lang,
+      persistActiveSleepSession,
+      showReminderFeedback,
+      todayDateIso,
+    ],
+  );
+
+  const handleCompleteSleepWake = useCallback(
+    (wakeTimeHhmm: string, computedHours: number, bedtimeHhmm: string) => {
+      if (isDemoMode) {
+        setDemoLockFeature(
+          lang === 'so' ? 'Diiwaangelinta & Kaydinta Hurdada' : 'Sleep Tracking & Saving',
+        );
+        return;
+      }
+      const cleanHrs = Math.max(1, Math.min(16, Math.round(computedHours * 10) / 10));
+      const nowIso = new Date().toISOString();
+      const key = String(todayDayNum);
+      persistActiveSleepSession(null);
+      setEarlyWakeModalState(null);
+
+      setAllTrackers((prevMap) => {
+        const prev = prevMap[key] || {};
+        const updated: ExtendedDayTrackerEntry = {
+          ...prev,
+          dateIso: todayDateIso,
+          sleep: true,
+          sleepHours: cleanHrs,
+          sleepSource: 'manual',
+          dailyCheckin: {
+            dateIso: todayDateIso,
+            mealsChecked: Boolean(
+              prev.breakfast || prev.lunch || prev.dinner || prev.dailyCheckin?.mealsChecked,
+            ),
+            waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
+            waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
+            workoutStatus:
+              prev.dailyCheckin?.workoutStatus || (prev.workout ? 'completed' : 'pending'),
+            energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+            fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+            sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+            recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+            sleepHours: cleanHrs,
+            sleepQuality:
+              prev.dailyCheckin?.sleepQuality ??
+              (cleanHrs >= 7 ? 'good' : cleanHrs >= 5.5 ? 'fair' : 'poor'),
+            weightKg: prev.dailyCheckin?.weightKg ?? null,
+            note: prev.dailyCheckin?.note ?? '',
+            updatedAt: nowIso,
+          },
+          updatedAt: nowIso,
+          pendingSync: true,
+        };
+        const nextMap = { ...prevMap, [key]: updated };
+        saveAllTrackers(nextMap);
+        setHasPendingSync(Boolean(book?.passInfo?.passCode));
+        onTrackersUpdated();
+        if (isOnline && book?.passInfo?.passCode) {
+          void runServerSync(nextMap);
+        }
+        return nextMap;
+      });
+
+      showReminderFeedback(
+        lang === 'so'
+          ? `Hurdadaada (${cleanHrs} saac · ${bedtimeHhmm} → ${wakeTimeHhmm}) waa laguu diiwaangeliyey!`
+          : `Sleep recorded: ${cleanHrs}h (${bedtimeHhmm} → ${wakeTimeHhmm}).`,
+      );
+    },
+    [
+      book?.passInfo?.passCode,
+      isDemoMode,
+      isOnline,
+      lang,
+      onTrackersUpdated,
+      persistActiveSleepSession,
+      runServerSync,
+      showReminderFeedback,
+      todayDateIso,
+      todayDayNum,
+    ],
+  );
+
+  const handleCancelActiveSleep = useCallback(() => {
+    persistActiveSleepSession(null);
+    showReminderFeedback(
+      lang === 'so' ? 'Alarm-kii hurdada waa la joojiyey.' : 'Active sleep alarm cancelled.',
+    );
+  }, [lang, persistActiveSleepSession, showReminderFeedback]);
+
   // Handle direct tap on a reminder (Haa / Maya / Open) — works from in-app card, OS tray & SW
   const handleRespondToNotification = useCallback(
     (
@@ -780,9 +970,20 @@ export function CustomerAppShell({
           setActiveTab('cuntada');
         } else if (cat === 'workout') {
           setActiveTab('jimicsiga');
+        } else if (cat === 'sleep_wake') {
+          setActiveTab('hoyga');
+          const bedHhmm =
+            payload.notif?.sleepBedtimeHhmm ||
+            activeSleepSession?.bedtimeHhmm ||
+            reminders.sleep?.bedtime ||
+            '22:00';
+          setEarlyWakeModalState({
+            open: true,
+            bedtimeHhmm: bedHhmm,
+            wakeHhmm: getCurrentHhmmInTimezone(reminders.timezone),
+          });
         } else if (cat === 'sleep') {
-          setActiveTab('maanta');
-          setFocusSectionId('sleep-section');
+          setActiveTab('hoyga');
         } else {
           setActiveTab('maanta');
         }
@@ -790,6 +991,20 @@ export function CustomerAppShell({
       }
 
       if (payload.action === 'no') {
+        if (cat === 'sleep_wake') {
+          // User woke up before the scheduled alarm — open early wake-up time picker!
+          const bedHhmm =
+            payload.notif?.sleepBedtimeHhmm ||
+            activeSleepSession?.bedtimeHhmm ||
+            reminders.sleep?.bedtime ||
+            '22:00';
+          setEarlyWakeModalState({
+            open: true,
+            bedtimeHhmm: bedHhmm,
+            wakeHhmm: getCurrentHhmmInTimezone(reminders.timezone),
+          });
+          return;
+        }
         if (payload.notif) {
           schedulePersistentSnooze(payload.notif, 20);
         }
@@ -806,6 +1021,39 @@ export function CustomerAppShell({
         setDemoLockFeature(
           lang === 'so' ? 'Diiwaangelinta & Kaydinta Xogta' : 'Daily Tracking & Saving',
         );
+        return;
+      }
+
+      // Bedtime prompt ("Ma seexanaysaa?") -> starts active sleep session & schedules morning wake alarm
+      if (cat === 'sleep') {
+        const bedHhmm =
+          payload.notif?.sleepBedtimeHhmm ||
+          getCurrentHhmmInTimezone(reminders.timezone);
+        const targetHrs =
+          payload.notif?.sleepTargetHours ||
+          Number(reminders.sleep?.targetHours) ||
+          8;
+        handleStartSleepNow(bedHhmm, targetHrs);
+        return;
+      }
+
+      // Wake-up alarm ("Ma soo kacday?") -> records full target sleep hours immediately
+      if (cat === 'sleep_wake') {
+        const bedHhmm =
+          payload.notif?.sleepBedtimeHhmm ||
+          activeSleepSession?.bedtimeHhmm ||
+          reminders.sleep?.bedtime ||
+          '22:00';
+        const targetHrs =
+          payload.notif?.sleepTargetHours ||
+          activeSleepSession?.targetHours ||
+          Number(reminders.sleep?.targetHours) ||
+          8;
+        const wakeHhmm =
+          activeSleepSession?.wakeTimeHhmm ||
+          reminders.sleep?.wakeTime ||
+          computeWakeTimeHhmm(bedHhmm, targetHrs);
+        handleCompleteSleepWake(wakeHhmm, targetHrs, bedHhmm);
         return;
       }
 
@@ -917,38 +1165,6 @@ export function CustomerAppShell({
               ? 'Hambalyo! Jimicsiga maanta waa laguu diiwaangeliyey.'
               : 'Awesome! Today’s workout is marked complete.',
           );
-        } else if (cat === 'sleep') {
-          const sleepHours = Number(prev.sleepHours || prev.dailyCheckin?.sleepHours || 7.5);
-          updated = {
-            ...prev,
-            dateIso: todayDateIso,
-            sleep: true,
-            sleepHours,
-            sleepSource: prev.sleepSource || 'manual',
-            dailyCheckin: {
-              dateIso: todayDateIso,
-              mealsChecked: Boolean(prev.breakfast || prev.lunch || prev.dinner || prev.dailyCheckin?.mealsChecked),
-              waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
-              waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
-              workoutStatus: prev.dailyCheckin?.workoutStatus || (prev.workout ? 'completed' : 'pending'),
-              energyLevel: prev.dailyCheckin?.energyLevel ?? null,
-              fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
-              sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
-              recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
-              sleepHours,
-              sleepQuality: prev.dailyCheckin?.sleepQuality || 'good',
-              weightKg: prev.dailyCheckin?.weightKg ?? null,
-              note: prev.dailyCheckin?.note ?? '',
-              updatedAt: nowIso,
-            },
-            updatedAt: nowIso,
-            pendingSync: true,
-          };
-          showReminderFeedback(
-            lang === 'so'
-              ? `Mahadsanid! Hurdada (${sleepHours} saac) waa laguu diiwaangeliyey.`
-              : `Logged! Sleep (${sleepHours}h) recorded.`,
-          );
         } else {
           return prevMap;
         }
@@ -964,12 +1180,19 @@ export function CustomerAppShell({
       });
     },
     [
+      activeSleepSession,
       adaptedWorkout.adjustedDurationMin,
       book?.passInfo?.passCode,
+      handleCompleteSleepWake,
+      handleStartSleepNow,
       isDemoMode,
       isOnline,
       lang,
       onTrackersUpdated,
+      reminders.sleep?.bedtime,
+      reminders.sleep?.targetHours,
+      reminders.sleep?.wakeTime,
+      reminders.timezone,
       runServerSync,
       schedulePersistentSnooze,
       showReminderFeedback,
@@ -1074,7 +1297,7 @@ export function CustomerAppShell({
         // ignore snooze read error
       }
 
-      // 2. Check scheduled reminders (water, meals, workout, bedtime sleep)
+      // 2. Check scheduled reminders (water, meals, workout, bedtime sleep & wake alarm)
       const hhmm = getCurrentHhmmInTimezone(reminders.timezone);
       const sentKeys = loadSentReminderKeys();
       const due = evaluateDueReminders(reminders, {
@@ -1091,6 +1314,7 @@ export function CustomerAppShell({
         workoutCompleted: Boolean(todayTracker.workout || todayTracker.workoutLog?.status === 'completed'),
         plannedWorkoutMin: adaptedWorkout.adjustedDurationMin,
         sleepLogged: Boolean(todayTracker.sleep || (todayTracker.sleepHours ?? 0) > 0 || (todayTracker.dailyCheckin?.sleepHours ?? 0) > 0),
+        activeSleepSession,
         sentKeys,
       });
 
@@ -1128,6 +1352,7 @@ export function CustomerAppShell({
     todayTracker,
     targets.waterTargetMl,
     adaptedWorkout.adjustedDurationMin,
+    activeSleepSession,
     lang,
     buildSystemNotifOptions,
   ]);
@@ -1670,6 +1895,14 @@ export function CustomerAppShell({
         ) {
           prefixesToReset.push(`${todayDateIso}:water_`);
         }
+        if (
+          next.sleep?.bedtime !== reminders.sleep?.bedtime ||
+          next.sleep?.targetHours !== reminders.sleep?.targetHours ||
+          next.sleep?.wakeTime !== reminders.sleep?.wakeTime ||
+          (!reminders.sleep?.enabled && next.sleep?.enabled)
+        ) {
+          prefixesToReset.push(`${todayDateIso}:sleep`);
+        }
       }
       if (prefixesToReset.length > 0) {
         clearSentReminderKeysByPrefix(prefixesToReset);
@@ -2153,6 +2386,13 @@ export function CustomerAppShell({
               }
               googleSleepConnected={googleSleepConnected}
               googleSleepEmail={googleSleepEmail}
+              reminders={reminders}
+              activeSleepSession={activeSleepSession}
+              onUpdateSleepSchedule={handleUpdateSleepSchedule}
+              onStartSleepNow={handleStartSleepNow}
+              onCompleteSleepWake={handleCompleteSleepWake}
+              onCancelActiveSleep={handleCancelActiveSleep}
+              userGoal={String(effectiveBook?.profile?.goal || '')}
             />
           )}
 
@@ -2356,6 +2596,7 @@ export function CustomerAppShell({
               allTrackers={allTrackers}
               todayDayNum={todayDayNum}
               userGoal={String(effectiveBook?.profile?.goal || '')}
+              customerName={customerDisplayName}
             />
           )}
 
@@ -2411,6 +2652,106 @@ export function CustomerAppShell({
             </>
           )}
         </main>
+
+        {/* Early Wake-Up Time Modal (triggered from Alarm notification "Hore ayaan u soo kacay") */}
+        {earlyWakeModalState?.open && (() => {
+          const calcHours = computeSleepDurationHours(
+            earlyWakeModalState.bedtimeHhmm,
+            earlyWakeModalState.wakeHhmm,
+          );
+          return (
+            <div
+              className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="w-full max-w-[360px] rounded-2xl bg-white dark:bg-[#111F19] border border-[#DCE6DF] dark:border-[#243B31] shadow-2xl overflow-hidden">
+                <div className="bg-gradient-to-br from-[#0B2319] to-[#123D2B] px-5 py-4 text-white relative">
+                  <button
+                    type="button"
+                    onClick={() => setEarlyWakeModalState(null)}
+                    aria-label={so ? 'Xir' : 'Close'}
+                    className="absolute top-3 right-3 w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                  <div className="flex items-center gap-2 text-[#E8B86D] text-[10px] font-extrabold uppercase tracking-[0.14em]">
+                    <AlarmClock className="w-3.5 h-3.5" />
+                    <span>{so ? 'WAQTIGA SOO KICIDDA' : 'WAKE-UP TIME'}</span>
+                  </div>
+                  <h3 className="text-base font-extrabold mt-1 leading-snug pr-6">
+                    {so ? 'Goormaad soo kacday?' : 'What time did you wake up?'}
+                  </h3>
+                  <p className="text-[11px] text-[#DCE8E1]/90 mt-1">
+                    {so
+                      ? `Waxaad seexatay ${earlyWakeModalState.bedtimeHhmm}. Geli waqtigii aad soo kacday si aan hurdadaada u xisaabinno.`
+                      : `Bedtime was ${earlyWakeModalState.bedtimeHhmm}. Enter when you woke up to log exact hours.`}
+                  </p>
+                </div>
+
+                <div className="p-5 space-y-4">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="early-wake-modal-input"
+                      className="text-xs font-bold text-[#123D2B] dark:text-[#ECF4EF] block"
+                    >
+                      {so ? 'Waqtigii aad soo kacday' : 'Time you woke up'}
+                    </label>
+                    <input
+                      id="early-wake-modal-input"
+                      type="time"
+                      value={earlyWakeModalState.wakeHhmm}
+                      onChange={(e) =>
+                        setEarlyWakeModalState((prev) =>
+                          prev ? { ...prev, wakeHhmm: e.target.value || prev.wakeHhmm } : null,
+                        )
+                      }
+                      className="w-full min-h-[46px] px-3.5 rounded-xl border border-[#DCE6DF] dark:border-[#243B31] bg-[#F8FAF8] dark:bg-[#172720] text-[#123D2B] dark:text-[#ECF4EF] text-base font-extrabold tabular-nums focus:outline-none focus:border-[#16A36A]"
+                    />
+                  </div>
+
+                  <div className="rounded-xl bg-[#F5F8F6] dark:bg-[#172720] border border-[#E4EAE6] dark:border-[#243B31] px-4 py-3 flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-xs text-[#5C6B63] dark:text-[#98B2A6]">
+                      <Moon className="w-4 h-4 text-[#16A36A]" />
+                      <span className="tabular-nums font-semibold">
+                        {earlyWakeModalState.bedtimeHhmm} → {earlyWakeModalState.wakeHhmm}
+                      </span>
+                    </div>
+                    <div className="text-base font-extrabold text-[#123D2B] dark:text-[#E8B86D] tabular-nums">
+                      {calcHours} {so ? 'saac' : 'hrs'}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCompleteSleepWake(
+                          earlyWakeModalState.wakeHhmm,
+                          calcHours,
+                          earlyWakeModalState.bedtimeHhmm,
+                        )
+                      }
+                      className="flex-1 min-h-[44px] rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white font-extrabold text-xs sm:text-sm transition inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>
+                        {so ? `Diiwaangeli (${calcHours} saac)` : `Log Sleep (${calcHours}h)`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEarlyWakeModalState(null)}
+                      className="min-h-[44px] px-3.5 rounded-xl bg-[#F5F4EF] dark:bg-[#172720] text-[#415349] dark:text-[#C5D8CE] font-bold text-xs transition"
+                    >
+                      {so ? 'Ka noqo' : 'Cancel'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Demo Read-Only Subscription Lock Modal */}
         {isDemoMode && demoLockFeature && (
