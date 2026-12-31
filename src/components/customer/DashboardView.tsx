@@ -24,6 +24,7 @@ import type {
   AdaptedDailyWorkoutPlan,
   CustomerProgressSummary,
   CustomerReminderSettings,
+  DailyCheckinStreakSummary,
   DailyCheckinValidationResult,
   DashboardHeroContext,
   ExtendedDayTrackerEntry,
@@ -44,6 +45,7 @@ import {
 } from '../../lib/somaliFoodImages';
 import { FoodPhotoFrame, ProgressBar, ProgressRing, SemanticBanner, WellnessCard } from './ui';
 import { DashboardHeroBanner } from './DashboardHeroBanner';
+import { DailyStreakBadge } from './DailyStreakBadge';
 import { MotivationalQuoteCard } from './MotivationalQuoteCard';
 import { ProgressCelebrationCard } from './ProgressCelebrationCard';
 import { SmartSleepAlarmCard } from './SmartSleepAlarmCard';
@@ -93,6 +95,7 @@ interface DashboardViewProps {
   onCompleteSleepWake?: (wakeTimeHhmm: string, computedHours: number, bedtimeHhmm: string) => void;
   onCancelActiveSleep?: () => void;
   userGoal?: string;
+  dailyStreak?: DailyCheckinStreakSummary;
 }
 
 const MEAL_PREVIEW_SLOTS: Array<{
@@ -146,6 +149,7 @@ export function DashboardView({
   onCompleteSleepWake,
   onCancelActiveSleep,
   userGoal = '',
+  dailyStreak,
 }: DashboardViewProps) {
   const so = lang === 'so';
   const [weeklyWeightInput, setWeeklyWeightInput] = useState<string>(() =>
@@ -333,6 +337,15 @@ export function DashboardView({
         onNavigate={onNavigate}
         onExportPdf={onExportPdf}
       />
+
+      {/* Daily Check-In Streak Counter Badge (Consecutive Workouts + Meal Logging) */}
+      {dailyStreak && (
+        <DailyStreakBadge
+          lang={lang}
+          streak={dailyStreak}
+          onNavigate={onNavigate}
+        />
+      )}
 
       {/* Rotating Somali Fitness & Nutrition Motivational Quote */}
       <MotivationalQuoteCard lang={lang} todayDateIso={todayDateIso} />

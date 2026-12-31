@@ -30,6 +30,7 @@ import {
   adaptDailyWorkoutForCustomer,
   calculateConsumedMealFromPlanned,
   computeCustomerProgressSummary,
+  computeDailyCheckinStreak,
   computeSleepDurationHours,
   computeWakeTimeHhmm,
   computeWeeklyProgressSummary,
@@ -92,6 +93,7 @@ import { SmartMealPlanView } from './SmartMealPlanView';
 import { SmartWorkoutView } from './SmartWorkoutView';
 import { ProgressHistoryView } from './ProgressHistoryView';
 import { ProfileRemindersView } from './ProfileRemindersView';
+import { CustomerSpotlightTour } from './CustomerSpotlightTour';
 import {
   buildDemoBook,
   buildDemoCatalogState,
@@ -250,6 +252,7 @@ export function CustomerAppShell({
     bedtimeHhmm: string;
     wakeHhmm: string;
   } | null>(null);
+  const [isSpotlightTourOpen, setIsSpotlightTourOpen] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -261,6 +264,53 @@ export function CustomerAppShell({
     if (typeof document === 'undefined') return;
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
+
+  // Auto-launch 5-step spotlight tour once for newly unlocked paying members (never in Demo)
+  useEffect(() => {
+    if (isDemoMode || typeof window === 'undefined') return;
+    const passCode = book?.passInfo?.passCode?.trim();
+    if (!passCode) return;
+    const seenKey = `fitplan_app_tour_seen_v1:${passCode}`;
+    try {
+      if (window.localStorage.getItem(seenKey) === '1') return;
+    } catch {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIsSpotlightTourOpen(true);
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [isDemoMode, book?.passInfo?.passCode]);
+
+  const markSpotlightTourSeen = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const passCode = book?.passInfo?.passCode?.trim();
+    if (!passCode || isDemoMode) return;
+    try {
+      window.localStorage.setItem(`fitplan_app_tour_seen_v1:${passCode}`, '1');
+    } catch {
+      // ignore storage failure
+    }
+  }, [book?.passInfo?.passCode, isDemoMode]);
+
+  const handleCloseSpotlightTour = useCallback(() => {
+    markSpotlightTourSeen();
+    setIsSpotlightTourOpen(false);
+    setActiveTab('hoyga');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [markSpotlightTourSeen]);
+
+  const handleStartSpotlightTour = useCallback(() => {
+    setActiveTab('hoyga');
+    setFocusSectionId(undefined);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setIsSpotlightTourOpen(true);
+  }, []);
+
+  const handlePreviewTourTab = useCallback((tab: CustomerNavTab) => {
+    setActiveTab(tab);
+    setFocusSectionId(undefined);
+  }, []);
 
   // Refresh catalog state when external SomaliFoodCatalogModal saves (skipped in demo mode)
   useEffect(() => {
@@ -548,6 +598,17 @@ export function CustomerAppShell({
         allTrackers,
       }),
     [effectiveBook, targets, snapshot, allTrackers],
+  );
+
+  const dailyStreak = useMemo(
+    () =>
+      computeDailyCheckinStreak({
+        allTrackers,
+        todayDateIso,
+        todayDayNum,
+        startDateIso: effectiveBook?.profile?.startDate,
+      }),
+    [allTrackers, todayDateIso, todayDayNum, effectiveBook?.profile?.startDate],
   );
 
   const subscriptionCountdown = useMemo(
@@ -2007,6 +2068,7 @@ export function CustomerAppShell({
 
               <button
                 type="button"
+                data-tour-target="settings"
                 onClick={() => handleNavigate(activeTab === 'settings' ? 'hoyga' : 'settings')}
                 aria-label={so ? 'Dejinta (Settings)' : 'Settings'}
                 title={so ? 'Dejinta (Settings)' : 'Settings'}
@@ -2393,6 +2455,7 @@ export function CustomerAppShell({
               onCompleteSleepWake={handleCompleteSleepWake}
               onCancelActiveSleep={handleCancelActiveSleep}
               userGoal={String(effectiveBook?.profile?.goal || '')}
+              dailyStreak={dailyStreak}
             />
           )}
 
@@ -2647,6 +2710,7 @@ export function CustomerAppShell({
               googleSleepConnected={googleSleepConnected}
               googleSleepEmail={googleSleepEmail}
               focusSectionId={focusSectionId}
+              onStartAppTour={handleStartSpotlightTour}
             />
           )}
             </>
@@ -2862,6 +2926,7 @@ export function CustomerAppShell({
                 <button
                   key={id}
                   type="button"
+                  data-tour-target={id}
                   onClick={() => handleNavigate(id)}
                   className={`flex flex-col items-center justify-center gap-1 min-h-[48px] transition relative ${
                     active
@@ -2884,6 +2949,15 @@ export function CustomerAppShell({
             })}
           </div>
         </nav>
+
+        {/* 5-Step Interactive Spotlight Onboarding Tour */}
+        <CustomerSpotlightTour
+          open={isSpotlightTourOpen}
+          lang={lang}
+          onPreviewTab={handlePreviewTourTab}
+          onComplete={handleCloseSpotlightTour}
+          onSkip={handleCloseSpotlightTour}
+        />
       </div>
     </div>
   );

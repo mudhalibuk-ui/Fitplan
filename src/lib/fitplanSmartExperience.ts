@@ -2405,6 +2405,166 @@ export function computeCustomerProgressSummary(params: {
   };
 }
 
+export interface DailyStreakDayNode {
+  dateIso: string;
+  dayShortSo: string;
+  dayShortEn: string;
+  workoutDone: boolean;
+  mealLogged: boolean;
+  qualified: boolean;
+  isToday: boolean;
+}
+
+export interface DailyCheckinStreakSummary {
+  currentStreakDays: number;
+  bestStreakDays: number;
+  todayWorkoutDone: boolean;
+  todayMealLogged: boolean;
+  todayQualified: boolean;
+  needsTodayToContinue: boolean;
+  totalQualifiedDays: number;
+  last7Days: DailyStreakDayNode[];
+}
+
+function shiftIsoDateDays(dateIso: string, deltaDays: number): string {
+  const parts = dateIso.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return dateIso;
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function getIsoWeekdayIndex(dateIso: string): number {
+  const parts = dateIso.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return 0;
+  return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2])).getUTCDay();
+}
+
+const STREAK_WEEKDAY_SO = ['Ax', 'Is', 'Ta', 'Ar', 'Kh', 'Ji', 'Sa'];
+const STREAK_WEEKDAY_EN = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+/**
+ * Computes consecutive check-in streak from real tracker entries where BOTH
+ * workout completion and meal logging are recorded on the same day.
+ */
+export function computeDailyCheckinStreak(params: {
+  allTrackers: Record<string, ExtendedDayTrackerEntry>;
+  todayDateIso: string;
+  todayDayNum: number;
+  startDateIso?: string;
+}): DailyCheckinStreakSummary {
+  const { allTrackers, todayDateIso, todayDayNum, startDateIso } = params;
+  const byDate = new Map<string, { workoutDone: boolean; mealLogged: boolean }>();
+
+  for (const [key, entry] of Object.entries(allTrackers || {})) {
+    if (!entry || typeof entry !== 'object') continue;
+    const dayNum = Number(key);
+    let resolvedDate =
+      typeof entry.dateIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.dateIso)
+        ? entry.dateIso
+        : '';
+    if (!resolvedDate && Number.isFinite(dayNum) && dayNum >= 1) {
+      if (startDateIso && /^\d{4}-\d{2}-\d{2}$/.test(startDateIso)) {
+        resolvedDate = shiftIsoDateDays(startDateIso, dayNum - 1);
+      } else if (Number.isFinite(todayDayNum) && todayDayNum >= 1) {
+        resolvedDate = shiftIsoDateDays(todayDateIso, dayNum - todayDayNum);
+      }
+    }
+    if (!resolvedDate) continue;
+
+    const workoutDone = Boolean(
+      entry.workout ||
+        entry.workoutLog?.status === 'completed' ||
+        entry.dailyCheckin?.workoutStatus === 'completed',
+    );
+    const mealLogged = Boolean(
+      entry.breakfast ||
+        entry.lunch ||
+        entry.dinner ||
+        entry.snacks ||
+        entry.dailyCheckin?.mealsChecked ||
+        (entry.consumedMeals && Object.keys(entry.consumedMeals).length > 0),
+    );
+
+    const prev = byDate.get(resolvedDate);
+    byDate.set(resolvedDate, {
+      workoutDone: Boolean(prev?.workoutDone || workoutDone),
+      mealLogged: Boolean(prev?.mealLogged || mealLogged),
+    });
+  }
+
+  const isDayQualified = (dateIso: string): boolean => {
+    const rec = byDate.get(dateIso);
+    return Boolean(rec && rec.workoutDone && rec.mealLogged);
+  };
+
+  const todayRec = byDate.get(todayDateIso);
+  const todayWorkoutDone = Boolean(todayRec?.workoutDone);
+  const todayMealLogged = Boolean(todayRec?.mealLogged);
+  const todayQualified = todayWorkoutDone && todayMealLogged;
+
+  // Count consecutive qualifying days ending today (or yesterday if today is still in progress)
+  let currentStreakDays = 0;
+  let cursorOffset = todayQualified ? 0 : -1;
+  while (cursorOffset >= -365) {
+    const iso = shiftIsoDateDays(todayDateIso, cursorOffset);
+    if (isDayQualified(iso)) {
+      currentStreakDays++;
+      cursorOffset--;
+    } else {
+      break;
+    }
+  }
+
+  // Compute all-time best consecutive streak from sorted qualifying dates
+  const qualifiedDates = Array.from(byDate.entries())
+    .filter(([, rec]) => rec.workoutDone && rec.mealLogged)
+    .map(([iso]) => iso)
+    .sort((a, b) => a.localeCompare(b));
+
+  let bestStreakDays = 0;
+  let run = 0;
+  let prevIso: string | null = null;
+  for (const iso of qualifiedDates) {
+    if (prevIso && shiftIsoDateDays(prevIso, 1) === iso) {
+      run++;
+    } else {
+      run = 1;
+    }
+    if (run > bestStreakDays) bestStreakDays = run;
+    prevIso = iso;
+  }
+
+  // Build trailing 7-day calendar strip ending today
+  const last7Days: DailyStreakDayNode[] = [];
+  for (let offset = -6; offset <= 0; offset++) {
+    const iso = shiftIsoDateDays(todayDateIso, offset);
+    const rec = byDate.get(iso);
+    const dow = getIsoWeekdayIndex(iso);
+    const wDone = Boolean(rec?.workoutDone);
+    const mDone = Boolean(rec?.mealLogged);
+    last7Days.push({
+      dateIso: iso,
+      dayShortSo: STREAK_WEEKDAY_SO[dow] || 'Ma',
+      dayShortEn: STREAK_WEEKDAY_EN[dow] || 'D',
+      workoutDone: wDone,
+      mealLogged: mDone,
+      qualified: wDone && mDone,
+      isToday: offset === 0,
+    });
+  }
+
+  return {
+    currentStreakDays,
+    bestStreakDays: Math.max(bestStreakDays, currentStreakDays),
+    todayWorkoutDone,
+    todayMealLogged,
+    todayQualified,
+    needsTodayToContinue: currentStreakDays > 0 && !todayQualified,
+    totalQualifiedDays: qualifiedDates.length,
+    last7Days,
+  };
+}
+
 // ============================================================================
 // 7. DYNAMIC FITPLAN HERO BANNER CONTEXT & ASSET RESOLVER
 // ============================================================================

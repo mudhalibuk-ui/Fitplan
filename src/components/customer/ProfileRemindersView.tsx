@@ -75,6 +75,7 @@ interface ProfileRemindersViewProps {
   googleSleepConnected?: boolean;
   googleSleepEmail?: string;
   focusSectionId?: string;
+  onStartAppTour?: () => void;
 }
 
 export function ProfileRemindersView({
@@ -109,6 +110,7 @@ export function ProfileRemindersView({
   googleSleepConnected = false,
   googleSleepEmail = '',
   focusSectionId,
+  onStartAppTour,
 }: ProfileRemindersViewProps) {
   const so = lang === 'so';
   const [subTab, setSubTab] = useState<'profile' | 'settings'>(initialSection);
@@ -729,6 +731,28 @@ export function ProfileRemindersView({
                   </button>
                 </div>
               </SemanticBanner>
+            )}
+
+            {onStartAppTour && (
+              <div className="pt-3 border-t border-[#E8ECEA] dark:border-[#20362D]">
+                <button
+                  type="button"
+                  onClick={onStartAppTour}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#F5F8F6] dark:bg-[#172820] hover:bg-[#EAF4EE] dark:hover:bg-[#1D3329] border border-[#DCE6DF] dark:border-[#243B31] text-[#123D2B] dark:text-[#ECF4EF] text-xs sm:text-sm font-extrabold flex items-center justify-between gap-2 transition"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <BookOpen className="w-4 h-4 text-[#16A36A] shrink-0" />
+                    <span>
+                      {so
+                        ? 'Dib u Arag Tilmaanta App-ka (5 Tallaabo)'
+                        : 'Replay App Guide (5 Steps)'}
+                    </span>
+                  </span>
+                  <span className="text-[11px] font-bold text-[#16A36A] dark:text-[#34D399] whitespace-nowrap">
+                    {so ? 'Bilow →' : 'Start →'}
+                  </span>
+                </button>
+              </div>
             )}
 
             <div className="pt-3 border-t border-[#E8ECEA] dark:border-[#20362D] flex items-center justify-between text-xs text-[#5C6B63] dark:text-[#98B2A6]">
