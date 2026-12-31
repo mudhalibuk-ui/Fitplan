@@ -42,6 +42,7 @@ import {
 } from '../../lib/somaliFoodImages';
 import { FoodPhotoFrame, ProgressBar, ProgressRing, SemanticBanner, WellnessCard } from './ui';
 import { DashboardHeroBanner } from './DashboardHeroBanner';
+import { MotivationalQuoteCard } from './MotivationalQuoteCard';
 import { WeeklyProgressSection } from './WeeklyProgressSection';
 
 type DerivedNutritionTargets = ReturnType<typeof deriveNutritionTargetsFromBook>;
@@ -100,6 +101,7 @@ export function DashboardView({
   customerName,
   subscriptionLabel,
   subscriptionActive = true,
+  todayDateIso,
   todayTracker,
   snapshot,
   targets,
@@ -312,6 +314,9 @@ export function DashboardView({
         onNavigate={onNavigate}
         onExportPdf={onExportPdf}
       />
+
+      {/* Rotating Somali Fitness & Nutrition Motivational Quote */}
+      <MotivationalQuoteCard lang={lang} todayDateIso={todayDateIso} />
 
       {/* Weekly Weight Check-In Prompt (Once every 7 days) */}
       {weeklyWeightSavedToast && <SemanticBanner tone="green" title={weeklyWeightSavedToast} />}

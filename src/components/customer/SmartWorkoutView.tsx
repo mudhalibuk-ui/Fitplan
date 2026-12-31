@@ -32,7 +32,6 @@ import {
 } from '../../data/exerciseCatalog60';
 import { ProgressBar, SemanticBanner, WellnessCard } from './ui';
 import { SectionHeroBanner } from './SectionHeroBanner';
-import { ExerciseVideoDemoExample } from '../workout3d/ExerciseVideoDemoExample';
 import { SpecialMuscleWorkoutSection } from './SpecialMuscleWorkoutSection';
 import { GuidedWorkoutPlayerModal } from '../workout3d/GuidedWorkoutPlayerModal';
 
@@ -374,9 +373,6 @@ export function SmartWorkoutView({
       </SemanticBanner>
 
       {savedMsg && <SemanticBanner tone="green" title={savedMsg} />}
-
-      {/* Live 60fps 3D Moving Exercise Trainer Showcase */}
-      <ExerciseVideoDemoExample lang={lang} defaultGender={activeGender} />
 
       {/* TODAY'S EXERCISES — STRICTLY PRESCRIBED BY FITPLAN (LOCKED) */}
       {adaptedWorkout.exercises.length > 0 && (

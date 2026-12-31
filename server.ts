@@ -5682,7 +5682,15 @@ Rules:
         if (rawWhatsappInput === '') {
           nextWhatsapp = '';
         } else {
-          const digitsOnly = rawWhatsappInput.replace(/\D+/g, '');
+          let digitsOnly = rawWhatsappInput.replace(/\D+/g, '');
+          if (digitsOnly.startsWith('00')) digitsOnly = digitsOnly.slice(2);
+          if (/^0(6[1235689]|77)\d{7}$/.test(digitsOnly)) {
+            digitsOnly = `252${digitsOnly.slice(1)}`;
+          } else if (/^07\d{9}$/.test(digitsOnly)) {
+            digitsOnly = `44${digitsOnly.slice(1)}`;
+          } else if (/^(61|62|63|65|66|68|69|77)\d{7}$/.test(digitsOnly)) {
+            digitsOnly = `252${digitsOnly}`;
+          }
           if (digitsOnly.length < 8 || digitsOnly.length > 15) {
             return res.status(400).json({
               success: false,
@@ -7092,8 +7100,58 @@ Rules:
   }
 
   // Public safe status endpoint (ZERO secrets, tokens, or private phone numbers)
-  app.get('/api/assistant/status', (_req, res) => {
+  const normalizeWaNumberForLink = (raw: unknown): string => {
+    let digits = String(raw ?? '').replace(/\D+/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (/^0(6[1235689]|77)\d{7}$/.test(digits)) {
+      digits = `252${digits.slice(1)}`;
+    } else if (/^07\d{9}$/.test(digits)) {
+      digits = `44${digits.slice(1)}`;
+    } else if (/^(61|62|63|65|66|68|69|77)\d{7}$/.test(digits)) {
+      digits = `252${digits}`;
+    }
+    if (digits.length < 8 || digits.length > 15) return '';
+    return digits;
+  };
+
+  const resolveAdminWhatsAppDigits = async (): Promise<string> => {
+    const rawWa = await getSetting('support_whatsapp_number', '');
+    const waDigits = normalizeWaNumberForLink(rawWa);
+    if (waDigits) return waDigits;
+
+    // Fallback to support_phone only if it has been set to a real non-placeholder number
+    const rawSupportPhone = await getSetting('support_phone', '');
+    const rawSupportDigits = String(rawSupportPhone || '').replace(/\D+/g, '');
+    if (rawSupportDigits && rawSupportDigits !== '0615000101' && rawSupportDigits !== '252615000101') {
+      return normalizeWaNumberForLink(rawSupportPhone);
+    }
+    return '';
+  };
+
+  const buildLiveChatWhatsAppUrl = (
+    digits: string,
+    info: { customerName?: string; requestId?: string; refLine?: string; reason?: string },
+  ): string => {
+    if (!digits) return '';
+    const lines = [
+      'Salaam Kooxda FitPlan, waxaan ka soo xiriiray Live Chat:',
+      info.customerName ? `Magaca: ${info.customerName}` : '',
+      info.requestId ? `Ref: ${info.requestId}` : '',
+      info.refLine ? info.refLine.trim() : '',
+      info.reason ? `Su’aal/Sabab: ${info.reason}` : '',
+    ].filter(Boolean);
+    return `https://wa.me/${digits}?text=${encodeURIComponent(lines.join('\n'))}`;
+  };
+
+  app.get('/api/assistant/status', async (_req, res) => {
     const waConfig = resolveWhatsAppConfig(process.env);
+    const adminWaDigits = await resolveAdminWhatsAppDigits();
+    const whatsappHandoffUrl = adminWaDigits
+      ? buildLiveChatWhatsAppUrl(adminWaDigits, {
+          reason: 'Waxaan u baahanahay caawimaad toos ah oo kooxda FitPlan ah.',
+        })
+      : '';
     res.json({
       success: true,
       aiConfigured: Boolean(assistantAiClient),
@@ -7102,6 +7160,8 @@ Rules:
       supportedLanguages: ['so', 'en'],
       specialists: ASSISTANT_SPECIALISTS,
       whatsapp: describeWhatsAppConfig(waConfig),
+      whatsappConfigured: Boolean(adminWaDigits),
+      whatsappHandoffUrl,
       tiers: PLAN_TIERS_SERVER,
     });
   });
@@ -7282,12 +7342,21 @@ Rules:
         return res.json({ success: true, handoffStatus: 'AI_ACTIVE', messages: [] });
       }
       const rows = await listAiMessagesForConversation(db, conversation.id, 40);
+      const adminWaDigits = await resolveAdminWhatsAppDigits();
+      const lastCustomerRow = [...rows].reverse().find((m) => m.sender_role === 'customer');
+      const whatsappHandoffUrl = adminWaDigits
+        ? buildLiveChatWhatsAppUrl(adminWaDigits, {
+            reason: lastCustomerRow?.body?.slice(0, 260) || 'Waxaan u baahanahay caawimaad kooxda FitPlan ah.',
+          })
+        : '';
       return res.json({
         success: true,
         conversationId: conversation.id,
         handoffStatus: conversation.handoff_status,
         specialist: conversation.active_specialist,
         language: conversation.language,
+        whatsappConfigured: Boolean(adminWaDigits),
+        whatsappHandoffUrl,
         messages: rows
           .filter((m) => m.sender_role === 'customer' || m.sender_role === 'ai' || m.sender_role === 'admin')
           .map((m) => ({
@@ -7365,6 +7434,13 @@ Rules:
 
       // If human agent has actively taken over, do not overwrite with automated AI replies
       if (conversation.handoff_status === 'HUMAN_HANDOFF') {
+        const adminWaDigits = await resolveAdminWhatsAppDigits();
+        const whatsappHandoffUrl = adminWaDigits
+          ? buildLiveChatWhatsAppUrl(adminWaDigits, {
+              customerName: customerContext.customerName || undefined,
+              reason: message.slice(0, 260),
+            })
+          : '';
         const handoffNotice =
           conversation.language === 'en'
             ? 'A FitPlan human support agent has taken over this conversation. Your message has been recorded for our team.'
@@ -7376,6 +7452,8 @@ Rules:
           handoffActive: true,
           language: conversation.language,
           specialist: conversation.active_specialist,
+          whatsappConfigured: Boolean(adminWaDigits),
+          whatsappHandoffUrl,
           reply: handoffNotice,
         });
       }
@@ -7408,6 +7486,15 @@ Rules:
         });
       }
 
+      const adminWaDigits = await resolveAdminWhatsAppDigits();
+      const whatsappHandoffUrl = adminWaDigits
+        ? buildLiveChatWhatsAppUrl(adminWaDigits, {
+            customerName: customerContext.customerName || undefined,
+            requestId: serviceRequestId || undefined,
+            reason: message.slice(0, 260),
+          })
+        : '';
+
       if (!result.ok) {
         const httpStatus = result.errorCode === 'ai_not_configured' ? 503 : 502;
         return res.status(httpStatus).json({
@@ -7417,7 +7504,10 @@ Rules:
           language: result.language,
           specialist: result.specialist,
           handoffSuggested: result.handoffSuggested,
+          handoffStatus: result.handoffSuggested ? 'HUMAN_REQUESTED' : conversation.handoff_status,
           serviceRequestId: serviceRequestId || undefined,
+          whatsappConfigured: Boolean(adminWaDigits),
+          whatsappHandoffUrl,
           verifiedFacts: result.verifiedFacts,
           message: result.message,
         });
@@ -7444,6 +7534,8 @@ Rules:
         handoffSuggested: result.handoffSuggested,
         handoffStatus: result.handoffSuggested ? 'HUMAN_REQUESTED' : conversation.handoff_status,
         serviceRequestId: serviceRequestId || undefined,
+        whatsappConfigured: Boolean(adminWaDigits),
+        whatsappHandoffUrl,
         medicalSafetyNotice: result.medicalSafetyNotice,
         groundedSources: result.groundedSources,
         verifiedFacts: result.verifiedFacts,
@@ -7511,24 +7603,28 @@ Rules:
         customerContext.customerName ||
         sanitizeText(req.body?.customerName, 80) ||
         'Macmiil';
-      const supportWhatsappNumber = sanitizeWhatsappNumber(
-        await getSetting('support_whatsapp_number', ''),
-      );
-      const whatsappConfigured = isWhatsappSupportConfigured(supportWhatsappNumber);
+      const supportWhatsappNumber = await resolveAdminWhatsAppDigits();
+      const whatsappConfigured = Boolean(supportWhatsappNumber);
       const refLine = customerContext.latestOrder?.referenceId
-        ? `\nOrder: ${customerContext.latestOrder.referenceId}`
+        ? `Order: ${customerContext.latestOrder.referenceId}`
         : customerContext.passCode
-          ? `\nPass: ${customerContext.passCode}`
+          ? `Pass: ${customerContext.passCode}`
           : '';
       const whatsappSummary = [
         `FitPlan Live Chat — Codsi Qof Toos ah`,
         `Magaca: ${resolvedName}`,
-        `Ref: ${requestId}${refLine}`,
+        `Ref: ${requestId}`,
+        refLine,
         `Sabab/Su’aal: ${reason}`,
-      ].join('\n');
+      ].filter(Boolean).join('\n');
 
       const whatsappHandoffUrl = whatsappConfigured
-        ? `https://wa.me/${supportWhatsappNumber}?text=${encodeURIComponent(whatsappSummary)}`
+        ? buildLiveChatWhatsAppUrl(supportWhatsappNumber, {
+            customerName: resolvedName,
+            requestId,
+            refLine,
+            reason,
+          })
         : '';
 
       let whatsappForwarded = false;

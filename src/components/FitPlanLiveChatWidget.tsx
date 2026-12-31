@@ -107,6 +107,9 @@ export function FitPlanLiveChatWidget({
         if (Array.isArray(json.specialists)) {
           setSpecialistsMeta(json.specialists as AssistantSpecialistMetadata[]);
         }
+        if (typeof json.whatsappHandoffUrl === 'string' && json.whatsappHandoffUrl.startsWith('https://wa.me/')) {
+          setWhatsappHandoffUrl((prev) => prev || json.whatsappHandoffUrl);
+        }
       })
       .catch(() => {});
     return () => {
@@ -126,6 +129,9 @@ export function FitPlanLiveChatWidget({
         if (!json?.success) return;
         if (json.handoffStatus) {
           setHandoffStatus(json.handoffStatus);
+        }
+        if (typeof json.whatsappHandoffUrl === 'string' && json.whatsappHandoffUrl.startsWith('https://wa.me/')) {
+          setWhatsappHandoffUrl((prev) => prev || json.whatsappHandoffUrl);
         }
         if (Array.isArray(json.messages)) {
           setMessages(json.messages as LiveChatMessage[]);
@@ -221,7 +227,16 @@ export function FitPlanLiveChatWidget({
         }),
       });
       const json = await res.json().catch(() => null);
+      if (
+        typeof json?.whatsappHandoffUrl === 'string' &&
+        json.whatsappHandoffUrl.startsWith('https://wa.me/')
+      ) {
+        setWhatsappHandoffUrl(json.whatsappHandoffUrl);
+      }
       if (!res.ok || !json?.success) {
+        if (json?.handoffSuggested) {
+          setHandoffStatus('HUMAN_REQUESTED');
+        }
         setErrorMsg(
           json?.message ||
             (so
@@ -307,16 +322,14 @@ export function FitPlanLiveChatWidget({
           id: `handoff_${Date.now()}`,
           senderRole: 'system',
           body: so
-            ? waForwarded
-              ? 'Codsigaaga waa loo gudbiyey kooxda FitPlan iyo WhatsApp-kooda. Waxaad sidoo kale hoosta ka furi kartaa WhatsApp si toos ah.'
-              : waUrl
-                ? 'Codsigaaga waa loo gudbiyey kooxda FitPlan. Si aad si degdeg ah ugu sheekaysato, riix badhanka WhatsApp-ka ee hoose.'
-                : 'Codsigaaga waa loo gudbiyey kooxda FitPlan. Halkan ayay si toos ah kaaga soo jawaabi doonaan.'
-            : waForwarded
-              ? 'Your request was sent to the FitPlan team and forwarded to WhatsApp. You can also open WhatsApp below.'
-              : waUrl
-                ? 'Your request was sent to the FitPlan team. Tap the WhatsApp button below for a direct reply.'
-                : 'Your request has been sent to the FitPlan team. They will reply directly here.',
+            ? waUrl
+              ? waForwarded
+                ? 'Codsigaaga waa loo gudbiyey kooxda FitPlan iyo WhatsApp-kooda. Kan hoose si toos ah ugala xariir WhatsApp-ka.'
+                : 'Codsigaaga waa la diiwaangeliyey. Fadlan link-ga WhatsApp-ka ee hoose riix — kan kala xariir kooxda FitPlan.'
+              : 'Codsigaaga waa loo gudbiyey kooxda FitPlan. Halkan ayay si toos ah kaaga soo jawaabi doonaan.'
+            : waUrl
+              ? 'Your request has been saved. Please tap the WhatsApp link below to contact the FitPlan team directly.'
+              : 'Your request has been sent to the FitPlan team. They will reply directly here.',
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -520,9 +533,52 @@ export function FitPlanLiveChatWidget({
               </div>
             )}
 
+            {/* Direct clickable WhatsApp card inside chat stream when human support is requested */}
+            {(handoffStatus === 'HUMAN_REQUESTED' || handoffStatus === 'HUMAN_HANDOFF') &&
+              whatsappHandoffUrl && (
+                <div className="mx-auto w-full rounded-2xl bg-[#EFFAF4] border border-[#16A36A] p-3.5 text-center space-y-2 shadow-[0_2px_10px_rgba(22,163,106,0.12)]">
+                  <div className="text-[11px] font-extrabold text-[#123D2B] leading-snug">
+                    {so
+                      ? 'Kooxda FitPlan toos ugala xariir WhatsApp-kan:'
+                      : 'Contact the FitPlan team directly on WhatsApp:'}
+                  </div>
+                  <a
+                    href={whatsappHandoffUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#16A36A] hover:bg-[#0E7B4F] text-white px-4 py-2.5 text-xs font-extrabold transition-colors shadow-[0_2px_8px_rgba(22,163,106,0.28)]"
+                  >
+                    <span>{so ? 'Kan Kala Xariir WhatsApp →' : 'Contact on WhatsApp →'}</span>
+                  </a>
+                </div>
+              )}
+
             {errorMsg && (
-              <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-[11px] font-semibold text-[#991B1B]">
-                {errorMsg}
+              <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2.5 text-[11px] font-semibold text-[#991B1B] space-y-2">
+                <div>{errorMsg}</div>
+                <div className="flex flex-wrap gap-2">
+                  {handoffStatus === 'AI_ACTIVE' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRequestHuman()}
+                      disabled={handoffBusy}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#123D2B] text-white px-2.5 py-1.5 text-[10px] font-extrabold hover:bg-[#0E7B4F] transition-colors disabled:opacity-60"
+                    >
+                      <UserCheck className="w-3 h-3" />
+                      <span>{so ? 'La hadal kooxda' : 'Talk to team'}</span>
+                    </button>
+                  )}
+                  {whatsappHandoffUrl && (
+                    <a
+                      href={whatsappHandoffUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#16A36A] text-white px-2.5 py-1.5 text-[10px] font-extrabold hover:bg-[#0E7B4F] transition-colors"
+                    >
+                      <span>{so ? 'Kan Kala Xariir WhatsApp →' : 'Open WhatsApp →'}</span>
+                    </a>
+                  )}
+                </div>
               </div>
             )}
 
@@ -556,21 +612,22 @@ export function FitPlanLiveChatWidget({
           )}
 
           {/* Direct WhatsApp Handoff Action */}
-          {whatsappHandoffUrl && (
-            <div className="shrink-0 px-3 py-2 bg-[#EFFAF4] border-t border-[#BDE8D2] flex items-center justify-between gap-2">
-              <span className="text-[10px] font-bold text-[#0E5E3C] leading-tight">
-                {so ? 'Toos u dir fariintaada:' : 'Send directly:'}
-              </span>
-              <a
-                href={whatsappHandoffUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#16A36A] hover:bg-[#0E7B4F] text-white px-3 py-1.5 text-[11px] font-extrabold transition-colors whitespace-nowrap shrink-0 shadow-[0_2px_8px_rgba(22,163,106,0.28)]"
-              >
-                <span>{so ? 'U Dir WhatsApp-ka FitPlan →' : 'Open FitPlan WhatsApp →'}</span>
-              </a>
-            </div>
-          )}
+          {(handoffStatus === 'HUMAN_REQUESTED' || handoffStatus === 'HUMAN_HANDOFF') &&
+            whatsappHandoffUrl && (
+              <div className="shrink-0 px-3 py-2 bg-[#EFFAF4] border-t border-[#BDE8D2] flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold text-[#0E5E3C] leading-tight">
+                  {so ? 'Kan kala xariir:' : 'Contact us here:'}
+                </span>
+                <a
+                  href={whatsappHandoffUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#16A36A] hover:bg-[#0E7B4F] text-white px-3 py-1.5 text-[11px] font-extrabold transition-colors whitespace-nowrap shrink-0 shadow-[0_2px_8px_rgba(22,163,106,0.28)]"
+                >
+                  <span>{so ? 'WhatsApp-ka FitPlan →' : 'FitPlan WhatsApp →'}</span>
+                </a>
+              </div>
+            )}
 
           {/* Composer */}
           <form
