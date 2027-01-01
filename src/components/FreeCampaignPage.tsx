@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Copy,
   Lock,
-  MessageCircle,
   RefreshCw,
   Search,
   Shuffle,
@@ -401,13 +400,13 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
 
             <div className="rounded-xl bg-[#F2F8F4] border border-[#CFE3D6] p-4 sm:p-5 space-y-2">
               <p className="text-sm sm:text-base font-semibold text-[#0D2B1F] leading-relaxed">
-                Waxaad xareysatay ololaha 30 maalmood ee FitPlan Free ah. Haddii aad ka mid noqoto 30-ka qof ee
-                guuleysta, fariin ayaan halkan WhatsApp-kaaga kugu soo direynaa.
+                Waxaad xareysatay ololaha 30 maalmood ee FitPlan Free ah. Annaga ayaa WhatsApp-kaaga kaala soo
+                xiriireynaa — haddii aad ka mid noqoto 30-ka qof ee guuleysta, fariin ayaan toos kuugu soo direynaa.
               </p>
               <div className="text-xs text-[#4A5E54] pt-1">
                 {ticket.whatsappAutoSent
-                  ? 'Fariinta waxaa si toos ah loogu diray WhatsApp-kaaga.'
-                  : 'Riix badhanka WhatsApp ee hoose si fariinta toos loogu furo WhatsApp-kaaga.'}
+                  ? 'Fariinta xaqiijinta waxaa si toos ah loogu diray WhatsApp-kaaga. Xafid lambarkaaga nasiibka.'
+                  : 'Xafid lambarkaaga nasiibka (# ' + ticket.luckyNumber + ') — annaga ayaa WhatsApp-kaaga kaala soo xiriireynaa.'}
               </div>
             </div>
 
@@ -431,24 +430,20 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
             </dl>
 
             <div className="flex flex-col sm:flex-row gap-3 pt-2">
-              {ticket.whatsappConfirmUrl && (
-                <a
-                  href={ticket.whatsappConfirmUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex-1 min-h-[48px] px-5 py-3 rounded-xl bg-[#16A36A] hover:bg-[#138A59] text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition whitespace-nowrap"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>U Dir Fariinta WhatsApp</span>
-                </a>
-              )}
               <button
                 type="button"
                 onClick={handleCopyTicketMessage}
+                className="flex-1 min-h-[48px] px-5 py-3 rounded-xl bg-[#0D2B1F] hover:bg-[#143D2C] text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition whitespace-nowrap"
+              >
+                {copiedMsg ? <Check className="w-4 h-4 text-[#22C583]" /> : <Copy className="w-4 h-4" />}
+                <span>{copiedMsg ? 'Waa la Koobiyey' : 'Koobiyee Kaarkaaga'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onBackToHome}
                 className="min-h-[48px] px-5 py-3 rounded-xl bg-white border border-[#C9D7CE] hover:border-[#0D2B1F] text-[#0D2B1F] font-semibold text-sm inline-flex items-center justify-center gap-2 transition whitespace-nowrap"
               >
-                {copiedMsg ? <Check className="w-4 h-4 text-[#16A36A]" /> : <Copy className="w-4 h-4" />}
-                <span>{copiedMsg ? 'Waa la Koobiyey' : 'Koobiyee Fariinta'}</span>
+                <span>Bogga FitPlan</span>
               </button>
             </div>
 
