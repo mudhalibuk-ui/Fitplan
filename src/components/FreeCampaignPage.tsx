@@ -32,16 +32,25 @@ interface CampaignTicket {
 const TICKET_STORAGE_KEY = 'fp_free30_campaign_ticket_v1';
 
 const SOMALI_REGIONS = [
-  'Banaadir (Muqdisho)',
-  'Somaliland (Hargeysa / Burco / Berbera)',
-  'Puntland (Garoowe / Boosaaso / Gaalkacyo)',
-  'Jubbaland (Kismaayo / Gedo)',
-  'Koonfur Galbeed (Baydhabo / Marka)',
-  'Galmudug (Dhuusamareeb / Cadaado)',
-  'Hirshabelle (Jowhar / Beledweyne)',
-  'SSC-Khaatumo (Laascaanood)',
-  'Qurbaha (Kenya / Ethiopia / Yurub / USA / UK)',
-  'Gobol Kale',
+  'Awdal',
+  'Bakool',
+  'Banaadir',
+  'Bari',
+  'Bay',
+  'Galguduud',
+  'Gedo',
+  'Hiiraan',
+  'Jubbada Dhexe',
+  'Jubbada Hoose',
+  'Mudug',
+  'Nugaal',
+  'Sanaag',
+  'Shabeellaha Dhexe',
+  'Shabeellaha Hoose',
+  'Sool',
+  'Togdheer',
+  'Woqooyi Galbeed',
+  'Qurbaha (Dibadda)',
 ];
 
 const GOAL_OPTIONS: Array<{ id: string; label: string; detail: string }> = [
@@ -180,7 +189,9 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
 
     const cleanName = fullName.trim();
     const cleanRegion =
-      regionSelect === 'Gobol Kale' ? customRegion.trim() : regionSelect.trim();
+      regionSelect === 'Qurbaha (Dibadda)' && customRegion.trim()
+        ? `Qurbaha — ${customRegion.trim()}`
+        : regionSelect.trim();
     const cleanPhone = whatsappPhone.trim();
 
     if (cleanName.length < 2) {
@@ -395,8 +406,8 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
               </p>
               <div className="text-xs text-[#4A5E54] pt-1">
                 {ticket.whatsappAutoSent
-                  ? 'Fariinta xaqiijinta waxaa si toos ah loogu diray WhatsApp-kaaga.'
-                  : 'Riix badhanka WhatsApp ee hoose si aad fariinta xaqiijinta iyo lambarkaaga ugu kaydsato WhatsApp-kaaga.'}
+                  ? 'Fariinta waxaa si toos ah loogu diray WhatsApp-kaaga.'
+                  : 'Riix badhanka WhatsApp ee hoose si fariinta toos loogu furo WhatsApp-kaaga.'}
               </div>
             </div>
 
@@ -428,7 +439,7 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
                   className="flex-1 min-h-[48px] px-5 py-3 rounded-xl bg-[#16A36A] hover:bg-[#138A59] text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition whitespace-nowrap"
                 >
                   <MessageCircle className="w-4 h-4" />
-                  <span>Xaqiiji &amp; Ku Kaydi WhatsApp</span>
+                  <span>U Dir Fariinta WhatsApp</span>
                 </a>
               )}
               <button
@@ -705,19 +716,18 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
                     </select>
                   </div>
 
-                  {regionSelect === 'Gobol Kale' && (
+                  {regionSelect === 'Qurbaha (Dibadda)' && (
                     <div>
                       <label htmlFor="cmpCustomRegion" className="block text-xs font-semibold text-[#2C3E35] mb-1.5">
-                        Qor Magaca Gobolka / Magaalada
+                        Dalka / Magaalada aad Joogto (Ikhtiyaari)
                       </label>
                       <input
                         id="cmpCustomRegion"
                         type="text"
-                        required
-                        maxLength={80}
+                        maxLength={60}
                         value={customRegion}
                         onChange={(e) => setCustomRegion(e.target.value)}
-                        placeholder="Qor magaalada ama gobolka..."
+                        placeholder="Tusaale: Nairobi, London, Minneapolis..."
                         className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#CEDBD3] focus:border-[#16A36A] bg-[#FAFCFB] text-sm text-[#14211B] outline-none"
                       />
                     </div>

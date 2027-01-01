@@ -571,6 +571,12 @@ export function AdminCampaignManager({ token, refreshSignal = 0 }: AdminCampaign
         ) : (
           <div className="divide-y divide-slate-800/80">
             {filteredEntries.map((item) => {
+              const registeredWaMsg =
+                `Salaam ${item.fullName}! Waxaad xareysatay ololaha 30 maalmood ee FitPlan Free ah.\n\n` +
+                `Lambarkaaga: #${item.luckyNumber}\n` +
+                `Gobolka: ${item.region}\n` +
+                `Yoolka: ${item.goalLabel}\n\n` +
+                `Haddii aad ka mid noqoto 30-ka qof ee guuleysta, fariin ayaan halkan kugu soo direynaa.`;
               const winnerWaMsg =
                 `Hambalyo ${item.fullName}! 🎉\n\n` +
                 `Lambarkaaga #${item.luckyNumber} wuxuu ka mid noqday 30-ka qof ee ku guuleystay ololaha 30 maalmood ee FitPlan Free ah!\n\n` +
@@ -580,6 +586,7 @@ export function AdminCampaignManager({ token, refreshSignal = 0 }: AdminCampaign
                 `Nasiib wanaag markan 30-ka qof ee Free-ga ah kuma soo bixin, laakiin waxaan kuu haynaa fursad gaar ah oo aad $5 keliya ku heli karto qorshahaaga 30-ka maalmood ee buuxa (Cunto + Jimicsi + La-socosho).\n\n` +
                 `Ma rabtaa inaan kuu furno maanta?`;
 
+              const registeredWaUrl = buildDirectWhatsAppUrl(item.whatsappDigits, registeredWaMsg);
               const waUrl = buildDirectWhatsAppUrl(
                 item.whatsappDigits,
                 item.isWinner ? winnerWaMsg : consolationWaMsg,
@@ -625,6 +632,17 @@ export function AdminCampaignManager({ token, refreshSignal = 0 }: AdminCampaign
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {!item.isWinner && registeredWaUrl && (
+                      <a
+                        href={registeredWaUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] text-xs font-extrabold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>WhatsApp: Fariinta Xareynta</span>
+                      </a>
+                    )}
                     {waUrl && (
                       <a
                         href={waUrl}

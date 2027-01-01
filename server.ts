@@ -9341,18 +9341,8 @@ Rules:
           }
         }
 
-        // Build safe 1-tap WhatsApp confirmation link (fallback & ticket verification)
-        const supportWaRaw = await getSetting('support_whatsapp_number', '');
-        const supportWaDigits = sanitizeWhatsappNumber(supportWaRaw);
-        const entrantVerifyMsg =
-          `Salaam FitPlan! Waxaan xareystay ololaha 30 maalmood ee FitPlan Free ah.\n` +
-          `Magaca: ${fullName}\n` +
-          `Gobolka: ${region}\n` +
-          `Yoolka: ${goalLabel}\n` +
-          `Lambarkayga Nasiibka: #${parsedNum}`;
-        const whatsappConfirmUrl = isWhatsappSupportConfigured(supportWaDigits)
-          ? `https://wa.me/${supportWaDigits}?text=${encodeURIComponent(entrantVerifyMsg)}`
-          : `https://wa.me/?text=${encodeURIComponent(confirmationMessageSo)}`;
+        // Direct WhatsApp message link pre-filled with the confirmation message for this registrant
+        const whatsappConfirmUrl = `https://wa.me/${whatsappDigits}?text=${encodeURIComponent(confirmationMessageSo)}`;
 
         const updatedTaken = await getFree30TakenNumbers();
 
