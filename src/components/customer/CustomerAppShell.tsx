@@ -29,6 +29,7 @@ import {
 import {
   adaptDailyWorkoutForCustomer,
   calculateConsumedMealFromPlanned,
+  computeActualSleepHoursFromSession,
   computeCustomerProgressSummary,
   computeDailyCheckinStreak,
   computeSleepDurationHours,
@@ -94,6 +95,9 @@ import { SmartWorkoutView } from './SmartWorkoutView';
 import { ProgressHistoryView } from './ProgressHistoryView';
 import { ProfileRemindersView } from './ProfileRemindersView';
 import { CustomerSpotlightTour } from './CustomerSpotlightTour';
+import type { CustomDrinkLogPayload } from './CustomDrinkBuilderCard';
+import type { ExtraFoodLogPayload } from './ExtraFoodLogCard';
+import type { WeeklyCheckinSubmitPayload } from './WeeklyCheckInAutoAdjustCard';
 import {
   buildDemoBook,
   buildDemoCatalogState,
@@ -460,7 +464,17 @@ export function CustomerAppShell({
 
   const bookPlanActive = useMemo(() => hasBookPlanSnapshot(effectiveBook), [effectiveBook]);
 
-  const targets = useMemo(() => deriveNutritionTargetsFromBook(effectiveBook), [effectiveBook]);
+  const targets = useMemo(() => {
+    const base = deriveNutritionTargetsFromBook(effectiveBook);
+    const adj = Number(customerPrefs.calorieAdjustmentKcal) || 0;
+    if (!adj) return base;
+    const minSafeKcal = effectiveBook?.profile?.gender === 'dumar' ? 1300 : 1500;
+    const adjustedCalories = Math.max(minSafeKcal, Math.round((base.targetCalories + adj) / 10) * 10);
+    return {
+      ...base,
+      targetCalories: adjustedCalories,
+    };
+  }, [effectiveBook, customerPrefs.calorieAdjustmentKcal]);
   const todayDayNum = useMemo(
     () => getTodayDayIndex(effectiveBook?.profile?.startDate, targets.totalDays),
     [effectiveBook?.profile?.startDate, targets.totalDays],
@@ -754,15 +768,24 @@ export function CustomerAppShell({
 
   // Online / Offline listeners + auto-sync without overwriting newer data
   const runServerSync = useCallback(
-    async (trackersMap: Record<string, ExtendedDayTrackerEntry>) => {
+    async (
+      trackersMap: Record<string, ExtendedDayTrackerEntry>,
+      whatsappOptInOverride?: boolean,
+    ) => {
       if (isDemoMode || !book?.passInfo?.passCode) return;
       setIsSyncing(true);
-      const res = await syncTrackersWithServer(book, trackersMap);
+      const optIn =
+        typeof whatsappOptInOverride === 'boolean'
+          ? whatsappOptInOverride
+          : Boolean(customerPrefs.whatsappDailyReportOptIn);
+      const res = await syncTrackersWithServer(book, trackersMap, {
+        whatsappDailyReportOptIn: optIn,
+      });
       setAllTrackers(res.merged);
       setHasPendingSync(res.hasPending);
       setIsSyncing(false);
     },
-    [book, isDemoMode],
+    [book, isDemoMode, customerPrefs.whatsappDailyReportOptIn],
   );
 
   useEffect(() => {
@@ -1085,11 +1108,9 @@ export function CustomerAppShell({
         return;
       }
 
-      // Bedtime prompt ("Ma seexanaysaa?") -> starts active sleep session & schedules morning wake alarm
+      // Bedtime prompt ("Ma seexanaysaa?") -> starts active sleep session at the EXACT moment user taps Yes
       if (cat === 'sleep') {
-        const bedHhmm =
-          payload.notif?.sleepBedtimeHhmm ||
-          getCurrentHhmmInTimezone(reminders.timezone);
+        const bedHhmm = getCurrentHhmmInTimezone(reminders.timezone);
         const targetHrs =
           payload.notif?.sleepTargetHours ||
           Number(reminders.sleep?.targetHours) ||
@@ -1098,23 +1119,20 @@ export function CustomerAppShell({
         return;
       }
 
-      // Wake-up alarm ("Ma soo kacday?") -> records full target sleep hours immediately
+      // Wake-up alarm ("Ma soo kacday?") -> computes REAL elapsed hours from bedtime to right now (never auto-8/7/6h)
       if (cat === 'sleep_wake') {
         const bedHhmm =
-          payload.notif?.sleepBedtimeHhmm ||
           activeSleepSession?.bedtimeHhmm ||
+          payload.notif?.sleepBedtimeHhmm ||
           reminders.sleep?.bedtime ||
           '22:00';
-        const targetHrs =
-          payload.notif?.sleepTargetHours ||
-          activeSleepSession?.targetHours ||
-          Number(reminders.sleep?.targetHours) ||
-          8;
-        const wakeHhmm =
-          activeSleepSession?.wakeTimeHhmm ||
-          reminders.sleep?.wakeTime ||
-          computeWakeTimeHhmm(bedHhmm, targetHrs);
-        handleCompleteSleepWake(wakeHhmm, targetHrs, bedHhmm);
+        const nowHhmm = getCurrentHhmmInTimezone(reminders.timezone);
+        const actualHours = computeActualSleepHoursFromSession(
+          activeSleepSession,
+          bedHhmm,
+          nowHhmm,
+        );
+        handleCompleteSleepWake(nowHhmm, actualHours, bedHhmm);
         return;
       }
 
@@ -1492,9 +1510,17 @@ export function CustomerAppShell({
       return;
     }
     const key = String(todayDayNum);
+    const updatedEntry = updater(allTrackers[key] || {});
+    const stampedEntry: ExtendedDayTrackerEntry = {
+      ...updatedEntry,
+      dateIso: todayDateIso,
+      dailyCheckin: updatedEntry.dailyCheckin
+        ? { ...updatedEntry.dailyCheckin, dateIso: todayDateIso }
+        : updatedEntry.dailyCheckin,
+    };
     const nextMap = {
       ...allTrackers,
-      [key]: updater(allTrackers[key] || {}),
+      [key]: stampedEntry,
     };
     setAllTrackers(nextMap);
     saveAllTrackers(nextMap);
@@ -1820,6 +1846,232 @@ export function CustomerAppShell({
     }));
   };
 
+  const handleLogCustomDrink = (payload: CustomDrinkLogPayload) => {
+    if (requireSubscriptionInDemo('Sameyso Cabitaan & Diiwaangelin', 'Custom Drink Builder')) {
+      return;
+    }
+    const loggedDrinksToday = Number(todayTracker.customDrinksCount) || 0;
+    if (loggedDrinksToday >= 1) {
+      showReminderFeedback(
+        lang === 'so'
+          ? 'Xadka maanta (1/1 cabitaan sameys ah) waa buuxsamay — inta hartay cab biyo ama shaah aan sonkor lahayn.'
+          : 'Daily homemade drink cap (1/1) reached — stick to water or unsweetened tea for the rest of today.',
+      );
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const slotBoolKey = payload.slot === 'snack' ? 'snacks' : payload.slot;
+    handleUpdateTodayTracker((prev) => {
+      const existingSlot = prev.consumedMeals?.[payload.slot];
+      const baseKcal = Number(existingSlot?.consumedKcal) || 0;
+      const baseProt = Number(existingSlot?.consumedProteinG) || 0;
+      const baseCarb = Number(existingSlot?.consumedCarbsG) || 0;
+      const baseFat = Number(existingSlot?.consumedFatG) || 0;
+      const baseGrams = Number(existingSlot?.consumedGrams) || 0;
+      const nextNote = [prev.dailyCheckin?.note, `${payload.nameSo} (${payload.kcal} kcal)`]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 220);
+      return {
+        ...prev,
+        dateIso: todayDateIso,
+        [slotBoolKey]: true,
+        customDrinksCount: (Number(prev.customDrinksCount) || 0) + 1,
+        consumedMeals: {
+          ...(prev.consumedMeals || {}),
+          [payload.slot]: {
+            slot: payload.slot,
+            plannedFoodId: existingSlot?.plannedFoodId || `custom_drink_${Date.now()}`,
+            plannedFoodTitle: existingSlot?.plannedFoodTitle
+              ? `${existingSlot.plannedFoodTitle} + ${payload.nameSo}`
+              : payload.nameSo,
+            plannedGrams: baseGrams + payload.totalGrams,
+            plannedKcal: Math.round(baseKcal + payload.kcal),
+            consumedGrams: baseGrams + payload.totalGrams,
+            consumedKcal: Math.round(baseKcal + payload.kcal),
+            consumedProteinG: Math.round((baseProt + payload.proteinG) * 10) / 10,
+            consumedCarbsG: Math.round((baseCarb + payload.carbsG) * 10) / 10,
+            consumedFatG: Math.round((baseFat + payload.fatG) * 10) / 10,
+            status: 'completed' as const,
+            updatedAt: nowIso,
+          },
+        },
+        dailyCheckin: {
+          dateIso: todayDateIso,
+          mealsChecked: true,
+          waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
+          waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
+          workoutStatus:
+            prev.dailyCheckin?.workoutStatus || (prev.workout ? 'completed' : 'pending'),
+          energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+          fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+          sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+          recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+          sleepHours: prev.dailyCheckin?.sleepHours ?? (prev.sleepHours || null),
+          sleepQuality: prev.dailyCheckin?.sleepQuality ?? null,
+          weightKg: prev.dailyCheckin?.weightKg ?? null,
+          note: nextNote,
+          updatedAt: nowIso,
+        },
+        updatedAt: nowIso,
+        pendingSync: true,
+      };
+    });
+    const slotTitlesSo: Record<CustomDrinkLogPayload['slot'], string> = {
+      breakfast: 'Quraacda',
+      lunch: 'Qadada',
+      dinner: 'Cashada',
+      snack: 'Snack-ga',
+    };
+    const slotTitlesEn: Record<CustomDrinkLogPayload['slot'], string> = {
+      breakfast: 'Breakfast',
+      lunch: 'Lunch',
+      dinner: 'Dinner',
+      snack: 'Snack',
+    };
+    showReminderFeedback(
+      lang === 'so'
+        ? `Cabitaankaaga (${payload.kcal} kcal · ${payload.proteinG}g borotiin) waxaa lagu daray ${slotTitlesSo[payload.slot]} (1/1 maanta)!`
+        : `Custom drink (${payload.kcal} kcal · ${payload.proteinG}g protein) logged to ${slotTitlesEn[payload.slot]} (1/1 today)!`,
+    );
+  };
+
+  const handleLogExtraFood = (payload: ExtraFoodLogPayload) => {
+    if (requireSubscriptionInDemo('Wax Ka Baxsan Jadwalka', 'Off-Plan Food Logging')) {
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    handleUpdateTodayTracker((prev) => {
+      const existingSnack = prev.consumedMeals?.snack;
+      const baseKcal = Number(existingSnack?.consumedKcal) || 0;
+      const baseProt = Number(existingSnack?.consumedProteinG) || 0;
+      const baseCarb = Number(existingSnack?.consumedCarbsG) || 0;
+      const baseFat = Number(existingSnack?.consumedFatG) || 0;
+      const baseGrams = Number(existingSnack?.consumedGrams) || 0;
+      const nextNote = [prev.dailyCheckin?.note, `[OFF-PLAN] ${payload.nameSo} (+${payload.kcal} kcal)`]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 220);
+      return {
+        ...prev,
+        dateIso: todayDateIso,
+        snacks: true,
+        offPlanCount: (Number(prev.offPlanCount) || 0) + 1,
+        offPlanKcal: (Number(prev.offPlanKcal) || 0) + Math.round(payload.kcal),
+        consumedMeals: {
+          ...(prev.consumedMeals || {}),
+          snack: {
+            slot: 'snack',
+            plannedFoodId: existingSnack?.plannedFoodId || `extra_food_${Date.now()}`,
+            plannedFoodTitle: existingSnack?.plannedFoodTitle
+              ? `${existingSnack.plannedFoodTitle} + ${payload.nameSo}`
+              : `Off-Plan: ${payload.nameSo}`,
+            plannedGrams: baseGrams + 100,
+            plannedKcal: Math.round(baseKcal + payload.kcal),
+            consumedGrams: baseGrams + 100,
+            consumedKcal: Math.round(baseKcal + payload.kcal),
+            consumedProteinG: Math.round((baseProt + payload.proteinG) * 10) / 10,
+            consumedCarbsG: Math.round((baseCarb + payload.carbsG) * 10) / 10,
+            consumedFatG: Math.round((baseFat + payload.fatG) * 10) / 10,
+            status: 'completed' as const,
+            updatedAt: nowIso,
+          },
+        },
+        dailyCheckin: {
+          dateIso: todayDateIso,
+          mealsChecked: true,
+          waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
+          waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
+          workoutStatus:
+            prev.dailyCheckin?.workoutStatus || (prev.workout ? 'completed' : 'pending'),
+          energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+          fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+          sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+          recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+          sleepHours: prev.dailyCheckin?.sleepHours ?? (prev.sleepHours || null),
+          sleepQuality: prev.dailyCheckin?.sleepQuality ?? null,
+          weightKg: prev.dailyCheckin?.weightKg ?? null,
+          note: nextNote,
+          updatedAt: nowIso,
+        },
+        updatedAt: nowIso,
+        pendingSync: true,
+      };
+    });
+    showReminderFeedback(
+      lang === 'so'
+        ? `Digniin: "${payload.nameSo}" (+${payload.kcal} kcal) waxaa loo qoray Wax Ka Baxsan Jadwalka.`
+        : `Off-plan slip logged: "${payload.nameSo}" (+${payload.kcal} kcal).`,
+    );
+  };
+
+  const handleSaveWeeklyCheckin = (payload: WeeklyCheckinSubmitPayload) => {
+    if (requireSubscriptionInDemo('Qiimeynta Todobaadlaha ah', 'Weekly Check-In')) {
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    handleUpdateTodayTracker((prev) => ({
+      ...prev,
+      dateIso: todayDateIso,
+      ...(payload.waistCm !== null ? { waistCm: payload.waistCm } : {}),
+      ...(payload.stepsCount !== null ? { stepsCount: payload.stepsCount } : {}),
+      dailyCheckin: {
+        dateIso: todayDateIso,
+        mealsChecked: prev.dailyCheckin?.mealsChecked ?? Boolean(prev.breakfast || prev.lunch || prev.dinner),
+        waterGlasses: prev.dailyCheckin?.waterGlasses ?? (prev.waterGlasses || 0),
+        waterLogged: prev.dailyCheckin?.waterLogged ?? ((prev.waterGlasses || 0) > 0),
+        workoutStatus: prev.dailyCheckin?.workoutStatus || (prev.workout ? 'completed' : 'pending'),
+        energyLevel: prev.dailyCheckin?.energyLevel ?? null,
+        fatigueLevel: prev.dailyCheckin?.fatigueLevel ?? null,
+        sorenessLevel: prev.dailyCheckin?.sorenessLevel ?? null,
+        recoveryStatus: prev.dailyCheckin?.recoveryStatus ?? null,
+        sleepHours: prev.dailyCheckin?.sleepHours ?? (prev.sleepHours || null),
+        sleepQuality: prev.dailyCheckin?.sleepQuality ?? null,
+        weightKg: payload.weightKg,
+        note: prev.dailyCheckin?.note || '',
+        updatedAt: nowIso,
+      },
+      updatedAt: nowIso,
+      pendingSync: true,
+    }));
+    const updatedPrefs = saveCustomerPrefs({ lastWeeklyWeightDateIso: todayDateIso });
+    setCustomerPrefs(updatedPrefs);
+    showReminderFeedback(
+      lang === 'so'
+        ? `Cabbirka todobaadka waa la kaydiyey (${payload.weightKg} kg${payload.waistCm ? ` · ${payload.waistCm} cm` : ''})!`
+        : `Weekly check-in saved (${payload.weightKg} kg${payload.waistCm ? ` · ${payload.waistCm} cm` : ''})!`,
+    );
+  };
+
+  const handleApplyCalorieAdjustment = (deltaKcal: number) => {
+    if (requireSubscriptionInDemo('Dib-u-Hagaajinta Kalooriga', 'Calorie Auto-Adjust')) {
+      return;
+    }
+    const nextAdj = deltaKcal === 0 ? 0 : Math.max(-450, Math.min(450, (Number(customerPrefs.calorieAdjustmentKcal) || 0) + deltaKcal));
+    const updated = saveCustomerPrefs({
+      calorieAdjustmentKcal: nextAdj,
+      lastAutoAdjustDateIso: todayDateIso,
+    });
+    setCustomerPrefs(updated);
+    const nowIso = new Date().toISOString();
+    handleUpdateTodayTracker((prev) => ({
+      ...prev,
+      dateIso: todayDateIso,
+      calorieAdjustmentKcal: nextAdj,
+      updatedAt: nowIso,
+      pendingSync: true,
+    }));
+    showReminderFeedback(
+      lang === 'so'
+        ? nextAdj === 0
+          ? 'Kalooriga maalinlaha ah waxaa lagu celiyey yoolkii bilowga.'
+          : `Auto-Adjust waa la dhaqan-geliyey (${nextAdj > 0 ? '+' : ''}${nextAdj} kcal/maalin)!`
+        : nextAdj === 0
+          ? 'Daily calorie target restored to baseline.'
+          : `Calorie Auto-Adjust applied (${nextAdj > 0 ? '+' : ''}${nextAdj} kcal/day)!`,
+    );
+  };
+
   const handleChangeFrequency = (freq: EatingFrequency) => {
     if (requireSubscriptionInDemo('Beddelidda Tirada Cuntooyinka', 'Changing Meal Frequency')) {
       return;
@@ -1884,6 +2136,26 @@ export function CustomerAppShell({
   const handleToggleWeeklyWeightReminder = (enabled: boolean) => {
     const updated = saveCustomerPrefs({ weeklyWeightReminderEnabled: enabled });
     setCustomerPrefs(updated);
+  };
+
+  const handleToggleWhatsappDailyReport = (enabled: boolean) => {
+    if (requireSubscriptionInDemo('Warbixinta Maalinlaha ee WhatsApp', 'WhatsApp Daily Report')) {
+      return;
+    }
+    const updated = saveCustomerPrefs({ whatsappDailyReportOptIn: enabled });
+    setCustomerPrefs(updated);
+    if (isOnline && book?.passInfo?.passCode) {
+      void runServerSync(allTrackers, enabled);
+    }
+    showReminderFeedback(
+      enabled
+        ? lang === 'so'
+          ? 'Waad ogolaatay warbixinta maalinlaha ee WhatsApp (target-kaaga maanta).'
+          : 'Opted in to daily WhatsApp target reports.'
+        : lang === 'so'
+          ? 'Warbixinta maalinlaha ee WhatsApp waa la demiyey.'
+          : 'Daily WhatsApp target reports turned off.',
+    );
   };
 
   const handleSaveWeeklyWeight = (weightKg: number) => {
@@ -2567,6 +2839,8 @@ export function CustomerAppShell({
                   },
                 }))
               }
+              onLogCustomDrink={handleLogCustomDrink}
+              onLogExtraFood={handleLogExtraFood}
             />
           )}
 
@@ -2660,6 +2934,10 @@ export function CustomerAppShell({
               todayDayNum={todayDayNum}
               userGoal={String(effectiveBook?.profile?.goal || '')}
               customerName={customerDisplayName}
+              targetDailyCalories={targets.targetCalories}
+              appliedCalorieAdjustmentKcal={Number(customerPrefs.calorieAdjustmentKcal) || 0}
+              onSaveWeeklyCheckin={handleSaveWeeklyCheckin}
+              onApplyCalorieAdjustment={handleApplyCalorieAdjustment}
             />
           )}
 
@@ -2711,6 +2989,8 @@ export function CustomerAppShell({
               googleSleepEmail={googleSleepEmail}
               focusSectionId={focusSectionId}
               onStartAppTour={handleStartSpotlightTour}
+              whatsappDailyReportOptIn={Boolean(customerPrefs.whatsappDailyReportOptIn)}
+              onToggleWhatsappDailyReport={handleToggleWhatsappDailyReport}
             />
           )}
             </>

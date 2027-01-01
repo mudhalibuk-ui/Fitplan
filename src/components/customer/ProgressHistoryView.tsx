@@ -26,6 +26,10 @@ import { ProgressBar, ProgressRing, WellnessCard } from './ui';
 import { SectionHeroBanner } from './SectionHeroBanner';
 import { ProgressCelebrationCard } from './ProgressCelebrationCard';
 import { WeeklyProgressSection } from './WeeklyProgressSection';
+import {
+  WeeklyCheckInAutoAdjustCard,
+  type WeeklyCheckinSubmitPayload,
+} from './WeeklyCheckInAutoAdjustCard';
 
 interface ProgressHistoryViewProps {
   lang: AppLanguage;
@@ -41,6 +45,10 @@ interface ProgressHistoryViewProps {
   todayDayNum?: number;
   userGoal?: string;
   customerName?: string;
+  targetDailyCalories?: number;
+  appliedCalorieAdjustmentKcal?: number;
+  onSaveWeeklyCheckin?: (payload: WeeklyCheckinSubmitPayload) => void;
+  onApplyCalorieAdjustment?: (deltaKcal: number) => void;
 }
 
 interface WeekComparisonStats {
@@ -122,6 +130,10 @@ export function ProgressHistoryView({
   todayDayNum,
   userGoal,
   customerName,
+  targetDailyCalories = 2000,
+  appliedCalorieAdjustmentKcal = 0,
+  onSaveWeeklyCheckin,
+  onApplyCalorieAdjustment,
 }: ProgressHistoryViewProps) {
   const so = lang === 'so';
   const [selectedDayNum, setSelectedDayNum] = useState<number | null>(
@@ -305,6 +317,21 @@ export function ProgressHistoryView({
         weeklyProgress={weeklyProgress}
         userGoal={userGoal}
       />
+
+      {/* Pillar 5 (Customer): Weekly Check-In (Weight + Waist + Steps) & Scientific Auto-Adjust */}
+      {onSaveWeeklyCheckin && onApplyCalorieAdjustment && (
+        <WeeklyCheckInAutoAdjustCard
+          lang={lang}
+          userGoal={userGoal}
+          targetDailyCalories={targetDailyCalories}
+          appliedCalorieAdjustmentKcal={appliedCalorieAdjustmentKcal}
+          allTrackers={allTrackers || {}}
+          todayDayNum={todayDayNum || 1}
+          currentWeightKg={progress.currentWeightKg}
+          onSaveWeeklyCheckin={onSaveWeeklyCheckin}
+          onApplyCalorieAdjustment={onApplyCalorieAdjustment}
+        />
+      )}
 
       {/* Weight Overview & Smooth Trend Chart */}
       <WellnessCard className="space-y-5">

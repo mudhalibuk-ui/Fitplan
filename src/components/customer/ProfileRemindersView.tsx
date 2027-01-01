@@ -10,6 +10,7 @@ import {
   Globe,
   HelpCircle,
   Home,
+  MessageCircle,
   Minus,
   Moon,
   Plus,
@@ -76,6 +77,8 @@ interface ProfileRemindersViewProps {
   googleSleepEmail?: string;
   focusSectionId?: string;
   onStartAppTour?: () => void;
+  whatsappDailyReportOptIn?: boolean;
+  onToggleWhatsappDailyReport?: (enabled: boolean) => void;
 }
 
 export function ProfileRemindersView({
@@ -111,6 +114,8 @@ export function ProfileRemindersView({
   googleSleepEmail = '',
   focusSectionId,
   onStartAppTour,
+  whatsappDailyReportOptIn = false,
+  onToggleWhatsappDailyReport,
 }: ProfileRemindersViewProps) {
   const so = lang === 'so';
   const [subTab, setSubTab] = useState<'profile' | 'settings'>(initialSection);
@@ -920,6 +925,52 @@ export function ProfileRemindersView({
                 />
               </label>
             </div>
+
+            {/* 5. Optional WhatsApp Daily Target Report Opt-In */}
+            {onToggleWhatsappDailyReport && (
+              <div className="pt-2 border-t border-[#EDF2EE] dark:border-[#20362D]">
+                <label className="flex items-start justify-between gap-3 cursor-pointer min-h-[44px]">
+                  <div className="flex items-start gap-2.5">
+                    <MessageCircle className="w-4 h-4 text-[#16A36A] shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-xs font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">
+                        {so
+                          ? 'Warbixinta Maalinlaha ah ee WhatsApp (Ikhtiyaari)'
+                          : 'Daily WhatsApp Target Report (Optional)'}
+                      </div>
+                      <div className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6] leading-relaxed">
+                        {so
+                          ? 'Haddii aad daarato, kooxda FitPlan waxay kuu soo diri kartaa warbixinta target-kaaga maanta (waxa aad buuxisay, waxa kaa dhiman & hurdada) — mar kasta waad demin kartaa.'
+                          : 'When enabled, FitPlan can send your daily target summary on WhatsApp (what you completed, missed, and remaining) — opt out anytime.'}
+                      </div>
+                      <div className="mt-1.5 text-[11px] font-bold">
+                        <span
+                          className={
+                            whatsappDailyReportOptIn
+                              ? 'text-[#16A36A] dark:text-[#34D399]'
+                              : 'text-[#5C6B63] dark:text-[#98B2A6]'
+                          }
+                        >
+                          {whatsappDailyReportOptIn
+                            ? so
+                              ? 'Daaran · Waxaad ogolaatay warbixinta maalinlaha ee WhatsApp'
+                              : 'Enabled · Daily WhatsApp report opted in'
+                            : so
+                              ? 'Damsan · Kaliya waxaa loo diraa ciddii rabta'
+                              : 'Off · Only sent if you opt in'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={whatsappDailyReportOptIn}
+                    onChange={(e) => onToggleWhatsappDailyReport(e.target.checked)}
+                    className="w-5 h-5 accent-[#16A36A] shrink-0 mt-0.5"
+                  />
+                </label>
+              </div>
+            )}
           </WellnessCard>
 
           {/* 5. Reminders & Bell (Xusuusinta & Gambaleelka) */}

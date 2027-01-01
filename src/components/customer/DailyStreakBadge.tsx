@@ -103,35 +103,45 @@ export function DailyStreakBadge({ lang, streak, onNavigate }: DailyStreakBadgeP
         </div>
       </button>
 
-      {/* Hairline-separated 7-day consecutive workout + meal rhythm strip */}
+      {/* Hairline-separated current week (Mon -> Sun) consecutive workout + meal rhythm strip */}
       <div className="px-4 py-2.5 border-t border-[#E4EAE6]/80 dark:border-[#243B31]/80 bg-[#FAFBF9] dark:bg-[#0D1A14]">
         <div className="grid grid-cols-7 gap-1.5">
           {streak.last7Days.map((day) => {
-            const partial = !day.qualified && (day.workoutDone || day.mealLogged);
-            const stateDesc = day.qualified
+            const partial = !day.isFuture && !day.qualified && (day.workoutDone || day.mealLogged);
+            const stateDesc = day.isFuture
               ? so
-                ? 'Jimicsi iyo cunto waa la dhammeeyey'
-                : 'Workout and meals logged'
-              : partial
+                ? 'Maalin soo socota'
+                : 'Upcoming day'
+              : day.qualified
                 ? so
-                  ? 'Qayb baa la diiwaangeliyey'
-                  : 'Partially logged'
-                : so
-                  ? 'Weli lama diiwaangelin'
-                  : 'Not logged';
+                  ? 'Jimicsi iyo cunto waa la dhammeeyey'
+                  : 'Workout and meals logged'
+                : partial
+                  ? so
+                    ? 'Qayb baa la diiwaangeliyey'
+                    : 'Partially logged'
+                  : so
+                    ? 'Weli lama diiwaangelin'
+                    : 'Not logged';
 
             return (
               <div
                 key={day.dateIso}
                 title={`${day.dateIso} — ${stateDesc}`}
                 aria-label={`${so ? day.dayShortSo : day.dayShortEn}: ${stateDesc}`}
-                className="flex flex-col items-center gap-1"
+                className={`flex flex-col items-center gap-1 rounded-lg py-1 ${
+                  day.isToday
+                    ? 'bg-[#EFFAF4] dark:bg-[#143025] ring-1 ring-[#16A36A]/45'
+                    : ''
+                }`}
               >
                 <span
                   className={`text-[10px] leading-none tabular-nums ${
                     day.isToday
                       ? 'font-extrabold text-[#123D2B] dark:text-[#E8B86D]'
-                      : 'font-semibold text-[#6B7E74] dark:text-[#8CA89C]'
+                      : day.isFuture
+                        ? 'font-medium text-[#9BA9A1] dark:text-[#556E63]'
+                        : 'font-semibold text-[#6B7E74] dark:text-[#8CA89C]'
                   }`}
                 >
                   {so ? day.dayShortSo : day.dayShortEn}
@@ -144,8 +154,10 @@ export function DailyStreakBadge({ lang, streak, onNavigate }: DailyStreakBadgeP
                       : partial
                         ? 'bg-[#FDF6E7] dark:bg-[#2B2212] border border-[#E8B86D] text-[#B45309] dark:text-[#E8B86D]'
                         : day.isToday
-                          ? 'bg-white dark:bg-[#15261E] border border-dashed border-[#16A36A]/65 text-transparent'
-                          : 'bg-[#EEF2EF] dark:bg-[#16261F] text-transparent'
+                          ? 'bg-white dark:bg-[#15261E] border border-dashed border-[#16A36A]/75 text-transparent'
+                          : day.isFuture
+                            ? 'bg-transparent border border-[#E4EAE6] dark:border-[#1E332A] text-transparent opacity-60'
+                            : 'bg-[#EEF2EF] dark:bg-[#16261F] text-transparent'
                   }`}
                 >
                   {day.qualified ? (

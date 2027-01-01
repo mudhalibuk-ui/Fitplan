@@ -858,57 +858,65 @@ export function DashboardView({
           )}
         </WellnessCard>
 
-        {/* D. Today's Static Prescribed Workout Card */}
-        <WellnessCard className="p-0 overflow-hidden flex flex-col">
-          <div className="relative h-44 w-full overflow-hidden bg-[#123D2B]">
+        {/* D. Today's Prescribed Workout — Modern Athletic Showcase Card */}
+        <article className="rounded-3xl bg-gradient-to-br from-[#071A12] via-[#0D2B1F] to-[#123D2B] border border-[#1E4A37] shadow-[0_14px_34px_-16px_rgba(7,26,18,0.65)] overflow-hidden flex flex-col text-white">
+          {/* Seamless Full-Bleed Visual Stage */}
+          <div className="relative h-48 w-full overflow-hidden bg-[#071A12]">
             <img
               src={workoutPreviewImg}
               alt={so ? workoutTitleSo || 'Jimicsiga Maanta' : workoutTitleEn || 'Today’s Workout'}
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
-              className="w-full h-full object-cover object-center"
+              className="w-full h-full object-cover object-center opacity-90"
             />
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-t from-[#123D2B]/90 via-[#123D2B]/40 to-transparent"
+              className="absolute inset-0 bg-gradient-to-t from-[#071A12] via-[#071A12]/45 to-[#071A12]/25"
             />
+
+            {/* Top Clean Metadata Row */}
             <div className="absolute top-3.5 left-4 right-4 flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#F5E1B9] bg-[#123D2B]/80 border border-[#E8B86D]/40 px-2.5 py-1 rounded-lg backdrop-blur-xs">
-                <Lock className="w-3 h-3 text-[#E8B86D]" />
-                <span>{so ? 'Jadwal Go’an (FitPlan)' : 'Fixed Schedule'}</span>
-              </span>
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#E8B86D] tracking-wide">
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>{so ? 'Jadwal Go’an · FitPlan' : 'Prescribed · FitPlan'}</span>
+              </div>
               <span
-                className={`text-[11px] font-bold px-2.5 py-1 rounded-lg ${
+                className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold px-2.5 py-1 rounded-lg backdrop-blur-md ${
                   workoutCompleted
                     ? 'bg-[#16A36A] text-white'
                     : workoutSkipped
                       ? 'bg-[#D97706] text-white'
-                      : 'bg-white/90 text-[#123D2B]'
+                      : 'bg-white/15 border border-white/20 text-white'
                 }`}
               >
-                {workoutCompleted
-                  ? so
-                    ? 'La dhammeeyey'
-                    : 'Completed'
-                  : workoutSkipped
+                {workoutCompleted && <CheckCircle2 className="w-3.5 h-3.5" />}
+                <span>
+                  {workoutCompleted
                     ? so
-                      ? 'La dhaafay'
-                      : 'Skipped'
-                    : workoutRest
+                      ? 'La dhammeeyey'
+                      : 'Completed'
+                    : workoutSkipped
                       ? so
-                        ? 'Nasasho'
-                        : 'Recovery'
-                      : so
-                        ? 'Diyaar'
-                        : 'Scheduled'}
+                        ? 'La dhaafay'
+                        : 'Skipped'
+                      : workoutRest
+                        ? so
+                          ? 'Nasasho'
+                          : 'Recovery'
+                        : so
+                          ? 'Diyaar Maanta'
+                          : 'Ready Today'}
+                </span>
               </span>
             </div>
-            <div className="absolute bottom-3.5 left-4 right-4 text-white">
-              <div className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-[#E8B86D]">
-                {so ? 'JIMICSIGA MAANTA' : 'TODAY’S WORKOUT'}
+
+            {/* Bottom Anchored Workout Headline */}
+            <div className="absolute bottom-3 left-4 right-4">
+              <div className="text-[11px] font-bold text-[#34D399]">
+                {so ? 'Jimicsiga Maanta' : 'Today’s Workout'}
               </div>
-              <h3 className="text-lg font-extrabold leading-tight mt-0.5">
+              <h3 className="text-lg sm:text-xl font-extrabold leading-tight tracking-tight text-white text-balance mt-0.5">
                 {so
                   ? workoutTitleSo || adaptedWorkout.intensityLabelSo
                   : workoutTitleEn || adaptedWorkout.intensityLabelEn}
@@ -916,19 +924,46 @@ export function DashboardView({
             </div>
           </div>
 
-          <div className="p-5 flex-1 flex flex-col justify-between gap-4">
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono-tabular text-[#5C6B63] dark:text-[#98B2A6]">
-                <span className="inline-flex items-center gap-1.5 font-bold text-[#123D2B] dark:text-[#ECF4EF]">
-                  <Clock className="w-3.5 h-3.5 text-[#16A36A]" />
-                  {adaptedWorkout.adjustedDurationMin} {so ? 'daqiiqo' : 'min'}
-                </span>
-                <span className="inline-flex items-center gap-1.5 font-bold text-[#123D2B] dark:text-[#ECF4EF]">
-                  <Dumbbell className="w-3.5 h-3.5 text-[#16A36A]" />
-                  {adaptedWorkout.exercises.length} {so ? 'jimicsi' : 'exercises'}
-                </span>
+          {/* Sleek Athletic Body & Hairline-Divided Metrics */}
+          <div className="p-4 sm:p-5 pt-3 flex-1 flex flex-col justify-between gap-4">
+            <div className="space-y-3.5">
+              {/* Hairline-divided 3-metric athletic bar */}
+              <div className="grid grid-cols-3 divide-x divide-white/12 border-y border-white/12 py-2.5 font-mono-tabular">
+                <div className="pr-2">
+                  <div className="text-[10px] text-[#9BC0AE]">{so ? 'Muddada' : 'Duration'}</div>
+                  <div className="text-sm font-extrabold text-white mt-0.5 flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                    <span>
+                      {adaptedWorkout.adjustedDurationMin} {so ? 'daq' : 'min'}
+                    </span>
+                  </div>
+                </div>
+                <div className="px-3">
+                  <div className="text-[10px] text-[#9BC0AE]">{so ? 'Jimicsi' : 'Exercises'}</div>
+                  <div className="text-sm font-extrabold text-white mt-0.5 flex items-center gap-1">
+                    <Dumbbell className="w-3.5 h-3.5 text-[#E8B86D] shrink-0" />
+                    <span>{adaptedWorkout.exercises.length}</span>
+                  </div>
+                </div>
+                <div className="pl-3">
+                  <div className="text-[10px] text-[#9BC0AE]">{so ? 'Xaaladda' : 'Intensity'}</div>
+                  <div className="text-xs font-extrabold text-[#E8B86D] mt-1 truncate">
+                    {workoutCompleted
+                      ? so
+                        ? '100% Guul'
+                        : '100% Done'
+                      : workoutRest
+                        ? so
+                          ? 'Fudud'
+                          : 'Light'
+                        : so
+                          ? 'Firfircoon'
+                          : 'Active'}
+                  </div>
+                </div>
               </div>
-              <p className="text-xs text-[#5C6B63] dark:text-[#98B2A6] leading-relaxed">
+
+              <p className="text-xs text-[#C7DDD2] leading-relaxed">
                 {so ? adaptedWorkout.explanationSo : adaptedWorkout.explanationEn}
               </p>
             </div>
@@ -936,7 +971,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => onNavigate('jimicsiga')}
-              className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#123D2B] dark:bg-[#16A36A] hover:bg-[#0D2E20] dark:hover:bg-[#128A59] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition"
+              className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#16A36A] hover:bg-[#19B878] active:scale-[0.98] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_8px_22px_-6px_rgba(22,163,106,0.55)] transition-all"
             >
               <span>
                 {workoutCompleted
@@ -945,12 +980,12 @@ export function DashboardView({
                     : 'View Completed Workout'
                   : so
                     ? 'Bilow Jimicsiga Maanta'
-                    : 'Open Today’s Workout'}
+                    : 'Start Today’s Workout'}
               </span>
-              <ArrowRight className="w-4 h-4 text-[#E8B86D] dark:text-white" />
+              <ArrowRight className="w-4 h-4 text-[#FDE68A]" />
             </button>
           </div>
-        </WellnessCard>
+        </article>
       </div>
 
       {/* Weekly Progress Overview (Preserves existing Mon–Sun real-data strip & chart) */}

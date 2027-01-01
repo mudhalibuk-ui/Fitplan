@@ -701,7 +701,31 @@ export async function createFitPlanApp(options?: {
       const exDone = Array.isArray(row.exerciseDone)
         ? row.exerciseDone.slice(0, 12).map((b) => Boolean(b))
         : [];
+      const rawDateIso = typeof row.dateIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.dateIso.trim())
+        ? row.dateIso.trim()
+        : '';
+      const rawWeight = Number(row.weightKg);
+      const cleanWeight = Number.isFinite(rawWeight) && rawWeight >= 25 && rawWeight <= 260
+        ? Math.round(rawWeight * 10) / 10
+        : undefined;
+      const rawWaist = Number(row.waistCm);
+      const cleanWaist = Number.isFinite(rawWaist) && rawWaist >= 40 && rawWaist <= 200
+        ? Math.round(rawWaist * 10) / 10
+        : undefined;
+      const cleanSteps = Math.max(0, Math.min(60000, Math.round(Number(row.stepsCount) || 0)));
+      const cleanOffPlanCount = Math.max(0, Math.min(25, Math.round(Number(row.offPlanCount) || 0)));
+      const cleanOffPlanKcal = Math.max(0, Math.min(5000, Math.round(Number(row.offPlanKcal) || 0)));
+      const cleanCustomDrinksCount = Math.max(0, Math.min(10, Math.round(Number(row.customDrinksCount) || 0)));
+      const rawCalAdj = Number(row.calorieAdjustmentKcal);
+      const cleanCalAdj = Number.isFinite(rawCalAdj) && rawCalAdj !== 0
+        ? Math.max(-450, Math.min(450, Math.round(rawCalAdj)))
+        : undefined;
+      const cleanCalories = Math.max(0, Math.min(8000, Math.round(Number(row.caloriesLogged) || 0)));
+      const cleanProtein = Math.max(0, Math.min(500, Math.round(Number(row.proteinLogged) || 0)));
+      const cleanNote = typeof row.note === 'string' ? row.note.replace(/\s+/g, ' ').trim().slice(0, 240) : '';
+      const cleanUpdatedAt = typeof row.updatedAt === 'string' ? row.updatedAt.trim().slice(0, 40) : '';
       out[String(dayNum)] = {
+        dateIso: rawDateIso,
         breakfast: Boolean(row.breakfast),
         lunch: Boolean(row.lunch),
         dinner: Boolean(row.dinner),
@@ -712,10 +736,21 @@ export async function createFitPlanApp(options?: {
         sleepSource: row.sleepSource === 'google_fit' ? 'google_fit' : 'manual',
         waterGlasses: Math.max(0, Math.min(30, Math.round(Number(row.waterGlasses) || 0))),
         exerciseDone: exDone,
+        ...(cleanWeight !== undefined ? { weightKg: cleanWeight } : {}),
+        ...(cleanWaist !== undefined ? { waistCm: cleanWaist } : {}),
+        ...(cleanSteps > 0 ? { stepsCount: cleanSteps } : {}),
+        ...(cleanOffPlanCount > 0 ? { offPlanCount: cleanOffPlanCount } : {}),
+        ...(cleanOffPlanKcal > 0 ? { offPlanKcal: cleanOffPlanKcal } : {}),
+        ...(cleanCustomDrinksCount > 0 ? { customDrinksCount: cleanCustomDrinksCount } : {}),
+        ...(cleanCalAdj !== undefined ? { calorieAdjustmentKcal: cleanCalAdj } : {}),
+        ...(cleanCalories > 0 ? { caloriesLogged: cleanCalories } : {}),
+        ...(cleanProtein > 0 ? { proteinLogged: cleanProtein } : {}),
+        ...(cleanNote ? { note: cleanNote } : {}),
+        ...(cleanUpdatedAt ? { updatedAt: cleanUpdatedAt } : {}),
       };
     }
     try {
-      if (JSON.stringify(out).length > 64000) return null;
+      if (JSON.stringify(out).length > 96000) return null;
     } catch {
       return null;
     }
@@ -3848,7 +3883,41 @@ Return strict JSON matching:
         for (let i = 0; i < mergedExLen; i++) {
           mergedEx.push(Boolean(prevEx[i]) || Boolean(incEx[i]));
         }
+        const mergedWeight =
+          typeof incomingDay.weightKg === 'number' && incomingDay.weightKg >= 25
+            ? incomingDay.weightKg
+            : typeof prev.weightKg === 'number' && prev.weightKg >= 25
+              ? prev.weightKg
+              : undefined;
+        const mergedWaist =
+          typeof incomingDay.waistCm === 'number' && incomingDay.waistCm >= 40
+            ? incomingDay.waistCm
+            : typeof prev.waistCm === 'number' && prev.waistCm >= 40
+              ? prev.waistCm
+              : undefined;
+        const mergedSteps = Math.max(Number(prev.stepsCount) || 0, Number(incomingDay.stepsCount) || 0);
+        const mergedOffPlanCount = Math.max(Number(prev.offPlanCount) || 0, Number(incomingDay.offPlanCount) || 0);
+        const mergedOffPlanKcal = Math.max(Number(prev.offPlanKcal) || 0, Number(incomingDay.offPlanKcal) || 0);
+        const mergedCustomDrinks = Math.max(
+          Number(prev.customDrinksCount) || 0,
+          Number(incomingDay.customDrinksCount) || 0,
+        );
+        const mergedCalAdj =
+          typeof incomingDay.calorieAdjustmentKcal === 'number'
+            ? incomingDay.calorieAdjustmentKcal
+            : typeof prev.calorieAdjustmentKcal === 'number'
+              ? prev.calorieAdjustmentKcal
+              : undefined;
+        const mergedCalories = Math.max(
+          Number(prev.caloriesLogged) || 0,
+          Number(incomingDay.caloriesLogged) || 0,
+        );
+        const mergedProtein = Math.max(
+          Number(prev.proteinLogged) || 0,
+          Number(incomingDay.proteinLogged) || 0,
+        );
         merged[dayKey] = {
+          dateIso: String(incomingDay.dateIso || prev.dateIso || ''),
           breakfast: Boolean(prev.breakfast) || Boolean(incomingDay.breakfast),
           lunch: Boolean(prev.lunch) || Boolean(incomingDay.lunch),
           dinner: Boolean(prev.dinner) || Boolean(incomingDay.dinner),
@@ -3859,10 +3928,27 @@ Return strict JSON matching:
           sleepSource: incomingDay.sleepSource === 'google_fit' || prev.sleepSource === 'google_fit' ? 'google_fit' : 'manual',
           waterGlasses: Math.max(Number(prev.waterGlasses) || 0, Number(incomingDay.waterGlasses) || 0),
           exerciseDone: mergedEx,
+          ...(mergedWeight !== undefined ? { weightKg: mergedWeight } : {}),
+          ...(mergedWaist !== undefined ? { waistCm: mergedWaist } : {}),
+          ...(mergedSteps > 0 ? { stepsCount: mergedSteps } : {}),
+          ...(mergedOffPlanCount > 0 ? { offPlanCount: mergedOffPlanCount } : {}),
+          ...(mergedOffPlanKcal > 0 ? { offPlanKcal: mergedOffPlanKcal } : {}),
+          ...(mergedCustomDrinks > 0 ? { customDrinksCount: mergedCustomDrinks } : {}),
+          ...(mergedCalAdj !== undefined ? { calorieAdjustmentKcal: mergedCalAdj } : {}),
+          ...(mergedCalories > 0 ? { caloriesLogged: mergedCalories } : {}),
+          ...(mergedProtein > 0 ? { proteinLogged: mergedProtein } : {}),
+          ...(incomingDay.note || prev.note ? { note: String(incomingDay.note || prev.note || '').slice(0, 240) } : {}),
+          updatedAt: String(incomingDay.updatedAt || prev.updatedAt || new Date().toISOString()),
         };
       }
 
       await setSetting(`progress:${pass.pass_code}`, JSON.stringify(merged));
+      if (typeof req.body?.whatsappDailyReportOptIn === 'boolean') {
+        await setSetting(
+          `report_optin:${pass.pass_code}`,
+          req.body.whatsappDailyReportOptIn ? '1' : '0',
+        );
+      }
       res.json({ success: true, savedDays: Object.keys(merged).length });
     } catch (err) {
       console.error('Sync progress error:', redactSensitiveTokens(String(err)));
@@ -6582,6 +6668,464 @@ Rules:
     }
   });
 
+  // Live Subscriber Monitoring & Optional Daily WhatsApp Target Reports (Admin-only, ZERO pass tokens exposed)
+  app.get('/api/admin/subscribers/monitor', requireAdmin, async (_req, res) => {
+    try {
+      const passes = await db.all<PlanPassRow>(
+        'SELECT pass_code, order_reference_id, plan_id, customer_name, goal, total_days, started_at, expires_at, recalibrations_used, max_recalibrations, last_recalibrated_at, profile_json, created_at FROM plan_passes ORDER BY created_at DESC LIMIT 250',
+      );
+      const orders = await db.all<PaymentOrderRow>(
+        'SELECT reference_id, plan_id, customer_name, customer_email, sender_phone, goal, status, created_at FROM payment_orders ORDER BY created_at DESC LIMIT 500',
+      );
+      const orderByRef = new Map<string, PaymentOrderRow>();
+      for (const o of orders) {
+        if (o.reference_id && !orderByRef.has(o.reference_id)) {
+          orderByRef.set(o.reference_id, o);
+        }
+      }
+
+      // Compute today in Africa/Mogadishu (UTC+3) as FitPlan default monitoring timezone
+      const nowMs = Date.now();
+      const todayIso = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Africa/Mogadishu',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(nowMs));
+
+      const formatWhatsappDigits = (rawPhone: string): string => {
+        const digits = String(rawPhone || '').replace(/\D+/g, '');
+        if (!digits) return '';
+        if (digits.startsWith('00')) return digits.slice(2);
+        if (digits.startsWith('252')) return digits;
+        if (digits.length === 10 && digits.startsWith('06')) return `252${digits.slice(1)}`;
+        if (digits.length === 9 && digits.startsWith('6')) return `252${digits}`;
+        if (digits.length >= 10 && digits.length <= 15) return digits;
+        return '';
+      };
+
+      const deriveTargets = (profile: Record<string, unknown>, goalRaw: string) => {
+        const w = Math.max(40, Math.min(200, Number(profile.weight) || 72));
+        const h = Math.max(130, Math.min(220, Number(profile.height) || 170));
+        const gender = String(profile.gender || '').toLowerCase();
+        const g = String(goalRaw || profile.goal || 'fitness').toLowerCase();
+        const bmr = gender === 'dumar' ? 10 * w + 6.25 * h - 5 * 28 - 161 : 10 * w + 6.25 * h - 5 * 28 + 5;
+        let tdee = Math.round(bmr * 1.45);
+        if (g.includes('loss') || g.includes('dhim')) tdee = Math.max(1350, tdee - 450);
+        else if (g.includes('gain') || g.includes('kordh') || g.includes('murq')) tdee = tdee + 350;
+        const proteinTargetG = Math.round(w * (g.includes('gain') ? 1.8 : 1.5));
+        const waterTargetGlasses = Math.max(7, Math.min(14, Math.round((w * 35) / 250)));
+        return {
+          targetCalories: Math.round(tdee / 10) * 10,
+          targetProteinG: proteinTargetG,
+          waterTargetGlasses,
+        };
+      };
+
+      const goalLabels: Record<string, string> = {
+        loss: 'Miisaan Dhimis',
+        lean: 'Jir Fudud & Dheellitiran',
+        fitness: 'Fayoqab & Firfircooni',
+        football: 'Kubadda Cagta',
+        gain: 'Miisaan & Murqo Kordhin',
+      };
+
+      const subscribers = await Promise.all(
+        passes.map(async (p) => {
+          const linkedOrder = orderByRef.get(p.order_reference_id);
+          let profile: Record<string, unknown> = {};
+          if (p.profile_json) {
+            try {
+              const parsed = JSON.parse(p.profile_json);
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                profile = parsed as Record<string, unknown>;
+              }
+            } catch {
+              profile = {};
+            }
+          }
+
+          let progressMap: Record<string, Record<string, unknown>> = {};
+          try {
+            const rawProgress = await getSetting(`progress:${p.pass_code}`, '');
+            if (rawProgress) {
+              const parsed = JSON.parse(rawProgress);
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                progressMap = parsed as Record<string, Record<string, unknown>>;
+              }
+            }
+          } catch {
+            progressMap = {};
+          }
+
+          const optInRaw = await getSetting(`report_optin:${p.pass_code}`, '0');
+          const whatsappDailyReportOptIn = optInRaw === '1' || optInRaw === 'true';
+
+          const remainingDays = computeRemainingDays(p.expires_at, p.total_days);
+          const isExpired = remainingDays <= 0;
+          const startedIso = String(profile.startDate || p.started_at || '').slice(0, 10);
+          const startMs = startedIso ? Date.parse(`${startedIso}T00:00:00Z`) : NaN;
+          const todayMs = Date.parse(`${todayIso}T00:00:00Z`);
+          const currentDayNum = Number.isFinite(startMs) && Number.isFinite(todayMs)
+            ? Math.max(1, Math.min(p.total_days || 30, Math.floor((todayMs - startMs) / 86_400_000) + 1))
+            : 1;
+
+          const dayEntries = Object.entries(progressMap)
+            .map(([k, v]) => ({
+              dayNum: Number(k) || 0,
+              dateIso: String(v.dateIso || ''),
+              breakfast: Boolean(v.breakfast),
+              lunch: Boolean(v.lunch),
+              dinner: Boolean(v.dinner),
+              snacks: Boolean(v.snacks),
+              workout: Boolean(v.workout),
+              sleep: Boolean(v.sleep),
+              sleepHours: Math.round((Number(v.sleepHours) || 0) * 10) / 10,
+              sleepSource: v.sleepSource === 'google_fit' ? 'google_fit' : 'manual',
+              waterGlasses: Math.round(Number(v.waterGlasses) || 0),
+              weightKg: typeof v.weightKg === 'number' && v.weightKg > 0 ? v.weightKg : null,
+              waistCm: typeof v.waistCm === 'number' && v.waistCm >= 40 ? v.waistCm : null,
+              stepsCount: Math.round(Number(v.stepsCount) || 0),
+              offPlanCount: Math.round(Number(v.offPlanCount) || 0),
+              offPlanKcal: Math.round(Number(v.offPlanKcal) || 0),
+              customDrinksCount: Math.round(Number(v.customDrinksCount) || 0),
+              calorieAdjustmentKcal: typeof v.calorieAdjustmentKcal === 'number' ? Math.round(v.calorieAdjustmentKcal) : 0,
+              caloriesLogged: Math.round(Number(v.caloriesLogged) || 0),
+              proteinLogged: Math.round(Number(v.proteinLogged) || 0),
+              note: String(v.note || ''),
+              updatedAt: String(v.updatedAt || ''),
+            }))
+            .filter((d) => d.dayNum > 0)
+            .sort((a, b) => b.dayNum - a.dayNum);
+
+          const todayEntry =
+            dayEntries.find((d) => d.dateIso === todayIso) ||
+            dayEntries.find((d) => d.dayNum === currentDayNum) ||
+            null;
+
+          const sleepDays = dayEntries.filter((d) => d.sleepHours > 0).slice(0, 7);
+          const avgSleepHours = sleepDays.length > 0
+            ? Math.round((sleepDays.reduce((s, d) => s + d.sleepHours, 0) / sleepDays.length) * 10) / 10
+            : 0;
+          const totalWorkoutsDone = dayEntries.filter((d) => d.workout).length;
+          const totalLoggedDays = dayEntries.filter(
+            (d) => d.breakfast || d.lunch || d.dinner || d.snacks || d.workout || d.sleepHours > 0 || d.waterGlasses > 0,
+          ).length;
+
+          // Compute consecutive streak ending at latest active day
+          const activeDates = new Set(
+            dayEntries
+              .filter((d) => d.breakfast || d.lunch || d.dinner || d.workout || d.sleepHours > 0 || d.waterGlasses > 0)
+              .map((d) => d.dateIso)
+              .filter((iso) => /^\d{4}-\d{2}-\d{2}$/.test(iso)),
+          );
+          let streakDays = 0;
+          if (activeDates.size > 0) {
+            const cursor = new Date(`${todayIso}T12:00:00Z`);
+            if (!activeDates.has(todayIso)) {
+              cursor.setUTCDate(cursor.getUTCDate() - 1);
+            }
+            for (let i = 0; i < 60; i++) {
+              const iso = cursor.toISOString().slice(0, 10);
+              if (activeDates.has(iso)) {
+                streakDays++;
+                cursor.setUTCDate(cursor.getUTCDate() - 1);
+              } else {
+                break;
+              }
+            }
+          }
+
+          const latestWeightEntry = dayEntries.find((d) => d.weightKg !== null) || null;
+          const startWeightKg = Number(profile.weight) > 0 ? Number(profile.weight) : null;
+          const currentWeightKg = latestWeightEntry?.weightKg ?? startWeightKg;
+          const targetWeightKg = Number(profile.targetWeight) > 0 ? Number(profile.targetWeight) : null;
+
+          const latestWaistEntry = dayEntries.find((d) => d.waistCm !== null) || null;
+          const firstWaistEntry = [...dayEntries].reverse().find((d) => d.waistCm !== null) || null;
+          const latestCalAdjEntry = dayEntries.find((d) => d.calorieAdjustmentKcal !== 0) || null;
+          const calorieAdjustmentKcal = latestCalAdjEntry?.calorieAdjustmentKcal || 0;
+
+          const rawTargets = deriveTargets(profile, p.goal || linkedOrder?.goal || '');
+          const targets = {
+            ...rawTargets,
+            targetCalories: Math.max(1300, rawTargets.targetCalories + calorieAdjustmentKcal),
+          };
+          const mealsTodayCount = todayEntry
+            ? [todayEntry.breakfast, todayEntry.lunch, todayEntry.dinner, todayEntry.snacks].filter(Boolean).length
+            : 0;
+          const todaySleepHours = todayEntry?.sleepHours || 0;
+          const todayWaterGlasses = todayEntry?.waterGlasses || 0;
+          const todayWorkoutDone = Boolean(todayEntry?.workout);
+          const todayCalories = todayEntry?.caloriesLogged || 0;
+          const todayProtein = todayEntry?.proteinLogged || 0;
+          const todayOffPlanCount = todayEntry?.offPlanCount || 0;
+          const todayOffPlanKcal = todayEntry?.offPlanKcal || 0;
+          const todayCustomDrinks = todayEntry?.customDrinksCount || 0;
+
+          // Score today's target adherence (0-100) with explicit penalty for Off-Plan slips
+          const mealScore = Math.min(1, mealsTodayCount / 3) * 40;
+          const waterScore = Math.min(1, todayWaterGlasses / Math.max(1, targets.waterTargetGlasses)) * 20;
+          const sleepScore = Math.min(1, todaySleepHours / 7) * 20;
+          const workoutScore = todayWorkoutDone ? 20 : 0;
+          const offPlanPenalty = Math.min(35, todayOffPlanCount * 15 + (todayOffPlanKcal >= 300 ? 10 : 0));
+          const todayScorePct = Math.max(0, Math.round(mealScore + waterScore + sleepScore + workoutScore - offPlanPenalty));
+
+          // 4 Scientific Mentor Evaluation Pillars (over last 7 logged days)
+          const recent7 = dayEntries.slice(0, 7);
+          const daysWithCals = recent7.filter((d) => d.caloriesLogged > 0);
+          const avgCalories7d = daysWithCals.length > 0
+            ? Math.round(daysWithCals.reduce((s, d) => s + d.caloriesLogged, 0) / daysWithCals.length)
+            : 0;
+          const avgProtein7d = daysWithCals.length > 0
+            ? Math.round(daysWithCals.reduce((s, d) => s + d.proteinLogged, 0) / daysWithCals.length)
+            : 0;
+          const workouts7d = recent7.filter((d) => d.workout).length;
+          const stepsDays7d = recent7.filter((d) => d.stepsCount > 0);
+          const avgSteps7d = stepsDays7d.length > 0
+            ? Math.round(stepsDays7d.reduce((s, d) => s + d.stepsCount, 0) / stepsDays7d.length)
+            : 0;
+          const waterDays7d = recent7.filter((d) => d.waterGlasses > 0);
+          const avgWater7d = waterDays7d.length > 0
+            ? Math.round((waterDays7d.reduce((s, d) => s + d.waterGlasses, 0) / waterDays7d.length) * 10) / 10
+            : 0;
+          const offPlanEvents7d = recent7.reduce((s, d) => s + d.offPlanCount, 0);
+          const offPlanKcal7d = recent7.reduce((s, d) => s + d.offPlanKcal, 0);
+
+          const calDiffPct = avgCalories7d > 0
+            ? Math.round(((avgCalories7d - targets.targetCalories) / Math.max(1, targets.targetCalories)) * 100)
+            : null;
+          const pillar1Status: 'pass' | 'warn' | 'fail' | 'nodata' =
+            avgCalories7d === 0
+              ? 'nodata'
+              : offPlanEvents7d >= 3 || (calDiffPct !== null && Math.abs(calDiffPct) > 18)
+                ? 'fail'
+                : offPlanEvents7d >= 1 || (calDiffPct !== null && Math.abs(calDiffPct) > 10)
+                  ? 'warn'
+                  : 'pass';
+
+          const proteinPct = avgProtein7d > 0
+            ? Math.min(120, Math.round((avgProtein7d / Math.max(1, targets.targetProteinG)) * 100))
+            : 0;
+          const pillar2Status: 'pass' | 'warn' | 'fail' | 'nodata' =
+            avgProtein7d === 0 ? 'nodata' : proteinPct >= 85 ? 'pass' : proteinPct >= 65 ? 'warn' : 'fail';
+
+          const pillar3Status: 'pass' | 'warn' | 'fail' | 'nodata' =
+            recent7.length === 0
+              ? 'nodata'
+              : workouts7d >= 4 || (workouts7d >= 3 && avgSteps7d >= 7000)
+                ? 'pass'
+                : workouts7d >= 2
+                  ? 'warn'
+                  : 'fail';
+
+          const waterRatio = avgWater7d / Math.max(1, targets.waterTargetGlasses);
+          const pillar4Status: 'pass' | 'warn' | 'fail' | 'nodata' =
+            avgSleepHours === 0 && avgWater7d === 0
+              ? 'nodata'
+              : avgSleepHours >= 7 && waterRatio >= 0.8
+                ? 'pass'
+                : avgSleepHours >= 6 || waterRatio >= 0.6
+                  ? 'warn'
+                  : 'fail';
+
+          const pillarPoints = [pillar1Status, pillar2Status, pillar3Status, pillar4Status].reduce((s, st) => {
+            if (st === 'pass') return s + 25;
+            if (st === 'warn') return s + 14;
+            if (st === 'fail') return s + 4;
+            return s;
+          }, 0);
+
+          let healthStatus: 'good' | 'attention' | 'inactive' = 'inactive';
+          if (todayOffPlanCount > 0 || offPlanEvents7d >= 2) {
+            healthStatus = 'attention';
+          } else if (todayScorePct >= 65 || (mealsTodayCount >= 2 && (todaySleepHours >= 6 || todayWorkoutDone))) {
+            healthStatus = 'good';
+          } else if (todayScorePct > 0 || totalLoggedDays > 0) {
+            healthStatus = 'attention';
+          }
+
+          const fullName = String(profile.fullName || p.customer_name || linkedOrder?.customer_name || 'Macmiil FitPlan').trim();
+          const phone = String(linkedOrder?.sender_phone || profile.phone || '').trim();
+          const whatsappDigits = formatWhatsappDigits(phone);
+          const goalKey = String(p.goal || profile.goal || linkedOrder?.goal || 'fitness').toLowerCase();
+          const goalLabel = goalLabels[goalKey] || 'Fayoqab & Caafimaad';
+
+          // Build personalized Somali Daily WhatsApp Target Report (including Off-Plan & Adherence)
+          const completedLines: string[] = [];
+          const missedLines: string[] = [];
+          const mealsDoneNames: string[] = [];
+          const mealsMissedNames: string[] = [];
+          if (todayEntry?.breakfast) mealsDoneNames.push('Quraac');
+          else mealsMissedNames.push('Quraac');
+          if (todayEntry?.lunch) mealsDoneNames.push('Qado');
+          else mealsMissedNames.push('Qado');
+          if (todayEntry?.dinner) mealsDoneNames.push('Casho');
+          else mealsMissedNames.push('Casho');
+          if (todayEntry?.snacks) mealsDoneNames.push('Snack/Cabitaan');
+
+          if (mealsDoneNames.length > 0) {
+            completedLines.push(
+              `✅ Cuntada (${mealsDoneNames.join(', ')})${todayCalories > 0 ? ` — ${todayCalories}/${targets.targetCalories} kcal · ${todayProtein}/${targets.targetProteinG}g borotiin` : ''}`,
+            );
+          }
+          if (mealsMissedNames.length > 0) {
+            missedLines.push(`⚠️ Cunto kaa dhiman: ${mealsMissedNames.join(', ')}`);
+          }
+          if (todayOffPlanCount > 0) {
+            missedLines.push(
+              `🚨 Jadwalka Waad Ka Baxday (${todayOffPlanCount}× · +${todayOffPlanKcal} kcal dheeri ah) — Xusuusnow natiijadaadu waxay ku xiran tahay raacidda jadwalka.`,
+            );
+          }
+          if (todayWorkoutDone) {
+            completedLines.push('✅ Jimicsiga maanta waad dhammaysay');
+          } else {
+            missedLines.push('⚠️ Jimicsiga maanta weli lama calaamadin');
+          }
+          if (todaySleepHours >= 6.5) {
+            completedLines.push(`✅ Hurdada: ${todaySleepHours} saac (Wanaagsan)`);
+          } else if (todaySleepHours > 0) {
+            missedLines.push(`⚠️ Hurdada: ${todaySleepHours} saac oo keliya (yoolku waa 7–8 saac)`);
+          } else {
+            missedLines.push('⚠️ Hurdada maanta weli lama diiwaangelin');
+          }
+          if (todayWaterGlasses >= targets.waterTargetGlasses) {
+            completedLines.push(`✅ Biyaha: ${todayWaterGlasses}/${targets.waterTargetGlasses} koob (Buuxsamay)`);
+          } else {
+            const leftCups = Math.max(0, targets.waterTargetGlasses - todayWaterGlasses);
+            missedLines.push(`💧 Biyaha: ${todayWaterGlasses}/${targets.waterTargetGlasses} koob (${leftCups} koob ayaa kaa dhiman)`);
+          }
+
+          const reportHeading =
+            todayOffPlanCount > 0
+              ? `Assalamu calaykum ${fullName}! ⚠️ Warbixinta Mentorka ee maanta (${todayIso}) — Raacitaankaagu waa ${todayScorePct}% (wax ka baxsan jadwalka ayaa la diiwaangeliyey):`
+              : todayScorePct >= 80
+                ? `Assalamu calaykum ${fullName}! 🌟 Maanta shaqo cajiib ah ayaad qabatay (${todayScorePct}% raacitaan).`
+                : todayScorePct >= 45
+                  ? `Assalamu calaykum ${fullName}! 💪 Warbixinta target-kaaga FitPlan ee maanta (${todayIso}) — ${todayScorePct}% ayaad buuxisay:`
+                  : `Assalamu calaykum ${fullName}! 👋 Waa warbixintaada maalinlaha ah ee FitPlan (${todayIso}) — weli fursad ayaad u haysataa inaad maanta dhammaystirto:`;
+
+          const whatsappReportText = [
+            reportHeading,
+            `🎯 Yoolka: ${goalLabel} · Maalinta ${currentDayNum}/${p.total_days || 30}`,
+            '',
+            completedLines.length > 0 ? '*Wixii aad maanta buuxisay:*\n' + completedLines.join('\n') : '*Wixii aad maanta buuxisay:*\n— Weli waxba lama diiwaangelin maanta.',
+            '',
+            missedLines.length > 0 ? '*Wixii aad ka tagtay / Digniin:*\n' + missedLines.join('\n') : '🎉 Hambalyo! 100% jadwalka maanta waad raacday!',
+            '',
+            'Haddii aad su’aal ama caawimaad u baahan tahay, halkaan noogu soo qor — FitPlan Somalia 💚',
+          ].join('\n');
+
+          const lastActiveEntry = dayEntries.find(
+            (d) => d.breakfast || d.lunch || d.dinner || d.snacks || d.workout || d.sleepHours > 0 || d.waterGlasses > 0,
+          );
+
+          return {
+            passCode: p.pass_code,
+            orderReferenceId: p.order_reference_id,
+            planId: p.plan_id,
+            fullName,
+            email: String(linkedOrder?.customer_email || profile.email || '').trim(),
+            phone,
+            whatsappDigits,
+            whatsappDailyReportOptIn,
+            goal: goalKey,
+            goalLabel,
+            gender: String(profile.gender || ''),
+            heightCm: Number(profile.height) > 0 ? Number(profile.height) : null,
+            startWeightKg,
+            currentWeightKg,
+            targetWeightKg,
+            currentWaistCm: latestWaistEntry?.waistCm ?? null,
+            startWaistCm: firstWaistEntry?.waistCm ?? null,
+            calorieAdjustmentKcal,
+            location: String(profile.location || ''),
+            totalDays: p.total_days || 30,
+            remainingDays,
+            currentDayNum,
+            isExpired,
+            startedAt: p.started_at,
+            expiresAt: p.expires_at,
+            targets,
+            todayIso,
+            today: {
+              breakfast: Boolean(todayEntry?.breakfast),
+              lunch: Boolean(todayEntry?.lunch),
+              dinner: Boolean(todayEntry?.dinner),
+              snacks: Boolean(todayEntry?.snacks),
+              mealsCount: mealsTodayCount,
+              workout: todayWorkoutDone,
+              sleepHours: todaySleepHours,
+              sleepSource: todayEntry?.sleepSource || 'manual',
+              waterGlasses: todayWaterGlasses,
+              caloriesLogged: todayCalories,
+              proteinLogged: todayProtein,
+              offPlanCount: todayOffPlanCount,
+              offPlanKcal: todayOffPlanKcal,
+              customDrinksCount: todayCustomDrinks,
+              note: todayEntry?.note || '',
+              scorePct: todayScorePct,
+            },
+            mentorPillars: {
+              overallScorePct: pillarPoints,
+              calorieBalance: {
+                status: pillar1Status,
+                avgCalories7d,
+                targetCalories: targets.targetCalories,
+                diffPct: calDiffPct,
+                offPlanEvents7d,
+                offPlanKcal7d,
+              },
+              proteinIntake: {
+                status: pillar2Status,
+                avgProtein7d,
+                targetProteinG: targets.targetProteinG,
+                pctOfTarget: proteinPct,
+              },
+              trainingAndSteps: {
+                status: pillar3Status,
+                workouts7d,
+                avgSteps7d,
+                totalWorkoutsDone,
+              },
+              sleepAndHydration: {
+                status: pillar4Status,
+                avgSleepHours,
+                avgWater7d,
+                waterTargetGlasses: targets.waterTargetGlasses,
+              },
+            },
+            summary: {
+              avgSleepHours,
+              totalWorkoutsDone,
+              totalLoggedDays,
+              streakDays,
+              offPlanEvents7d,
+              lastActiveDate: lastActiveEntry?.dateIso || (lastActiveEntry ? `Maalinta ${lastActiveEntry.dayNum}` : null),
+              healthStatus,
+            },
+            recentLogs: dayEntries.slice(0, 14),
+            whatsappReportText,
+          };
+        }),
+      );
+
+      const summary = {
+        totalSubscribers: subscribers.length,
+        activeCount: subscribers.filter((s) => !s.isExpired).length,
+        goodCount: subscribers.filter((s) => !s.isExpired && s.summary.healthStatus === 'good').length,
+        attentionCount: subscribers.filter((s) => !s.isExpired && s.summary.healthStatus === 'attention').length,
+        inactiveCount: subscribers.filter((s) => !s.isExpired && s.summary.healthStatus === 'inactive').length,
+        whatsappOptInCount: subscribers.filter((s) => s.whatsappDailyReportOptIn).length,
+      };
+
+      res.json({ success: true, todayIso, summary, subscribers });
+    } catch (err) {
+      console.error('Admin subscriber monitor error:', err);
+      res.status(500).json({ success: false, message: 'Soo saarista la-socoshada macaamiisha way fashilantay.' });
+    }
+  });
+
   app.get('/api/admin/service-requests', requireAdmin, async (req, res) => {
     try {
       const statusFilter = sanitizeText(req.query.status, 30).toUpperCase();
@@ -7816,9 +8360,9 @@ Rules:
             category: 'sleep_wake',
             title: so ? 'Alarm-kii Hurdada — Ma Soo Kacday?' : 'Sleep Alarm — Are You Awake?',
             body: so
-              ? `Waqtigii soo kicidda (${wakeStr} · ${targetHrs} saac) waa la gaaray. Riix Haa si hurdada laguu diiwaangeliyo, ama dooro "Hore ayaan u soo kacay".`
-              : `Wake-up time (${wakeStr} · ${targetHrs}h). Tap Yes to log your sleep, or tap "Woke Up Earlier" to enter your exact time.`,
-            yesTitle: so ? `Haa, soo kacay (${targetHrs}h)` : `Yes, awake (${targetHrs}h)`,
+              ? `Waqtigii soo kicidda (${wakeStr}) waa la gaaray. Riix Haa si nidaamku u kala jaro waqtiga aad xalay seexatay iyo hadda, ama dooro "Hore ayaan u soo kacay".`
+              : `Wake-up time (${wakeStr}). Tap Yes to log exact hours from bedtime to now, or tap "Woke up earlier" to enter your wake time.`,
+            yesTitle: so ? 'Haa, hadda soo kacay' : 'Yes, awake now',
             noTitle: so ? 'Hore ayaan u soo kacay' : 'Woke up earlier',
           });
         }

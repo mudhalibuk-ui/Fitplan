@@ -64,8 +64,11 @@ export interface CustomerAppPreferences {
   theme: AppThemeMode;
   trainerGender?: TrainerGenderMode;
   weeklyWeightReminderEnabled: boolean;
+  whatsappDailyReportOptIn?: boolean;
   lastWeeklyWeightDateIso?: string;
   weeklyWeightDismissedDateIso?: string;
+  calorieAdjustmentKcal?: number;
+  lastAutoAdjustDateIso?: string;
 }
 
 export interface SubscriptionCountdownInfo {
@@ -491,6 +494,7 @@ export function loadCustomerPrefs(): CustomerAppPreferences {
             ? parsed.trainerGender
             : undefined,
         weeklyWeightReminderEnabled: parsed.weeklyWeightReminderEnabled !== false,
+        whatsappDailyReportOptIn: parsed.whatsappDailyReportOptIn === true,
         lastWeeklyWeightDateIso:
           typeof parsed.lastWeeklyWeightDateIso === 'string'
             ? parsed.lastWeeklyWeightDateIso
@@ -498,6 +502,15 @@ export function loadCustomerPrefs(): CustomerAppPreferences {
         weeklyWeightDismissedDateIso:
           typeof parsed.weeklyWeightDismissedDateIso === 'string'
             ? parsed.weeklyWeightDismissedDateIso
+            : undefined,
+        calorieAdjustmentKcal:
+          typeof parsed.calorieAdjustmentKcal === 'number' &&
+          Number.isFinite(parsed.calorieAdjustmentKcal)
+            ? Math.max(-450, Math.min(450, Math.round(parsed.calorieAdjustmentKcal)))
+            : 0,
+        lastAutoAdjustDateIso:
+          typeof parsed.lastAutoAdjustDateIso === 'string'
+            ? parsed.lastAutoAdjustDateIso
             : undefined,
       };
     }
@@ -508,6 +521,7 @@ export function loadCustomerPrefs(): CustomerAppPreferences {
     language: 'so',
     theme: 'light',
     weeklyWeightReminderEnabled: true,
+    whatsappDailyReportOptIn: false,
   };
 }
 
@@ -767,6 +781,7 @@ export function getPrescribedBaseExercises(
 export async function syncTrackersWithServer(
   book: SavedUnlockedBook | null,
   localTrackers: Record<string, ExtendedDayTrackerEntry>,
+  opts?: { whatsappDailyReportOptIn?: boolean },
 ): Promise<{ synced: boolean; merged: Record<string, ExtendedDayTrackerEntry>; hasPending: boolean }> {
   const passCode = String(book?.passInfo?.passCode || '').trim();
   if (!passCode) {
@@ -783,16 +798,62 @@ export async function syncTrackersWithServer(
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (passToken) headers['x-pass-token'] = passToken;
 
+    const payloadProgress: Record<string, Record<string, unknown>> = {};
+    for (const [dayKey, entry] of Object.entries(localTrackers)) {
+      let calTotal = 0;
+      let protTotal = 0;
+      if (entry.consumedMeals && typeof entry.consumedMeals === 'object') {
+        for (const rec of Object.values(entry.consumedMeals)) {
+          if (rec && Number(rec.consumedKcal) > 0) calTotal += Number(rec.consumedKcal);
+          if (rec && Number(rec.consumedProteinG) > 0) protTotal += Number(rec.consumedProteinG);
+        }
+      }
+      const weightVal =
+        typeof entry.dailyCheckin?.weightKg === 'number' && entry.dailyCheckin.weightKg > 0
+          ? entry.dailyCheckin.weightKg
+          : undefined;
+      payloadProgress[dayKey] = {
+        ...entry,
+        dateIso: entry.dateIso || entry.dailyCheckin?.dateIso || '',
+        sleepHours: Number(entry.sleepHours ?? entry.dailyCheckin?.sleepHours ?? 0) || 0,
+        weightKg: weightVal,
+        waistCm:
+          typeof entry.waistCm === 'number' && entry.waistCm >= 40 && entry.waistCm <= 200
+            ? Math.round(entry.waistCm * 10) / 10
+            : undefined,
+        stepsCount:
+          typeof entry.stepsCount === 'number' && entry.stepsCount > 0
+            ? Math.round(entry.stepsCount)
+            : undefined,
+        offPlanCount: Math.max(0, Math.round(Number(entry.offPlanCount) || 0)),
+        offPlanKcal: Math.max(0, Math.round(Number(entry.offPlanKcal) || 0)),
+        customDrinksCount: Math.max(0, Math.round(Number(entry.customDrinksCount) || 0)),
+        calorieAdjustmentKcal:
+          typeof entry.calorieAdjustmentKcal === 'number' && Number.isFinite(entry.calorieAdjustmentKcal)
+            ? Math.max(-450, Math.min(450, Math.round(entry.calorieAdjustmentKcal)))
+            : undefined,
+        caloriesLogged: Math.round(calTotal),
+        proteinLogged: Math.round(protTotal),
+        note: typeof entry.dailyCheckin?.note === 'string' ? entry.dailyCheckin.note.slice(0, 240) : '',
+        updatedAt: entry.updatedAt || entry.dailyCheckin?.updatedAt || '',
+      };
+    }
+
+    const bodyPayload: Record<string, unknown> = {
+      passCode,
+      passToken,
+      orderReferenceId,
+      progress: payloadProgress,
+    };
+    if (typeof opts?.whatsappDailyReportOptIn === 'boolean') {
+      bodyPayload.whatsappDailyReportOptIn = opts.whatsappDailyReportOptIn;
+    }
+
     const resp = await fetch('/api/passes/sync-progress', {
       method: 'POST',
       credentials: 'same-origin',
       headers,
-      body: JSON.stringify({
-        passCode,
-        passToken,
-        orderReferenceId,
-        progress: localTrackers,
-      }),
+      body: JSON.stringify(bodyPayload),
     });
     if (!resp.ok) {
       return { synced: false, merged: localTrackers, hasPending: true };

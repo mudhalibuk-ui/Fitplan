@@ -442,8 +442,8 @@ export function SmartWorkoutView({
 
           <ProgressBar percent={exerciseProgressPct} tone="green" heightClass="h-2" />
 
-          {/* Clean Exercise Cards Grid with Direct Gender-Synced AI Video Playback */}
-          <div className="grid grid-cols-1 gap-3.5">
+          {/* Modern Athletic Exercise Cards with Direct Gender-Synced Video & 3D Controls */}
+          <div className="grid grid-cols-1 gap-4">
             {adaptedWorkout.exercises.map((ex, idx) => {
               const done = isExerciseDone(idx);
               const animId = resolveExerciseAnimationId(ex.poseKey, ex.name);
@@ -455,18 +455,19 @@ export function SmartWorkoutView({
                 2,
                 Math.round((ex.sets * (40 + ex.restSec)) / 60),
               );
+              const stepNum = String(idx + 1).padStart(2, '0');
 
               return (
                 <article
                   key={ex.id}
-                  className={`rounded-2xl bg-white dark:bg-[#11201A] border overflow-hidden shadow-[0_2px_10px_rgba(18,61,43,0.04)] dark:shadow-none flex flex-col transition ${
+                  className={`rounded-3xl overflow-hidden border transition-all flex flex-col ${
                     done
-                      ? 'border-[#16A36A]/60 bg-[#FAFDFB] dark:bg-[#12261E]'
-                      : 'border-[#E4EAE6] dark:border-[#20362D]'
+                      ? 'bg-[#F4FBF7] dark:bg-[#0E241B] border-[#16A36A] shadow-[0_10px_28px_-16px_rgba(22,163,106,0.45)]'
+                      : 'bg-white dark:bg-[#0E1E17] border-[#DCE6DF] dark:border-[#1E352B] shadow-[0_10px_28px_-18px_rgba(11,35,25,0.25)]'
                   }`}
                 >
-                  {/* Top Visual Exercise Demonstration Frame — Inline Looping AI MP4 Video or 3D Studio Image */}
-                  <div className="relative h-52 bg-[#EEF2F6] overflow-hidden">
+                  {/* Visual Demonstration Stage */}
+                  <div className="relative h-56 bg-[#0B1C15] overflow-hidden">
                     {isVideoActive ? (
                       <video
                         key={`${videoUrl}_${activeGender}`}
@@ -476,7 +477,7 @@ export function SmartWorkoutView({
                         loop
                         muted
                         playsInline
-                        className="w-full h-full object-contain bg-[#EEF2F6]"
+                        className="w-full h-full object-contain bg-[#0B1C15]"
                       />
                     ) : (
                       <img
@@ -492,25 +493,35 @@ export function SmartWorkoutView({
                       aria-hidden="true"
                       className={`absolute inset-0 pointer-events-none ${
                         isVideoActive
-                          ? 'bg-gradient-to-t from-[#123D2B]/65 via-transparent to-transparent'
-                          : 'bg-gradient-to-t from-[#123D2B]/80 via-[#123D2B]/15 to-transparent'
+                          ? 'bg-gradient-to-t from-[#071A12]/80 via-transparent to-[#071A12]/30'
+                          : 'bg-gradient-to-t from-[#071A12]/92 via-[#071A12]/30 to-[#071A12]/25'
                       }`}
                     />
 
-                    <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-                      <span className="px-2.5 py-1 rounded-lg bg-[#123D2B]/88 text-[#E8B86D] text-[11px] font-extrabold font-mono-tabular backdrop-blur-xs">
-                        #{idx + 1} · {activeGender === 'dumar' ? (so ? 'Dumar' : 'F') : so ? 'Rag' : 'M'}
-                      </span>
+                    {/* Top Controls Row */}
+                    <div className="absolute top-3 left-3.5 right-3.5 flex items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-2 bg-[#071A12]/80 backdrop-blur-md border border-white/15 px-2.5 py-1 rounded-xl font-mono-tabular">
+                        <span className="text-xs font-extrabold text-[#E8B86D]">{stepNum}</span>
+                        <span className="text-white/30">·</span>
+                        <span className="text-[11px] font-bold text-white/90">
+                          {activeGender === 'dumar' ? (so ? 'Dumar' : 'Female') : so ? 'Rag' : 'Male'}
+                        </span>
+                      </div>
+
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => setPlayingCardId(isVideoActive ? null : ex.id)}
-                          className="min-h-[34px] px-3 py-1 rounded-lg bg-[#16A36A] hover:bg-[#128A59] text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 shadow-xs transition"
+                          className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1.5 shadow-sm transition whitespace-nowrap ${
+                            isVideoActive
+                              ? 'bg-[#E8B86D] text-[#071A12]'
+                              : 'bg-[#16A36A] hover:bg-[#19B878] text-white'
+                          }`}
                         >
                           {isVideoActive ? (
                             <>
                               <Pause className="w-3.5 h-3.5" />
-                              <span>{so ? 'Haki Video' : 'Pause'}</span>
+                              <span>{so ? 'Haki' : 'Pause'}</span>
                             </>
                           ) : (
                             <>
@@ -525,78 +536,104 @@ export function SmartWorkoutView({
                             setGuidedStartIdx(idx);
                             setGuidedPlayerOpen(true);
                           }}
-                          className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/92 hover:bg-white text-[#123D2B] text-[11px] font-bold inline-flex items-center gap-1 shadow-xs transition"
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#071A12]/75 hover:bg-[#071A12]/90 backdrop-blur-md border border-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap"
                         >
-                          <Timer className="w-3.5 h-3.5 text-[#16A36A]" />
+                          <Timer className="w-3.5 h-3.5 text-[#34D399]" />
                           <span>{so ? 'Hagaha' : 'Guide'}</span>
                         </button>
                       </div>
                     </div>
 
-                    <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2 text-white pointer-events-none">
+                    {/* Bottom Exercise Title & Muscle Group */}
+                    <div className="absolute bottom-3.5 left-4 right-4 flex items-end justify-between gap-2 text-white pointer-events-none">
                       <div className="min-w-0">
-                        <div className="text-[11px] font-semibold text-[#E8B86D] truncate">
+                        <div className="text-[11px] font-bold text-[#34D399] truncate">
                           {muscles}
                         </div>
-                        <h3 className="text-base font-extrabold leading-snug truncate">
+                        <h3 className="text-base sm:text-lg font-extrabold leading-snug tracking-tight truncate mt-0.5">
                           {ex.name}
                         </h3>
                       </div>
+                      {done && (
+                        <span className="inline-flex items-center gap-1 bg-[#16A36A] text-white text-[10px] font-extrabold px-2.5 py-1 rounded-lg shrink-0">
+                          <Check className="w-3 h-3" />
+                          <span>{so ? 'Dhammaaday' : 'Done'}</span>
+                        </span>
+                      )}
                     </div>
                   </div>
 
-                  {/* Sets, Reps, Duration, Rest & Controls */}
-                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                    <div className="grid grid-cols-4 gap-2 text-center font-mono-tabular">
-                      <div className="rounded-xl bg-[#F8FAF8] dark:bg-[#162821] border border-[#EDF2EE] dark:border-[#243B31] py-2 px-1">
-                        <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">Sets</div>
-                        <div className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">{ex.sets}</div>
+                  {/* Sleek Hairline-Divided Stat Bar & Tactile Action Row */}
+                  <div className="p-4 space-y-3.5">
+                    <div className="grid grid-cols-4 divide-x divide-[#E6EDE8] dark:divide-[#1F372C] text-center font-mono-tabular">
+                      <div className="px-1">
+                        <div className="text-[10px] font-semibold text-[#5C6B63] dark:text-[#8FB0A1]">
+                          Sets
+                        </div>
+                        <div className="text-base font-extrabold text-[#123D2B] dark:text-[#F0F7F3] mt-0.5">
+                          {ex.sets}
+                        </div>
                       </div>
-                      <div className="rounded-xl bg-[#F8FAF8] dark:bg-[#162821] border border-[#EDF2EE] dark:border-[#243B31] py-2 px-1">
-                        <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">{so ? 'Tirada' : 'Reps'}</div>
-                        <div className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF] truncate">
+                      <div className="px-1">
+                        <div className="text-[10px] font-semibold text-[#5C6B63] dark:text-[#8FB0A1]">
+                          {so ? 'Tirada' : 'Reps'}
+                        </div>
+                        <div className="text-sm sm:text-base font-extrabold text-[#123D2B] dark:text-[#F0F7F3] mt-0.5 truncate">
                           {ex.reps}
                         </div>
                       </div>
-                      <div className="rounded-xl bg-[#F8FAF8] dark:bg-[#162821] border border-[#EDF2EE] dark:border-[#243B31] py-2 px-1">
-                        <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">{so ? 'Nasasho' : 'Rest'}</div>
-                        <div className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">{ex.restSec}s</div>
+                      <div className="px-1">
+                        <div className="text-[10px] font-semibold text-[#5C6B63] dark:text-[#8FB0A1]">
+                          {so ? 'Nasasho' : 'Rest'}
+                        </div>
+                        <div className="text-base font-extrabold text-[#16A36A] dark:text-[#34D399] mt-0.5">
+                          {ex.restSec}s
+                        </div>
                       </div>
-                      <div className="rounded-xl bg-[#F5F4EF] dark:bg-[#1A2D25] border border-[#E7E5DC] dark:border-[#263E34] py-2 px-1">
-                        <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">{so ? 'Waqti' : 'Est.'}</div>
-                        <div className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">
+                      <div className="px-1">
+                        <div className="text-[10px] font-semibold text-[#5C6B63] dark:text-[#8FB0A1]">
+                          {so ? 'Waqti' : 'Est.'}
+                        </div>
+                        <div className="text-base font-extrabold text-[#B47A1D] dark:text-[#E8B86D] mt-0.5">
                           ~{estDurationMin}m
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5C6B63] dark:text-[#98B2A6]">
-                        <Lock className="w-3.5 h-3.5 text-[#16A36A]" />
-                        <span>
-                          {so ? 'FitPlan Go’an · Lama beddeli karo' : 'Prescribed · Locked'}
-                        </span>
-                      </span>
-
+                    <div className="flex items-center gap-2 pt-2 border-t border-[#EDF2EE] dark:border-[#1E352B]">
                       <button
                         type="button"
                         onClick={() => toggleSingleExerciseDone(idx)}
-                        className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
+                        className={`flex-1 min-h-[44px] px-4 py-2 rounded-2xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-all ${
                           done
-                            ? 'bg-[#16A36A] text-white'
-                            : 'bg-[#F5F4EF] dark:bg-[#1A2D25] hover:bg-[#123D2B] text-[#123D2B] dark:text-[#ECF4EF] hover:text-white'
+                            ? 'bg-[#16A36A] hover:bg-[#128A59] text-white shadow-[0_6px_16px_-6px_rgba(22,163,106,0.5)]'
+                            : 'bg-[#123D2B] hover:bg-[#16A36A] dark:bg-[#163227] dark:hover:bg-[#16A36A] text-white'
                         }`}
                       >
-                        <Check className="w-3.5 h-3.5" />
+                        {done ? (
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <Check className="w-4 h-4 shrink-0 text-[#E8B86D]" />
+                        )}
                         <span>
                           {done
                             ? so
-                              ? 'La dhammeeyey'
-                              : 'Completed'
+                              ? 'Waan Dhammeeyey'
+                              : 'Exercise Completed'
                             : so
-                              ? 'Calaamadee'
-                              : 'Mark Done'}
+                              ? 'Calaamadee Waan Dhammeeyey'
+                              : 'Mark Exercise Done'}
                         </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onOpen3DViewer(idx)}
+                        aria-label={so ? 'Muuqaalka 3D' : '3D View'}
+                        className="min-h-[44px] px-3.5 rounded-2xl border border-[#DCE6DF] dark:border-[#243F34] bg-[#F7FAF8] dark:bg-[#14271F] hover:border-[#16A36A] text-[#123D2B] dark:text-[#ECF4EF] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition shrink-0"
+                      >
+                        <Eye className="w-4 h-4 text-[#16A36A]" />
+                        <span>3D</span>
                       </button>
                     </div>
                   </div>
@@ -653,16 +690,16 @@ export function SmartWorkoutView({
         {trackingMode === 'detailed' && (
           <div className="space-y-5">
             {/* Live Session Stopwatch */}
-            <div className="rounded-2xl bg-[#F8FAF8] border border-[#E4EAE6] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="rounded-2xl bg-[#F8FAF8] dark:bg-[#14271F] border border-[#E4EAE6] dark:border-[#223B31] p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-[#123D2B] text-[#E8B86D] flex items-center justify-center">
                   <Timer className="w-5 h-5" />
                 </div>
                 <div>
-                  <div className="text-xs font-bold text-[#5C6B63]">
+                  <div className="text-xs font-bold text-[#5C6B63] dark:text-[#98B2A6]">
                     {so ? 'Saacadda Jimicsiga' : 'Live Session Timer'}
                   </div>
-                  <div className="text-xl font-extrabold font-mono-tabular text-[#123D2B]">
+                  <div className="text-xl font-extrabold font-mono-tabular text-[#123D2B] dark:text-[#ECF4EF]">
                     {formatClock(elapsedSec)}
                   </div>
                 </div>
@@ -697,7 +734,7 @@ export function SmartWorkoutView({
                       setElapsedSec(0);
                     }}
                     aria-label={so ? 'Dib u bilow saacadda' : 'Reset timer'}
-                    className="min-h-[44px] min-w-[44px] rounded-xl border border-[#D4DFD8] bg-white flex items-center justify-center text-[#5C6B63]"
+                    className="min-h-[44px] min-w-[44px] rounded-xl border border-[#D4DFD8] dark:border-[#243B31] bg-white dark:bg-[#0D1A14] flex items-center justify-center text-[#5C6B63] dark:text-[#98B2A6]"
                   >
                     <RotateCcw className="w-4 h-4" />
                   </button>
@@ -708,7 +745,7 @@ export function SmartWorkoutView({
             {/* Duration, Equipment Weight & Perceived Difficulty */}
             <div className="grid grid-cols-1 gap-3.5">
               <div className="space-y-1.5">
-                <label htmlFor="workout-actual-min" className="text-xs font-bold text-[#123D2B] block">
+                <label htmlFor="workout-actual-min" className="text-xs font-bold text-[#123D2B] dark:text-[#ECF4EF] block">
                   {so ? 'Muddada dhabta ah (daqiiqo)' : 'Actual duration (min)'}
                 </label>
                 <div className="flex items-center gap-2">
@@ -720,13 +757,13 @@ export function SmartWorkoutView({
                     max={180}
                     value={actualMinutes}
                     onChange={(e) => setActualMinutes(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-28 min-h-[42px] px-3 rounded-xl border border-[#D4DFD8] bg-white text-sm font-bold font-mono-tabular text-[#123D2B]"
+                    className="w-28 min-h-[42px] px-3 rounded-xl border border-[#D4DFD8] dark:border-[#243B31] bg-white dark:bg-[#0D1A14] text-sm font-bold font-mono-tabular text-[#123D2B] dark:text-[#ECF4EF]"
                   />
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="workout-weight-kg" className="text-xs font-bold text-[#123D2B] block">
+                <label htmlFor="workout-weight-kg" className="text-xs font-bold text-[#123D2B] dark:text-[#ECF4EF] block">
                   {so ? 'Culeyska qalabka (kg — ikhtiyaari)' : 'Equipment weight (kg, optional)'}
                 </label>
                 <input
@@ -738,12 +775,12 @@ export function SmartWorkoutView({
                   value={equipmentWeightKg}
                   placeholder={so ? 'Tusaale: 10' : 'e.g. 10'}
                   onChange={(e) => setEquipmentWeightKg(e.target.value)}
-                  className="w-32 min-h-[42px] px-3 rounded-xl border border-[#D4DFD8] bg-white text-sm font-bold font-mono-tabular text-[#123D2B]"
+                  className="w-32 min-h-[42px] px-3 rounded-xl border border-[#D4DFD8] dark:border-[#243B31] bg-white dark:bg-[#0D1A14] text-sm font-bold font-mono-tabular text-[#123D2B] dark:text-[#ECF4EF]"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-xs font-bold text-[#123D2B]">
+                <div className="text-xs font-bold text-[#123D2B] dark:text-[#ECF4EF]">
                   {so ? 'Heerka adkaanta (Difficulty)' : 'Perceived difficulty'}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -761,8 +798,8 @@ export function SmartWorkoutView({
                       onClick={() => setDifficulty(d.id)}
                       className={`min-h-[38px] px-3 rounded-lg border text-xs font-bold transition ${
                         difficulty === d.id
-                          ? 'bg-[#123D2B] border-[#123D2B] text-white'
-                          : 'bg-white border-[#D4DFD8] text-[#202A25]'
+                          ? 'bg-[#123D2B] dark:bg-[#16A36A] border-[#123D2B] dark:border-[#16A36A] text-white'
+                          : 'bg-white dark:bg-[#0D1A14] border-[#D4DFD8] dark:border-[#243B31] text-[#202A25] dark:text-[#C5D8CE]'
                       }`}
                     >
                       {so ? d.so : d.en}
@@ -779,7 +816,7 @@ export function SmartWorkoutView({
           <button
             type="button"
             onClick={() => saveWorkoutOutcome('completed')}
-            className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#16A36A] hover:bg-[#128A59] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 whitespace-nowrap transition"
+            className="flex-1 min-h-[46px] px-5 py-2.5 rounded-2xl bg-[#16A36A] hover:bg-[#128A59] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap transition shadow-xs"
           >
             <CheckCircle2 className="w-4 h-4" />
             <span>
@@ -795,7 +832,7 @@ export function SmartWorkoutView({
           <button
             type="button"
             onClick={() => saveWorkoutOutcome('skipped')}
-            className="min-h-[46px] px-4 py-2.5 rounded-xl border border-[#D4DFD8] bg-white hover:bg-[#F5F4EF] text-[#3D4B44] text-xs sm:text-sm font-bold inline-flex items-center gap-2 whitespace-nowrap transition"
+            className="min-h-[46px] px-4 py-2.5 rounded-2xl border border-[#D4DFD8] dark:border-[#243B31] bg-white dark:bg-[#0D1A14] hover:bg-[#F5F4EF] dark:hover:bg-[#14271F] text-[#3D4B44] dark:text-[#C5D8CE] text-xs sm:text-sm font-bold inline-flex items-center gap-2 whitespace-nowrap transition"
           >
             <SkipForward className="w-4 h-4" />
             <span>{so ? 'Maanta Dhaaf' : 'Skip Today'}</span>
@@ -806,10 +843,10 @@ export function SmartWorkoutView({
       {/* Pre-Workout Readiness Check-In (Preserved Real-Time Safe Adaptation) */}
       <WellnessCard className="space-y-4">
         <div>
-          <h2 className="text-base font-extrabold text-[#123D2B]">
+          <h2 className="text-base font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">
             {so ? 'Hubinta Diyaargarowga (Daily Check-In)' : 'Pre-Workout Readiness Check-In'}
           </h2>
-          <p className="text-xs text-[#5C6B63] mt-0.5">
+          <p className="text-xs text-[#5C6B63] dark:text-[#98B2A6] mt-0.5">
             {so
               ? 'Jawaabahan waxay FitPlan ka caawiyaan inuu si badbaado leh kuugu habeeyo culeyska maanta.'
               : 'Your answers let FitPlan safely adjust sets, duration, and rest for today.'}
@@ -818,19 +855,19 @@ export function SmartWorkoutView({
 
         <div className="grid grid-cols-1 gap-3.5">
           <div className="space-y-1.5">
-            <div className="text-xs font-bold text-[#123D2B]">
+            <div className="text-xs font-bold text-[#123D2B] dark:text-[#ECF4EF]">
               {so ? 'Tamarta (1–5)' : 'Energy (1–5)'}
             </div>
-            <div className="grid grid-cols-5 gap-1">
+            <div className="grid grid-cols-5 gap-1.5">
               {([1, 2, 3, 4, 5] as const).map((v) => (
                 <button
                   key={v}
                   type="button"
                   onClick={() => patchRecoveryInput({ energyLevel: v })}
-                  className={`min-h-[40px] rounded-lg border text-xs font-bold font-mono-tabular ${
+                  className={`min-h-[42px] rounded-xl border text-xs font-extrabold font-mono-tabular transition ${
                     checkin.energyLevel === v
-                      ? 'bg-[#123D2B] border-[#123D2B] text-white'
-                      : 'bg-white border-[#D4DFD8] text-[#202A25]'
+                      ? 'bg-[#123D2B] dark:bg-[#16A36A] border-[#123D2B] dark:border-[#16A36A] text-white'
+                      : 'bg-white dark:bg-[#0D1A14] border-[#D4DFD8] dark:border-[#243B31] text-[#202A25] dark:text-[#C5D8CE]'
                   }`}
                 >
                   {v}
@@ -840,19 +877,19 @@ export function SmartWorkoutView({
           </div>
 
           <div className="space-y-1.5">
-            <div className="text-xs font-bold text-[#123D2B]">
+            <div className="text-xs font-bold text-[#123D2B] dark:text-[#ECF4EF]">
               {so ? 'Daalka (1–5)' : 'Fatigue (1–5)'}
             </div>
-            <div className="grid grid-cols-5 gap-1">
+            <div className="grid grid-cols-5 gap-1.5">
               {([1, 2, 3, 4, 5] as const).map((v) => (
                 <button
                   key={v}
                   type="button"
                   onClick={() => patchRecoveryInput({ fatigueLevel: v })}
-                  className={`min-h-[40px] rounded-lg border text-xs font-bold font-mono-tabular ${
+                  className={`min-h-[42px] rounded-xl border text-xs font-extrabold font-mono-tabular transition ${
                     checkin.fatigueLevel === v
-                      ? 'bg-[#123D2B] border-[#123D2B] text-white'
-                      : 'bg-white border-[#D4DFD8] text-[#202A25]'
+                      ? 'bg-[#123D2B] dark:bg-[#16A36A] border-[#123D2B] dark:border-[#16A36A] text-white'
+                      : 'bg-white dark:bg-[#0D1A14] border-[#D4DFD8] dark:border-[#243B31] text-[#202A25] dark:text-[#C5D8CE]'
                   }`}
                 >
                   {v}
@@ -862,19 +899,19 @@ export function SmartWorkoutView({
           </div>
 
           <div className="space-y-1.5">
-            <div className="text-xs font-bold text-[#123D2B]">
+            <div className="text-xs font-bold text-[#123D2B] dark:text-[#ECF4EF]">
               {so ? 'Xanuunka Murqaha (1–5)' : 'Soreness (1–5)'}
             </div>
-            <div className="grid grid-cols-5 gap-1">
+            <div className="grid grid-cols-5 gap-1.5">
               {([1, 2, 3, 4, 5] as const).map((v) => (
                 <button
                   key={v}
                   type="button"
                   onClick={() => patchRecoveryInput({ sorenessLevel: v })}
-                  className={`min-h-[40px] rounded-lg border text-xs font-bold font-mono-tabular ${
+                  className={`min-h-[42px] rounded-xl border text-xs font-extrabold font-mono-tabular transition ${
                     checkin.sorenessLevel === v
-                      ? 'bg-[#123D2B] border-[#123D2B] text-white'
-                      : 'bg-white border-[#D4DFD8] text-[#202A25]'
+                      ? 'bg-[#123D2B] dark:bg-[#16A36A] border-[#123D2B] dark:border-[#16A36A] text-white'
+                      : 'bg-white dark:bg-[#0D1A14] border-[#D4DFD8] dark:border-[#243B31] text-[#202A25] dark:text-[#C5D8CE]'
                   }`}
                 >
                   {v}
@@ -884,10 +921,10 @@ export function SmartWorkoutView({
           </div>
 
           <div className="space-y-1.5">
-            <div className="text-xs font-bold text-[#123D2B]">
+            <div className="text-xs font-bold text-[#123D2B] dark:text-[#ECF4EF]">
               {so ? 'Soo Kabashada' : 'Recovery'}
             </div>
-            <div className="grid grid-cols-3 gap-1">
+            <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
                   { id: 'good', so: 'Fiican', en: 'Good' },
@@ -899,10 +936,10 @@ export function SmartWorkoutView({
                   key={r.id}
                   type="button"
                   onClick={() => patchRecoveryInput({ recoveryStatus: r.id })}
-                  className={`min-h-[40px] rounded-lg border text-xs font-bold ${
+                  className={`min-h-[42px] rounded-xl border text-xs font-extrabold transition ${
                     checkin.recoveryStatus === r.id
                       ? 'bg-[#16A36A] border-[#16A36A] text-white'
-                      : 'bg-white border-[#D4DFD8] text-[#202A25]'
+                      : 'bg-white dark:bg-[#0D1A14] border-[#D4DFD8] dark:border-[#243B31] text-[#202A25] dark:text-[#C5D8CE]'
                   }`}
                 >
                   {so ? r.so : r.en}
@@ -912,8 +949,8 @@ export function SmartWorkoutView({
           </div>
         </div>
 
-        <div className="pt-3 border-t border-[#EDF2EE]">
-          <label className="inline-flex items-center gap-2.5 text-xs text-[#5C6B63] cursor-pointer">
+        <div className="pt-3 border-t border-[#EDF2EE] dark:border-[#20362D]">
+          <label className="inline-flex items-center gap-2.5 text-xs text-[#5C6B63] dark:text-[#98B2A6] cursor-pointer">
             <input
               type="checkbox"
               checked={concerningSymptoms}

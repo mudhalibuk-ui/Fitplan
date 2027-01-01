@@ -27,6 +27,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AdminSubscriberMonitor } from './AdminSubscriberMonitor';
 
 interface PaymentOrder {
   id: string;
@@ -266,7 +267,7 @@ interface ReferralsSummary {
   totalReferralRevenueUsd: number;
 }
 
-type AdminSection = 'orders' | 'analytics' | 'referrals' | 'customers' | 'live_chat' | 'support' | 'settings';
+type AdminSection = 'orders' | 'analytics' | 'referrals' | 'customers' | 'monitor' | 'live_chat' | 'support' | 'settings';
 type StatusFilter = 'ALL' | 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED' | 'REFUNDED' | 'REVERSED';
 type MethodFilter = 'ALL' | 'manual' | 'evc_api';
 type VisitorFilter = 'ALL' | 'COMPLETED' | 'DROPPED' | 'DEMO_VIEWED' | 'PAID' | 'SUBMITTED_UNPAID';
@@ -308,6 +309,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
   const [authSubmitting, setAuthSubmitting] = useState<boolean>(false);
 
   const [section, setSection] = useState<AdminSection>('orders');
+  const [monitorRefreshTick, setMonitorRefreshTick] = useState<number>(0);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [methodFilter, setMethodFilter] = useState<MethodFilter>('ALL');
   const [activeCustomerFilter, setActiveCustomerFilter] = useState<'ALL' | 'ACTIVE' | 'EXPIRING' | 'EXPIRED' | 'WITH_EMAIL'>('ALL');
@@ -1768,6 +1770,21 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
 
             <button
               type="button"
+              onClick={() => setSection('monitor')}
+              className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
+                section === 'monitor'
+                  ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30'
+                  : 'text-slate-300 hover:bg-slate-800/60 hover:text-[#F8FAFC]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Monitor className="w-4 h-4" />
+                <span>La-socoshada &amp; WhatsApp</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSection('live_chat')}
               className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap shrink-0 ${
                 section === 'live_chat'
@@ -1842,6 +1859,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                 ? 'Linkiyada Xayeysiinta & Xisaabinta'
                 : section === 'customers'
                 ? 'Macaamiisha Active & Maalmaha Haray'
+                : section === 'monitor'
+                ? 'La-socoshada Xaaladda Macaamiisha & Warbixinta WhatsApp'
                 : section === 'live_chat'
                 ? 'Wada-hadalka Live Chat & Su’aalaha Dadka'
                 : section === 'support'
@@ -1857,6 +1876,7 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                 fetchOverview(token);
                 if (section === 'analytics') fetchAnalytics(token);
                 if (section === 'referrals') fetchReferrals(token);
+                if (section === 'monitor') setMonitorRefreshTick((t) => t + 1);
                 if (section === 'live_chat') fetchChatConversations(token);
                 if (section === 'support') fetchServiceRequests(token);
               }}
@@ -3632,6 +3652,8 @@ export default function AdminPanel({ token, onTokenChange: setToken, onBackToApp
                 </div>
               </div>
             </div>
+          ) : section === 'monitor' ? (
+            <AdminSubscriberMonitor token={token} refreshSignal={monitorRefreshTick} />
           ) : section === 'customers' ? (
             <div className="space-y-4">
               {/* Active Customers KPI Summary Cards */}

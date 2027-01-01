@@ -1761,6 +1761,29 @@ export function computeSleepDurationHours(bedtimeHhmm: string, wakeHhmm: string)
   return Math.round(hours * 10) / 10;
 }
 
+/**
+ * Computes REAL elapsed sleep duration from when the customer actually went to sleep
+ * (`session.startedAtIso` or `bedtimeHhmm`) to the exact moment they tap "Haa, soo kacay" (`nowHhmm` / `nowMs`).
+ */
+export function computeActualSleepHoursFromSession(
+  session: ActiveSleepSession | null | undefined,
+  fallbackBedtimeHhmm: string,
+  nowHhmm: string,
+  nowMs: number = Date.now(),
+): number {
+  if (session?.startedAtIso) {
+    const startMs = Date.parse(session.startedAtIso);
+    if (Number.isFinite(startMs) && nowMs > startMs) {
+      const elapsedHours = (nowMs - startMs) / 3_600_000;
+      if (elapsedHours >= 0.05 && elapsedHours <= 18) {
+        return Math.round(clamp(elapsedHours, 0.1, 16) * 10) / 10;
+      }
+    }
+  }
+  const bedHhmm = session?.bedtimeHhmm || fallbackBedtimeHhmm || '22:00';
+  return computeSleepDurationHours(bedHhmm, nowHhmm);
+}
+
 export function isTimeWithinQuietHours(
   currentHhmm: string,
   quietHours: CustomerReminderSettings['quietHours'],
@@ -1810,15 +1833,20 @@ export function evaluateDueReminders(
     const wakeDiff = nowMin - wakeMin;
     const wakeKey = `${ctx.dateIso}:sleep_wake:${activeWakeHhmm}`;
     if (wakeDiff >= 0 && wakeDiff <= 45 && !ctx.sentKeys[wakeKey]) {
+      const elapsedNowHours = computeActualSleepHoursFromSession(
+        ctx.activeSleepSession,
+        activeBedHhmm,
+        ctx.currentHhmm,
+      );
       due.push({
         dedupKey: wakeKey,
         category: 'sleep_wake',
         titleSo: 'Alarm-kii Hurdada — Ma Soo Kacday?',
-        bodySo: `Subax wanaagsan! Waxaa la gaaray waqtigii toosidda (${activeWakeHhmm} · ${activeHours} saac laga bilaabo ${activeBedHhmm}). Haddii aad hore u soo kacday, dooro waqtigaaga.`,
+        bodySo: `Subax wanaagsan! Waxaad seexatay ${activeBedHhmm}, haddana waa ${ctx.currentHhmm} (${elapsedNowHours} saac). Riix Haa si waqtigaas dhabta ah laguu diiwaangeliyo, ama dooro "Hore ayaan u soo kacay" si aad waqtigaaga u sheegto.`,
         titleEn: 'Sleep Alarm — Are You Awake?',
-        bodyEn: `Good morning! It is wake-up time (${activeWakeHhmm} · ${activeHours}h from ${activeBedHhmm}). If you woke up earlier, tap to enter your wake time.`,
-        yesLabelSo: `Haa, soo kacay (${activeHours}h)`,
-        yesLabelEn: `Yes, awake (${activeHours}h)`,
+        bodyEn: `Good morning! You slept at ${activeBedHhmm} and it is now ${ctx.currentHhmm} (${elapsedNowHours}h). Tap Yes to log actual sleep, or choose "Woke up earlier" to enter your exact wake time.`,
+        yesLabelSo: `Haa, hadda soo kacay (${elapsedNowHours}h)`,
+        yesLabelEn: `Yes, awake now (${elapsedNowHours}h)`,
         noLabelSo: 'Hore ayaan u soo kacay',
         noLabelEn: 'Woke up earlier',
         scheduledTime: activeWakeHhmm,
@@ -2107,6 +2135,13 @@ export interface ExtendedDayTrackerEntry {
   sleepSource?: 'manual' | 'google_fit';
   waterGlasses?: number;
   exerciseDone?: boolean[];
+  // Accountability, daily drink cap & scientific weekly check-in fields
+  offPlanCount?: number;
+  offPlanKcal?: number;
+  customDrinksCount?: number;
+  waistCm?: number;
+  stepsCount?: number;
+  calorieAdjustmentKcal?: number;
   // Extended smart customer fields (backward compatible with legacy tracker!)
   dateIso?: string;
   updatedAt?: string;
@@ -2413,6 +2448,7 @@ export interface DailyStreakDayNode {
   mealLogged: boolean;
   qualified: boolean;
   isToday: boolean;
+  isFuture: boolean;
 }
 
 export interface DailyCheckinStreakSummary {
@@ -2445,6 +2481,8 @@ const STREAK_WEEKDAY_EN = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 /**
  * Computes consecutive check-in streak from real tracker entries where BOTH
  * workout completion and meal logging are recorded on the same day.
+ * Displays the current Monday -> Sunday week so today's exact weekday (e.g. Jimco)
+ * is unmistakably highlighted and future weekdays are never falsely marked.
  */
 export function computeDailyCheckinStreak(params: {
   allTrackers: Record<string, ExtendedDayTrackerEntry>;
@@ -2452,24 +2490,22 @@ export function computeDailyCheckinStreak(params: {
   todayDayNum: number;
   startDateIso?: string;
 }): DailyCheckinStreakSummary {
-  const { allTrackers, todayDateIso, todayDayNum, startDateIso } = params;
+  const { allTrackers, todayDateIso, todayDayNum } = params;
   const byDate = new Map<string, { workoutDone: boolean; mealLogged: boolean }>();
 
   for (const [key, entry] of Object.entries(allTrackers || {})) {
     if (!entry || typeof entry !== 'object') continue;
     const dayNum = Number(key);
-    let resolvedDate =
-      typeof entry.dateIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.dateIso)
-        ? entry.dateIso
-        : '';
-    if (!resolvedDate && Number.isFinite(dayNum) && dayNum >= 1) {
-      if (startDateIso && /^\d{4}-\d{2}-\d{2}$/.test(startDateIso)) {
-        resolvedDate = shiftIsoDateDays(startDateIso, dayNum - 1);
-      } else if (Number.isFinite(todayDayNum) && todayDayNum >= 1) {
-        resolvedDate = shiftIsoDateDays(todayDateIso, dayNum - todayDayNum);
-      }
+    let resolvedDate = '';
+    if (Number.isFinite(dayNum) && dayNum === todayDayNum) {
+      // Today's active day slot must always map to todayDateIso (never drift to another weekday)
+      resolvedDate = todayDateIso;
+    } else if (typeof entry.dateIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.dateIso)) {
+      resolvedDate = entry.dateIso;
+    } else if (Number.isFinite(dayNum) && dayNum >= 1 && Number.isFinite(todayDayNum) && todayDayNum >= 1) {
+      resolvedDate = shiftIsoDateDays(todayDateIso, dayNum - todayDayNum);
     }
-    if (!resolvedDate) continue;
+    if (!resolvedDate || resolvedDate > todayDateIso) continue;
 
     const workoutDone = Boolean(
       entry.workout ||
@@ -2517,7 +2553,7 @@ export function computeDailyCheckinStreak(params: {
 
   // Compute all-time best consecutive streak from sorted qualifying dates
   const qualifiedDates = Array.from(byDate.entries())
-    .filter(([, rec]) => rec.workoutDone && rec.mealLogged)
+    .filter(([iso, rec]) => iso <= todayDateIso && rec.workoutDone && rec.mealLogged)
     .map(([iso]) => iso)
     .sort((a, b) => a.localeCompare(b));
 
@@ -2534,11 +2570,16 @@ export function computeDailyCheckinStreak(params: {
     prevIso = iso;
   }
 
-  // Build trailing 7-day calendar strip ending today
+  // Build current Monday -> Sunday calendar week (matching WeeklyProgressSection)
+  const todayDow = getIsoWeekdayIndex(todayDateIso); // 0=Sun..6=Sat
+  const daysSinceMonday = (todayDow + 6) % 7; // Mon=0, Tue=1, ..., Fri=4, Sat=5, Sun=6
+  const weekMondayIso = shiftIsoDateDays(todayDateIso, -daysSinceMonday);
+
   const last7Days: DailyStreakDayNode[] = [];
-  for (let offset = -6; offset <= 0; offset++) {
-    const iso = shiftIsoDateDays(todayDateIso, offset);
-    const rec = byDate.get(iso);
+  for (let i = 0; i < 7; i++) {
+    const iso = shiftIsoDateDays(weekMondayIso, i);
+    const isFuture = iso > todayDateIso;
+    const rec = isFuture ? undefined : byDate.get(iso);
     const dow = getIsoWeekdayIndex(iso);
     const wDone = Boolean(rec?.workoutDone);
     const mDone = Boolean(rec?.mealLogged);
@@ -2548,8 +2589,9 @@ export function computeDailyCheckinStreak(params: {
       dayShortEn: STREAK_WEEKDAY_EN[dow] || 'D',
       workoutDone: wDone,
       mealLogged: mDone,
-      qualified: wDone && mDone,
-      isToday: offset === 0,
+      qualified: !isFuture && wDone && mDone,
+      isToday: iso === todayDateIso,
+      isFuture,
     });
   }
 

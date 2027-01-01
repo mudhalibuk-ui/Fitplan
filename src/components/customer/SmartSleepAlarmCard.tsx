@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlarmClock, Check, Clock, Moon, Sun } from 'lucide-react';
 import {
+  computeActualSleepHoursFromSession,
   computeSleepDurationHours,
   computeWakeTimeHhmm,
   getCurrentHhmmInTimezone,
@@ -56,7 +57,11 @@ export function SmartSleepAlarmCard({
   // State 1: Active sleep session running (customer tapped "Waan seexanayaa")
   if (activeSleepSession) {
     const nowHhmm = getCurrentHhmmInTimezone(reminders.timezone);
-    const nowHours = computeSleepDurationHours(activeSleepSession.bedtimeHhmm, nowHhmm);
+    const actualElapsedHours = computeActualSleepHoursFromSession(
+      activeSleepSession,
+      activeSleepSession.bedtimeHhmm,
+      nowHhmm,
+    );
 
     return (
       <WellnessCard className="bg-[#0F2C20] dark:bg-[#0E241B] border-[#1F543D] text-white space-y-4 p-4 sm:p-5">
@@ -74,8 +79,8 @@ export function SmartSleepAlarmCard({
               </h3>
               <p className="text-xs text-[#CDE0D7] font-mono-tabular mt-0.5">
                 {so
-                  ? `Seexatay ${activeSleepSession.bedtimeHhmm} · Alarm ${activeSleepSession.wakeTimeHhmm} (${activeSleepSession.targetHours} saac)`
-                  : `Slept ${activeSleepSession.bedtimeHhmm} · Alarm ${activeSleepSession.wakeTimeHhmm} (${activeSleepSession.targetHours}h)`}
+                  ? `Seexatay ${activeSleepSession.bedtimeHhmm} · Hadda ${nowHhmm} (${actualElapsedHours} saac) · Alarm ${activeSleepSession.wakeTimeHhmm}`
+                  : `Slept ${activeSleepSession.bedtimeHhmm} · Now ${nowHhmm} (${actualElapsedHours}h) · Alarm ${activeSleepSession.wakeTimeHhmm}`}
               </p>
             </div>
           </div>
@@ -94,8 +99,8 @@ export function SmartSleepAlarmCard({
               type="button"
               onClick={() =>
                 onCompleteSleepWake(
-                  activeSleepSession.wakeTimeHhmm,
-                  activeSleepSession.targetHours,
+                  nowHhmm,
+                  actualElapsedHours,
                   activeSleepSession.bedtimeHhmm,
                 )
               }
@@ -104,8 +109,8 @@ export function SmartSleepAlarmCard({
               <Sun className="w-4 h-4 shrink-0" />
               <span>
                 {so
-                  ? `Haa, Waan Soo Kacay (${activeSleepSession.targetHours} saac)`
-                  : `Yes, Awake (${activeSleepSession.targetHours}h)`}
+                  ? `Haa, Hadda Soo Kacay (${actualElapsedHours} saac)`
+                  : `Yes, Awake Now (${actualElapsedHours}h)`}
               </span>
             </button>
 
@@ -155,7 +160,7 @@ export function SmartSleepAlarmCard({
               </div>
               <p className="text-[11px] text-[#CDE0D7] font-mono-tabular">
                 {so
-                  ? `Xisaabta: ${activeSleepSession.bedtimeHhmm} → ${earlyWakeHhmm} = ${previewEarlyHours} saac (Hadda: ${nowHhmm} ≈ ${nowHours} saac)`
+                  ? `Xisaabta: ${activeSleepSession.bedtimeHhmm} → ${earlyWakeHhmm} = ${previewEarlyHours} saac (Hadda: ${nowHhmm} ≈ ${actualElapsedHours} saac)`
                   : `Calculated: ${activeSleepSession.bedtimeHhmm} → ${earlyWakeHhmm} = ${previewEarlyHours}h`}
               </p>
             </div>

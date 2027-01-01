@@ -65,6 +65,8 @@ import {
   type SolvedCompoundMeal,
   type VerifiedFoodItem,
 } from '../../lib/clinicalCompoundMeals';
+import { CustomDrinkBuilderCard, type CustomDrinkLogPayload } from './CustomDrinkBuilderCard';
+import { ExtraFoodLogCard, type ExtraFoodLogPayload } from './ExtraFoodLogCard';
 
 interface SmartMealPlanViewProps {
   lang: AppLanguage;
@@ -98,6 +100,8 @@ interface SmartMealPlanViewProps {
   waterTargetGlasses?: number;
   waterTargetMl?: number;
   onUpdateWaterGlasses?: (nextGlasses: number) => void;
+  onLogCustomDrink?: (payload: CustomDrinkLogPayload) => void;
+  onLogExtraFood?: (payload: ExtraFoodLogPayload) => void;
 }
 
 const SLOT_TITLES: Record<ReplaceableMealSlot, { so: string; en: string }> = {
@@ -152,6 +156,8 @@ export function SmartMealPlanView({
   waterTargetGlasses = 8,
   waterTargetMl = 2000,
   onUpdateWaterGlasses,
+  onLogCustomDrink,
+  onLogExtraFood,
 }: SmartMealPlanViewProps) {
   const so = lang === 'so';
   const activeMode: ActiveMealPlanningMode = toActiveMealPlanningMode(
@@ -819,39 +825,256 @@ export function SmartMealPlanView({
               <span>{so ? sweetenerRule.drinkInstructionSo : sweetenerRule.drinkInstructionEn}</span>
             </div>
 
-            {/* Clean Unified List of Daily Drinks */}
-            <WellnessCard className="p-4 space-y-3">
-              <div className="flex items-center gap-2">
-                <Coffee className="w-4 h-4 text-[#16A36A]" />
-                <h3 className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">
-                  {so ? 'Cabitaanada La Oggol Yahay' : 'Recommended Drinks'}
-                </h3>
+            {/* Sameyso Cabitaan — Interactive Custom Fruit/Veg/Shake Builder */}
+            {onLogCustomDrink && (
+              <CustomDrinkBuilderCard
+                lang={lang}
+                userGoal={userGoal}
+                targetDailyCalories={snapshot.goalSummary.targetCalories}
+                consumedCaloriesToday={Object.values(todayTracker.consumedMeals || {}).reduce(
+                  (sum, item) => sum + (Number(item?.consumedKcal) || 0),
+                  0,
+                )}
+                customDrinksLoggedToday={Number(todayTracker.customDrinksCount) || 0}
+                onLogCustomDrink={onLogCustomDrink}
+              />
+            )}
+
+            {/* Clean Unified List of Daily Drinks (including Homemade Natural Juices & Shakes) */}
+            <WellnessCard className="p-4 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Coffee className="w-4 h-4 text-[#16A36A]" />
+                  <h3 className="text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">
+                    {so ? 'Cabitaanada La Oggol Yahay (Sameys & Caadi)' : 'Approved Homemade & Daily Drinks'}
+                  </h3>
+                </div>
+                <span className="text-[10px] font-extrabold font-mono-tabular text-[#16A36A] dark:text-[#34D399]">
+                  {so
+                    ? `Xadka Sameyska: ${Number(todayTracker.customDrinksCount) || 0}/1 maanta`
+                    : `Homemade Cap: ${Number(todayTracker.customDrinksCount) || 0}/1 today`}
+                </span>
               </div>
-              <div className="divide-y divide-[#E8ECEA] dark:divide-[#243B31]">
-                {unifiedDrinks.regular.map((drink) => {
-                  const servingMl = drink.id === 'drink_biyo' ? 250 : 200;
-                  const kcal = Math.round((drink.kcalPerBase * servingMl) / 100);
-                  const prot = Number(((drink.proteinPerBase * servingMl) / 100).toFixed(1));
-                  const carb = Number(((drink.carbsPerBase * servingMl) / 100).toFixed(1));
-                  return (
-                    <div key={drink.id} className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-[#123D2B] dark:text-[#ECF4EF]">
-                          {so ? drink.nameSo : drink.nameEn}
+
+              {/* Recommended Homemade Natural Juices & Shakes */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-extrabold text-[#123D2B] dark:text-[#E8B86D]">
+                  {so ? 'Cabitaanada Sameyska Dabiiciga ah (Ugu badnaan 1 koob/maalin)' : 'Approved Homemade Natural Juices & Shakes (Max 1/day)'}
+                </div>
+                <div className="divide-y divide-[#E8ECEA] dark:divide-[#243B31]">
+                  {[
+                    {
+                      id: 'hm_seytuun',
+                      nameSo: 'Seytuun Fresh (Guava)',
+                      nameEn: 'Fresh Guava Juice',
+                      noteSo: 'Vitamin C aad u sareeya (difaac & maqaar) · Quraac / Qado / Snack · 250ml',
+                      noteEn: 'High Vitamin C for immunity & skin · Breakfast / Lunch / Snack · 250ml',
+                      kcal: 95,
+                      p: 3.5,
+                      c: 20,
+                      f: 1.2,
+                      grams: 250,
+                      slot: 'snack' as const,
+                    },
+                    {
+                      id: 'hm_liin_macaan',
+                      nameSo: 'Liin Macaan / Bambelmo Fresh',
+                      nameEn: 'Fresh Orange / Grapefruit Juice',
+                      noteSo: 'Difaac & firfircooni dabiici ah (sonkor la’aan) · Quraac / Qado · 250ml',
+                      noteEn: 'Natural immunity & vitality (no added sugar) · Breakfast / Lunch · 250ml',
+                      kcal: 105,
+                      p: 1.8,
+                      c: 24,
+                      f: 0.4,
+                      grams: 250,
+                      slot: 'lunch' as const,
+                    },
+                    {
+                      id: 'hm_liin_dhanaan',
+                      nameSo: 'Liin Dhanaan + Biyo (+ Nacnaac)',
+                      nameEn: 'Fresh Lemon Water (+ Mint)',
+                      noteSo: 'Aad u fudud — ku fiican Casho, Qado & miisaan dhimis · 300ml',
+                      noteEn: 'Ultra-light — ideal for Dinner, Lunch & weight loss · 300ml',
+                      kcal: 15,
+                      p: 0.3,
+                      c: 4.5,
+                      f: 0,
+                      grams: 300,
+                      slot: 'dinner' as const,
+                    },
+                    {
+                      id: 'hm_karooto_tufaax',
+                      nameSo: 'Karooto + Tufaax Fresh',
+                      nameEn: 'Fresh Carrot + Apple Blend',
+                      noteSo: 'Iftiinka maqaarka, aragga & nadiifinta jirka · Qado / Snack · 250ml',
+                      noteEn: 'Skin glow, vision & antioxidants · Lunch / Snack · 250ml',
+                      kcal: 120,
+                      p: 1.5,
+                      c: 28,
+                      f: 0.5,
+                      grams: 250,
+                      slot: 'snack' as const,
+                    },
+                    {
+                      id: 'hm_ananaas_sinjibiil',
+                      nameSo: 'Ananaas + Sinjibiil Fresh',
+                      nameEn: 'Pineapple + Ginger Blend',
+                      noteSo: 'Dheefshiidka, difaaca & barar-yaraynta · Qado / Snack · 250ml',
+                      noteEn: 'Digestion, immunity & anti-inflammatory · Lunch / Snack · 250ml',
+                      kcal: 110,
+                      p: 1.2,
+                      c: 27,
+                      f: 0.3,
+                      grams: 250,
+                      slot: 'lunch' as const,
+                    },
+                    {
+                      id: 'hm_qare_nacnaac',
+                      nameSo: 'Qare + Nacnaac / Qajaar',
+                      nameEn: 'Watermelon + Mint / Cucumber',
+                      noteSo: 'Fuuq-celin degdeg ah & kulaylka · Qado / Casho / Jimicsi kadib · 300ml',
+                      noteEn: 'Instant hydration · Lunch / Dinner / Post-workout · 300ml',
+                      kcal: 70,
+                      p: 1.5,
+                      c: 17,
+                      f: 0.3,
+                      grams: 300,
+                      slot: 'dinner' as const,
+                    },
+                    {
+                      id: 'hm_cambo_caano',
+                      nameSo: 'Cambo + Caano (Mango Shake)',
+                      nameEn: 'Mango + Milk Shake',
+                      noteSo: 'Tamar dabiici ah & borotiin · Quraac / Snack · 320ml',
+                      noteEn: 'Natural energy & protein · Breakfast / Snack · 320ml',
+                      kcal: 245,
+                      p: 8.5,
+                      c: 41,
+                      f: 5.0,
+                      grams: 320,
+                      slot: 'breakfast' as const,
+                    },
+                    {
+                      id: 'hm_power_shake',
+                      nameSo: 'Caano + Moos + Timir + Buskud + Lows',
+                      nameEn: 'Milk + Banana + Dates + Biscuit + Peanuts Shake',
+                      noteSo: 'Shake culus oo tamar & miisaan/murqo kordhin ah · Quraac / Jimicsi kadib · 400ml',
+                      noteEn: 'Calorie & protein-rich shake for muscle/weight gain · Breakfast / Post-workout · 400ml',
+                      kcal: 465,
+                      p: 15.5,
+                      c: 64,
+                      f: 16.5,
+                      grams: 400,
+                      slot: 'breakfast' as const,
+                    },
+                  ].map((hm) => {
+                    const isFatLossGoal = /loss|dhim|yar|cut|baruur/i.test(userGoal || '');
+                    const blockedForFatLoss = isFatLossGoal && hm.kcal >= 240;
+                    const capReached = (Number(todayTracker.customDrinksCount) || 0) >= 1;
+                    const isDisabled = blockedForFatLoss || capReached;
+                    return (
+                      <div key={hm.id} className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-2.5">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-sm font-bold text-[#123D2B] dark:text-[#ECF4EF]">
+                              {so ? hm.nameSo : hm.nameEn}
+                            </span>
+                            {blockedForFatLoss && (
+                              <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-[#FEF2F2] dark:bg-[#3A1616] text-[#B91C1C] dark:text-[#FCA5A5]">
+                                {so ? 'Miisaan Dhimis Uma Fiicna' : 'Gain Only'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6] mt-0.5 leading-snug">
+                            {so ? hm.noteSo : hm.noteEn}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6] mt-0.5">
-                          {drink.noteSo}
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="text-right font-mono-tabular">
+                            <div className={`text-xs font-extrabold ${blockedForFatLoss ? 'text-[#B91C1C] dark:text-[#FCA5A5]' : 'text-[#16A36A]'}`}>
+                              {hm.kcal} kcal
+                            </div>
+                            <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">
+                              {hm.p}g P · {hm.c}g C
+                            </div>
+                          </div>
+                          {onLogCustomDrink && (
+                            <button
+                              type="button"
+                              disabled={isDisabled}
+                              onClick={() => {
+                                if (isDisabled) return;
+                                onLogCustomDrink({
+                                  slot: hm.slot,
+                                  nameSo: hm.nameSo,
+                                  nameEn: hm.nameEn,
+                                  totalGrams: hm.grams,
+                                  kcal: hm.kcal,
+                                  proteinG: hm.p,
+                                  carbsG: hm.c,
+                                  fatG: hm.f,
+                                  ingredientsSummarySo: hm.noteSo,
+                                });
+                              }}
+                              aria-label={so ? `Diiwaangeli ${hm.nameSo}` : `Log ${hm.nameEn}`}
+                              className={`min-h-[36px] px-2.5 rounded-lg border text-[11px] font-extrabold inline-flex items-center gap-1 transition whitespace-nowrap ${
+                                isDisabled
+                                  ? 'bg-[#F1F5F9] dark:bg-[#192822] text-[#94A3B8] dark:text-[#5B7569] border-[#E2E8F0] dark:border-[#243B31] cursor-not-allowed'
+                                  : 'bg-[#EFFAF4] dark:bg-[#143025] hover:bg-[#16A36A] text-[#123D2B] dark:text-[#A7F3D0] hover:text-white border-[#BCE6D1] dark:border-[#1E523B]'
+                              }`}
+                            >
+                              {isDisabled ? <Lock className="w-3 h-3" /> : <Plus className="w-3.5 h-3.5" />}
+                              <span>
+                                {blockedForFatLoss
+                                  ? so
+                                    ? 'Xiran'
+                                    : 'Locked'
+                                  : capReached
+                                    ? '1/1'
+                                    : so
+                                      ? 'Cab'
+                                      : 'Log'}
+                              </span>
+                            </button>
+                          )}
                         </div>
                       </div>
-                      <div className="text-right shrink-0 font-mono-tabular">
-                        <div className="text-xs font-extrabold text-[#16A36A]">{kcal} kcal</div>
-                        <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">
-                          {servingMl}ml · {prot}g P · {carb}g C
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Everyday Regular Drinks */}
+              <div className="pt-3 border-t border-[#E8ECEA] dark:border-[#243B31] space-y-1.5">
+                <div className="text-[11px] font-extrabold text-[#5C6B63] dark:text-[#98B2A6]">
+                  {so ? 'Cabitaanada Caadiga ah (Shaah, Caano, Biyo)' : 'Everyday Drinks'}
+                </div>
+                <div className="divide-y divide-[#E8ECEA] dark:divide-[#243B31]">
+                  {unifiedDrinks.regular.map((drink) => {
+                    const servingMl = drink.id === 'drink_biyo' ? 250 : 200;
+                    const kcal = Math.round((drink.kcalPerBase * servingMl) / 100);
+                    const prot = Number(((drink.proteinPerBase * servingMl) / 100).toFixed(1));
+                    const carb = Number(((drink.carbsPerBase * servingMl) / 100).toFixed(1));
+                    return (
+                      <div key={drink.id} className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-[#123D2B] dark:text-[#ECF4EF]">
+                            {so ? drink.nameSo : drink.nameEn}
+                          </div>
+                          <div className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6] mt-0.5">
+                            {drink.noteSo}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0 font-mono-tabular">
+                          <div className="text-xs font-extrabold text-[#16A36A]">{kcal} kcal</div>
+                          <div className="text-[10px] text-[#5C6B63] dark:text-[#98B2A6]">
+                            {servingMl}ml · {prot}g P · {carb}g C
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             </WellnessCard>
 
@@ -1273,6 +1496,51 @@ export function SmartMealPlanView({
             );
           })}
         </div>
+
+        {/* Quick-access CTA to Sameyso Cabitaan from any meal tab */}
+        {selectedMenuTab !== 'drinks' && onLogCustomDrink && (
+          <button
+            type="button"
+            onClick={() => setSelectedMenuTab('drinks')}
+            className="w-full text-left rounded-2xl border border-[#DCE6DF] dark:border-[#243B31] bg-gradient-to-r from-[#EFFAF4] via-[#F7FBF8] to-[#FDF8EE] dark:from-[#12261E] dark:via-[#142820] dark:to-[#1F251A] px-4 py-3.5 flex items-center justify-between gap-3 hover:border-[#16A36A] transition"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-[#123D2B] text-[#E8B86D] flex items-center justify-center shrink-0">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-extrabold text-[#123D2B] dark:text-[#ECF4EF]">
+                  {so
+                    ? 'Sameyso Cabitaan / Shake Dabiici ah (23 Qudaar & Khudaar)'
+                    : 'Build a Natural Drink or Shake (23 Fruits & Add-ins)'}
+                </div>
+                <div className="text-[11px] text-[#5C6B63] dark:text-[#98B2A6] mt-0.5">
+                  {so
+                    ? 'Isku dar cambo, caano, timir, seytuun, karooto ama tufaax — qiyaasta & calories-ka toos u xisaabi.'
+                    : 'Mix mango, milk, dates, guava, carrot or apple — portions & calories auto-scaled to your goal.'}
+                </div>
+              </div>
+            </div>
+            <span className="text-xs font-extrabold text-[#16A36A] dark:text-[#34D399] whitespace-nowrap shrink-0">
+              {so ? 'Fur →' : 'Open →'}
+            </span>
+          </button>
+        )}
+
+        {/* Strict Off-Plan Food Accountability Log */}
+        {onLogExtraFood && (
+          <ExtraFoodLogCard
+            lang={lang}
+            targetDailyCalories={snapshot.goalSummary.targetCalories}
+            consumedCaloriesToday={Object.values(todayTracker.consumedMeals || {}).reduce(
+              (sum, item) => sum + (Number(item?.consumedKcal) || 0),
+              0,
+            )}
+            offPlanCountToday={Number(todayTracker.offPlanCount) || 0}
+            offPlanKcalToday={Number(todayTracker.offPlanKcal) || 0}
+            onLogExtraFood={onLogExtraFood}
+          />
+        )}
       </section>
 
       {/* Daily Totals, Active Mode Switcher & Frequency Controls */}
