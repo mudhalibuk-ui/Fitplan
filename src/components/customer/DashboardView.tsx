@@ -50,6 +50,7 @@ import { MotivationalQuoteCard } from './MotivationalQuoteCard';
 import { ProgressCelebrationCard } from './ProgressCelebrationCard';
 import { SmartSleepAlarmCard } from './SmartSleepAlarmCard';
 import { WeeklyProgressSection } from './WeeklyProgressSection';
+import { EnergyRecoveryCard } from './EnergyRecoveryCard';
 
 type DerivedNutritionTargets = ReturnType<typeof deriveNutritionTargetsFromBook>;
 
@@ -671,6 +672,19 @@ export function DashboardView({
           ))}
         </div>
       </section>
+
+      {/* B2. Energy & Recovery Science Card (Sleep + Water + Protein + 4-Week Cycle) */}
+      <EnergyRecoveryCard
+        lang={lang}
+        sleepHours={sleepHours}
+        waterGlasses={waterGlasses}
+        waterTargetGlasses={targets.waterTargetGlasses}
+        consumedKcal={consumedSummary.kcal}
+        targetKcal={Math.round(targets.targetCalories)}
+        consumedProteinG={consumedSummary.protein}
+        targetProteinG={Math.round(targets.proteinGrams)}
+        adaptedWorkout={adaptedWorkout}
+      />
 
       {/* C & D. DAILY HABITS + TODAY'S STATIC WORKOUT (Stacked Mobile Cards) */}
       <div className="space-y-5">

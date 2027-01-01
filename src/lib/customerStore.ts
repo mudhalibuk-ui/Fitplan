@@ -248,17 +248,23 @@ export function deriveNutritionTargetsFromBook(book: SavedUnlockedBook | null): 
             ? 1.32
             : 1.42;
     let tdee = bmr * mult;
-    if (goal.includes('lose')) tdee -= 380;
-    else if (goal.includes('gain')) tdee += 280;
+    if (goal.includes('lose') || goal.includes('loss') || goal.includes('dhim')) {
+      // Scientific safe 15-18% deficit (320-450 kcal) — prevents metabolic slowdown & energy crash
+      const safeDeficit = Math.max(320, Math.min(450, Math.round(tdee * 0.16)));
+      tdee -= safeDeficit;
+    } else if (goal.includes('gain') || goal.includes('kordh') || goal.includes('murq')) {
+      tdee += 300;
+    }
     const minKcal = gender === 'dumar' ? 1400 : 1600;
     targetCalories = Math.max(minKcal, Math.round(tdee / 25) * 25);
   }
 
+  const proteinPerKg = goal.includes('gain') || goal.includes('murq') ? 1.8 : 1.65;
   const proteinGrams =
     weightKg >= 35
-      ? Math.round(Math.max(70, Math.min(200, weightKg * 1.6)))
-      : Math.round((targetCalories * 0.25) / 4);
-  const fatGrams = Math.round((targetCalories * 0.27) / 9);
+      ? Math.round(Math.max(75, Math.min(210, weightKg * proteinPerKg)))
+      : Math.round((targetCalories * 0.27) / 4);
+  const fatGrams = Math.round((targetCalories * 0.26) / 9);
   const carbsGrams = Math.max(100, Math.round((targetCalories - proteinGrams * 4 - fatGrams * 9) / 4));
 
   const waterTargetMl =

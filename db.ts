@@ -493,6 +493,28 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS free_campaign_entries (
+      id VARCHAR(100) PRIMARY KEY,
+      campaign_slug VARCHAR(64) NOT NULL DEFAULT 'free30',
+      full_name VARCHAR(160) NOT NULL,
+      region VARCHAR(100) NOT NULL,
+      goal VARCHAR(64) NOT NULL,
+      ready_for_30_days TINYINT(1) NOT NULL DEFAULT 1,
+      whatsapp_raw VARCHAR(40) NOT NULL,
+      whatsapp_digits VARCHAR(32) NOT NULL,
+      lucky_number INT NOT NULL,
+      whatsapp_auto_sent TINYINT(1) NOT NULL DEFAULT 0,
+      is_winner TINYINT(1) NOT NULL DEFAULT 0,
+      drawn_at VARCHAR(64) NOT NULL DEFAULT '',
+      created_at VARCHAR(64) NOT NULL,
+      UNIQUE KEY uniq_campaign_lucky_number (campaign_slug, lucky_number),
+      UNIQUE KEY uniq_campaign_whatsapp (campaign_slug, whatsapp_digits),
+      INDEX idx_campaign_created (campaign_slug, created_at),
+      INDEX idx_campaign_winner (campaign_slug, is_winner)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   const [cols] = await pool.query<RowDataPacket[]>(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_orders' AND COLUMN_NAME = 'profile_snapshot'`
   );
@@ -826,6 +848,27 @@ function initSqliteDatabase(baseDir: string): DatabaseSync {
 
     CREATE INDEX IF NOT EXISTS idx_push_sub_pass ON push_subscriptions(pass_code);
     CREATE INDEX IF NOT EXISTS idx_push_sub_updated ON push_subscriptions(updated_at);
+
+    CREATE TABLE IF NOT EXISTS free_campaign_entries (
+      id TEXT PRIMARY KEY,
+      campaign_slug TEXT NOT NULL DEFAULT 'free30',
+      full_name TEXT NOT NULL,
+      region TEXT NOT NULL,
+      goal TEXT NOT NULL,
+      ready_for_30_days INTEGER NOT NULL DEFAULT 1,
+      whatsapp_raw TEXT NOT NULL,
+      whatsapp_digits TEXT NOT NULL,
+      lucky_number INTEGER NOT NULL CHECK (lucky_number >= 0 AND lucky_number <= 500),
+      whatsapp_auto_sent INTEGER NOT NULL DEFAULT 0,
+      is_winner INTEGER NOT NULL DEFAULT 0,
+      drawn_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      UNIQUE(campaign_slug, lucky_number),
+      UNIQUE(campaign_slug, whatsapp_digits)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_campaign_created ON free_campaign_entries(campaign_slug, created_at);
+    CREATE INDEX IF NOT EXISTS idx_campaign_winner ON free_campaign_entries(campaign_slug, is_winner);
 
     CREATE INDEX IF NOT EXISTS idx_visitor_sessions_last_active ON visitor_sessions(last_active_at);
     CREATE INDEX IF NOT EXISTS idx_visitor_sessions_highest_step ON visitor_sessions(highest_step);

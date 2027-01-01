@@ -124,6 +124,16 @@ export interface MonitoredSubscriber {
       waterTargetGlasses: number;
     };
   };
+  weeklyReport?: {
+    weekNum: number;
+    adherence7dPct: number;
+    weeklyWeightDeltaKg: number | null;
+    waistDeltaCm: number | null;
+    calorieDecisionSo: string;
+    actionStepsSo: string[];
+    isWeeklyReportDue: boolean;
+    whatsappWeeklyReportText: string;
+  };
   summary: {
     avgSleepHours: number;
     totalWorkoutsDone: number;
@@ -175,6 +185,7 @@ export function AdminSubscriberMonitor({ token, refreshSignal = 0 }: AdminSubscr
   const [filter, setFilter] = useState<MonitorFilter>('ALL');
   const [search, setSearch] = useState('');
   const [selectedPassCode, setSelectedPassCode] = useState<string | null>(null);
+  const [reportMode, setReportMode] = useState<'weekly' | 'daily'>('weekly');
   const [reportDraft, setReportDraft] = useState('');
   const [copiedPass, setCopiedPass] = useState('');
 
@@ -212,9 +223,13 @@ export function AdminSubscriberMonitor({ token, refreshSignal = 0 }: AdminSubscr
 
   useEffect(() => {
     if (selectedSubscriber) {
-      setReportDraft(selectedSubscriber.whatsappReportText);
+      if (reportMode === 'weekly' && selectedSubscriber.weeklyReport?.whatsappWeeklyReportText) {
+        setReportDraft(selectedSubscriber.weeklyReport.whatsappWeeklyReportText);
+      } else {
+        setReportDraft(selectedSubscriber.whatsappReportText);
+      }
     }
-  }, [selectedSubscriber]);
+  }, [selectedSubscriber, reportMode]);
 
   const filteredSubscribers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -744,13 +759,15 @@ export function AdminSubscriberMonitor({ token, refreshSignal = 0 }: AdminSubscr
               )}
             </div>
 
-            {/* Optional WhatsApp Daily Target Report Box */}
+            {/* Automatic Mentor Weekly & Daily WhatsApp Report Box */}
             <div className="rounded-2xl bg-[#0F1E2E] border border-[#10B981]/30 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <MessageCircle className="w-4 h-4 text-[#10B981]" />
                   <h4 className="text-xs font-extrabold text-[#F8FAFC]">
-                    Warbixinta Target-ka Maanta ee WhatsApp
+                    {reportMode === 'weekly'
+                      ? `Warbixinta Todobaadka Otomaatig (Isbuuca ${selectedSubscriber.weeklyReport?.weekNum || 1}aad)`
+                      : 'Warbixinta Target-ka Maanta ee WhatsApp'}
                   </h4>
                 </div>
                 <span
@@ -766,8 +783,51 @@ export function AdminSubscriberMonitor({ token, refreshSignal = 0 }: AdminSubscr
                 </span>
               </div>
 
+              {/* Weekly vs Daily Automatic Report Switch */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#0B1622] border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setReportMode('weekly')}
+                  className={`py-2 px-3 rounded-lg text-[11px] font-extrabold transition flex items-center justify-center gap-1.5 ${
+                    reportMode === 'weekly'
+                      ? 'bg-[#10B981] text-[#062117]'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <span>Warbixin Todobaadle (Auto)</span>
+                  {selectedSubscriber.weeklyReport?.isWeeklyReportDue && (
+                    <span className="px-1.5 py-0.5 rounded bg-black/20 text-[9px]">Due</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReportMode('daily')}
+                  className={`py-2 px-3 rounded-lg text-[11px] font-extrabold transition ${
+                    reportMode === 'daily'
+                      ? 'bg-[#10B981] text-[#062117]'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Warbixin Maalinle (Maanta)
+                </button>
+              </div>
+
+              {reportMode === 'weekly' && selectedSubscriber.weeklyReport && (
+                <div className="rounded-xl bg-[#0B1622] border border-[#10B981]/25 p-3 space-y-1.5 text-[11px]">
+                  <div className="font-extrabold text-[#10B981]">
+                    Go’aanka Cilmiyeed ee Todobaadka Xiga (Auto-Generated):
+                  </div>
+                  <div className="text-slate-200">{selectedSubscriber.weeklyReport.calorieDecisionSo}</div>
+                  {selectedSubscriber.weeklyReport.actionStepsSo.map((st, idx) => (
+                    <div key={idx} className="text-slate-400">
+                      • {st}
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <textarea
-                rows={7}
+                rows={reportMode === 'weekly' ? 11 : 7}
                 value={reportDraft}
                 onChange={(e) => setReportDraft(e.target.value)}
                 className="w-full rounded-xl bg-[#0B1622] border border-slate-700 p-3 text-xs text-slate-200 leading-relaxed focus:outline-none focus:border-[#10B981]"
@@ -787,9 +847,11 @@ export function AdminSubscriberMonitor({ token, refreshSignal = 0 }: AdminSubscr
                   >
                     <MessageCircle className="w-4 h-4" />
                     <span>
-                      {selectedSubscriber.whatsappDailyReportOptIn
-                        ? 'Dir Warbixinta Maanta (WhatsApp)'
-                        : 'Fur WhatsApp (Haddii uu codsaday)'}
+                      {reportMode === 'weekly'
+                        ? 'Dir Warbixinta Todobaadka (WhatsApp)'
+                        : selectedSubscriber.whatsappDailyReportOptIn
+                          ? 'Dir Warbixinta Maanta (WhatsApp)'
+                          : 'Fur WhatsApp (Haddii uu codsaday)'}
                     </span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>

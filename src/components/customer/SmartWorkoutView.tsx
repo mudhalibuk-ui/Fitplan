@@ -283,9 +283,11 @@ export function SmartWorkoutView({
         })}
         eyebrow={so ? 'JIMICSI · FITPLAN' : 'WORKOUT · FITPLAN'}
         amberBadge={
-          so
-            ? `Maalinta ${todayDayNum}aad · ${adaptedWorkout.adjustedDurationMin} daqiiqo`
-            : `Day ${todayDayNum} · ${adaptedWorkout.adjustedDurationMin} min`
+          adaptedWorkout.cycleBadgeSo
+            ? `${so ? adaptedWorkout.cycleBadgeSo : adaptedWorkout.cycleBadgeEn} · ${adaptedWorkout.adjustedDurationMin} ${so ? 'daq' : 'min'}`
+            : so
+              ? `Maalinta ${todayDayNum}aad · ${adaptedWorkout.adjustedDurationMin} daqiiqo`
+              : `Day ${todayDayNum} · ${adaptedWorkout.adjustedDurationMin} min`
         }
         title={so ? sessionTitleSo : sessionTitleEn}
         subtitle={

@@ -1318,6 +1318,32 @@ export function SmartMealPlanView({
                         </div>
                       )}
 
+                      {/* Scientific Carb & Energy Timing Callout */}
+                      {entry && (
+                        <div className="rounded-xl bg-[#F4F9F6] dark:bg-[#13251D] border border-[#DCE8E1] dark:border-[#243B31] px-3 py-2 text-[11px] text-[#1E4735] dark:text-[#B9D8CA] leading-snug">
+                          <strong className="font-extrabold text-[#123D2B] dark:text-[#E8B86D]">
+                            {so ? 'Cilmiga Tamarta & Waqtiga: ' : 'Energy & Carb Timing: '}
+                          </strong>
+                          <span>
+                            {slotObj.slotType === 'breakfast'
+                              ? so
+                                ? 'Burootiin + karb nadiif ah — waxay xasiliyaan sonkorta dhiigga waxayna ku siiyaan firfircooni subaxnimo oo aan daal lahayn.'
+                                : 'Protein + clean carbs stabilize blood sugar for steady morning energy without crashes.'
+                              : slotObj.slotType === 'lunch'
+                                ? so
+                                  ? 'Shidaalka jimicsiga & shaqada — karbohaydraytka iyo burootiinku waxay murqaha ku shubaan tamar nadiif ah.'
+                                  : 'Primary workout & afternoon fuel — complex carbs + protein power muscles and focus.'
+                                : slotObj.slotType === 'dinner'
+                                  ? so
+                                    ? 'Casho fudud oo burootiin & khudaar u badan — waxay fududaysaa hurdo qoto dheer (7–8h) iyo soo kabashada habeenkii.'
+                                    : 'Lighter protein-and-veggie dinner supports deep restorative sleep and overnight recovery.'
+                                  : so
+                                    ? 'Cunto yar oo qiyaasan — waxay ka hortagtaa gaajada daran waxayna ilaalisaa tamarta maalinta.'
+                                    : 'Measured snack prevents afternoon energy dips and protects against overeating.'}
+                          </span>
+                        </div>
+                      )}
+
                       {/* Ingredient Grams Preview (Clean, scannable) */}
                       {entry && (
                         <div className="rounded-2xl bg-[#F8FAF8] border border-[#EDF2EE] p-4 space-y-2">

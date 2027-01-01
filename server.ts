@@ -7020,6 +7020,108 @@ Rules:
             (d) => d.breakfast || d.lunch || d.dinner || d.snacks || d.workout || d.sleepHours > 0 || d.waterGlasses > 0,
           );
 
+          // Automatic Mentor Weekly Report (7-day scientific rollup + next-week coaching decision)
+          const weekNum = Math.floor((Math.max(1, currentDayNum) - 1) / 7) + 1;
+          const isLossGoal = goalKey.includes('loss') || goalKey.includes('dhim');
+          const isGainGoal = goalKey.includes('gain') || goalKey.includes('kordh') || goalKey.includes('murq');
+
+          // Compute 7-day average adherence
+          let adhSum = 0;
+          let adhDays = 0;
+          for (const d of recent7) {
+            const hasAny = d.breakfast || d.lunch || d.dinner || d.workout || d.sleepHours > 0 || d.waterGlasses > 0;
+            if (!hasAny) continue;
+            adhDays += 1;
+            const mc = [d.breakfast, d.lunch, d.dinner].filter(Boolean).length;
+            const raw =
+              Math.min(1, mc / 3) * 45 +
+              Math.min(1, d.waterGlasses / Math.max(1, targets.waterTargetGlasses)) * 20 +
+              Math.min(1, d.sleepHours / 7) * 15 +
+              (d.workout ? 20 : 0) -
+              Math.min(35, d.offPlanCount * 15);
+            adhSum += Math.max(0, Math.min(100, Math.round(raw)));
+          }
+          const adherence7dPct = adhDays > 0 ? Math.round(adhSum / adhDays) : 0;
+
+          const weightHistoryAsc = [...dayEntries]
+            .filter((d) => d.weightKg !== null)
+            .sort((a, b) => a.dayNum - b.dayNum);
+          const latestW = weightHistoryAsc[weightHistoryAsc.length - 1]?.weightKg ?? currentWeightKg;
+          const prevW =
+            weightHistoryAsc.length >= 2
+              ? weightHistoryAsc[weightHistoryAsc.length - 2].weightKg
+              : startWeightKg;
+          const weeklyWeightDeltaKg =
+            latestW !== null && prevW !== null ? Math.round((latestW - prevW) * 10) / 10 : null;
+          const waistDeltaCm =
+            latestWaistEntry?.waistCm != null &&
+            firstWaistEntry?.waistCm != null &&
+            latestWaistEntry.dayNum !== firstWaistEntry.dayNum
+              ? Math.round((latestWaistEntry.waistCm - firstWaistEntry.waistCm) * 10) / 10
+              : null;
+
+          // Scientific Next-Week Decision
+          const actionStepsSo: string[] = [];
+          let calorieDecisionSo = 'Kalooriga wax ha ka beddelin — isbeddelku si sax ah ayuu u socdaa.';
+          if (adherence7dPct < 80) {
+            calorieDecisionSo = `Kalooriga wax ha ka beddelin weli — raacitaanku waa ${adherence7dPct}%. Gaar ≥85% raacitaan (0 qalad Off-Plan).`;
+          } else if (isLossGoal && weeklyWeightDeltaKg !== null && weeklyWeightDeltaKg >= -0.15) {
+            calorieDecisionSo = 'Hagaajin Cilmiyeed: Macmiilku wuxuu u diyaar yahay −150 kcal Auto-Adjust todobaadka xiga.';
+          } else if (isGainGoal && weeklyWeightDeltaKg !== null && weeklyWeightDeltaKg <= 0.15) {
+            calorieDecisionSo = 'Hagaajin Cilmiyeed: Ku dar +150 kcal cunto nadiif ah todobaadka xiga.';
+          }
+
+          if (pillar4Status !== 'pass') {
+            actionStepsSo.push('Hurdada gaarsii 7–8 saac & biyaha buuxi si tamarta (energy) iyo gubashada dufanku u kordhaan.');
+          }
+          if (pillar2Status !== 'pass') {
+            actionStepsSo.push(`Kordhi burootiinka cunto kasta (yoolka: ${targets.targetProteinG}g/maalin) si murqaha u dhismaan gaajaduna u yaraato.`);
+          }
+          if (pillar3Status !== 'pass') {
+            actionStepsSo.push('Dhammaystir ugu yaraan 4 jimicsi todobaadkii + 7,000 tallaabo maalmaha nasiinada firfircoon.');
+          } else {
+            const cycleWeekNext = (weekNum % 4) + 1;
+            actionStepsSo.push(
+              cycleWeekNext === 4
+                ? 'Todobaadka xiga waa Deload (Soo Kabasho) — yaree culeyska 20% si murqaha & tamartu u cusboonaadaan.'
+                : 'Progressive Overload: Jimicsiga todobaadka xiga ku dar +2 reps wareeg kasta.',
+            );
+          }
+
+          const statusWordSo = (st: 'pass' | 'warn' | 'fail' | 'nodata') =>
+            st === 'pass' ? 'Sax ✓' : st === 'warn' ? 'Dabagal ⚠️' : st === 'fail' ? 'Digniin 🚨' : 'Xog la’aan';
+
+          // Weekly report is automatically highlighted as due every 7th day or on Fri/Sat in Mogadishu
+          const mogadishuWeekday = new Intl.DateTimeFormat('en-US', {
+            timeZone: 'Africa/Mogadishu',
+            weekday: 'short',
+          }).format(new Date(nowMs));
+          const isWeeklyReportDue =
+            currentDayNum % 7 === 0 || mogadishuWeekday === 'Fri' || mogadishuWeekday === 'Sat';
+
+          const whatsappWeeklyReportText = [
+            `📊 *WARBIXINTA TODOBAADKA (Isbuuca ${weekNum}aad) — ${fullName}*`,
+            `🎯 Yoolka: ${goalLabel} · Qiimeynta 4-ta Tiir: *${pillarPoints}/100* · Raacitaan 7d: *${adherence7dPct}%*`,
+            '',
+            '*1. Natiijada Jirka (Tiirka 5aad):*',
+            `• Miisaanka: ${prevW !== null ? `${prevW} kg → ` : ''}${latestW !== null ? `${latestW} kg` : 'Weli lama gelin'}${weeklyWeightDeltaKg !== null ? ` (${weeklyWeightDeltaKg > 0 ? '+' : ''}${weeklyWeightDeltaKg} kg)` : ''}`,
+            latestWaistEntry?.waistCm
+              ? `• Wareegga Caloosha: ${latestWaistEntry.waistCm} cm${waistDeltaCm !== null ? ` (${waistDeltaCm > 0 ? '+' : ''}${waistDeltaCm} cm)` : ''}`
+              : '• Wareegga Caloosha: Fadlan geli Cabbirka Todobaadlaha ah (Horumarkayga).',
+            '',
+            '*2. Qiimeynta Mentorka (4-ta Tiir — 7d):*',
+            `• Kalooriga: ${avgCalories7d || '—'}/${targets.targetCalories} kcal · Off-Plan: ${offPlanEvents7d}× (${statusWordSo(pillar1Status)})`,
+            `• Burootiinka: ${avgProtein7d || '—'}/${targets.targetProteinG}g · ${proteinPct}% (${statusWordSo(pillar2Status)})`,
+            `• Jimicsi & Tallaabo: ${workouts7d}× jimicsi · ${avgSteps7d ? `${avgSteps7d} tallaabo/d` : 'Tallaabo lama gelin'} (${statusWordSo(pillar3Status)})`,
+            `• Hurdo & Biyo: ${avgSleepHours || '—'}h hurdo · ${avgWater7d || '—'}/${targets.waterTargetGlasses} koob biyo (${statusWordSo(pillar4Status)})`,
+            '',
+            '*3. Go’aanka Cilmiyeed ee Todobaadka Xiga:*',
+            `• ${calorieDecisionSo}`,
+            ...actionStepsSo.map((step, i) => `• Tallaabada ${i + 1}aad: ${step}`),
+            '',
+            'Si joogto ah u wad — FitPlan Somalia 💚',
+          ].join('\n');
+
           return {
             passCode: p.pass_code,
             orderReferenceId: p.order_reference_id,
@@ -7094,6 +7196,16 @@ Rules:
                 avgWater7d,
                 waterTargetGlasses: targets.waterTargetGlasses,
               },
+            },
+            weeklyReport: {
+              weekNum,
+              adherence7dPct,
+              weeklyWeightDeltaKg,
+              waistDeltaCm,
+              calorieDecisionSo,
+              actionStepsSo,
+              isWeeklyReportDue,
+              whatsappWeeklyReportText,
             },
             summary: {
               avgSleepHours,
@@ -8995,6 +9107,559 @@ Rules:
     } catch (err) {
       console.error('Admin update assistant status error:', redactSensitiveTokens(String(err)));
       return res.status(500).json({ success: false, message: 'Cusboonaysiinta xaaladda way fashilantay.' });
+    }
+  });
+
+  // =========================================================================
+  // 30-DAY FREE FITPLAN SOCIAL MEDIA CAMPAIGN (UNIQUE NUMBERS 0..500, 30 WINNERS)
+  // =========================================================================
+  const FREE30_CAMPAIGN_SLUG = 'free30';
+  const FREE30_MIN_NUM = 0;
+  const FREE30_MAX_NUM = 500;
+  const FREE30_TOTAL_SLOTS = FREE30_MAX_NUM - FREE30_MIN_NUM + 1; // 501 numbers (0..500)
+  const FREE30_WINNER_TARGET = 30;
+  const FREE30_GOAL_LABELS: Record<string, string> = {
+    loss: 'Miisaan Dhimis & Calool Yarayn',
+    gain: 'Miisaan & Murqo Kordhin',
+    lean: 'Jir Fudud & Adkeysi (Toning)',
+    fitness: 'Fayoqab, Tamar & Caafimaad Guud',
+    football: 'Xawaare & Ciyaaraha (Kubadda Cagta)',
+  };
+
+  function normalizeCampaignWhatsAppDigits(raw: unknown): string {
+    const digits = String(raw || '').replace(/\D+/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('00') && digits.length >= 11) {
+      return digits.slice(2, 17);
+    }
+    if (digits.startsWith('252') && digits.length >= 11 && digits.length <= 13) {
+      return digits;
+    }
+    if (digits.startsWith('0') && digits.length >= 9 && digits.length <= 10) {
+      const rest = digits.slice(1);
+      if (/^(6[1-9]|7[0-9]|9[0-9])/.test(rest)) {
+        return `252${rest}`;
+      }
+    }
+    if (digits.length === 9 && /^(6[1-9]|7[0-9]|9[0-9])/.test(digits)) {
+      return `252${digits}`;
+    }
+    if (digits.length >= 9 && digits.length <= 15) {
+      return digits;
+    }
+    return '';
+  }
+
+  async function isFree30CampaignOpen(): Promise<boolean> {
+    const raw = await getSetting('campaign_free30_open', '1');
+    return raw !== '0';
+  }
+
+  async function getFree30TakenNumbers(): Promise<number[]> {
+    const rows = await db.all<{ lucky_number: number }>(
+      'SELECT lucky_number FROM free_campaign_entries WHERE campaign_slug = ? ORDER BY lucky_number ASC',
+      [FREE30_CAMPAIGN_SLUG],
+    );
+    return rows
+      .map((r) => Number(r.lucky_number))
+      .filter((n) => Number.isInteger(n) && n >= FREE30_MIN_NUM && n <= FREE30_MAX_NUM);
+  }
+
+  // Public: read taken numbers (0..500) & open status ONLY — never exposes entrant PII
+  app.get(
+    '/api/campaign/free30/numbers',
+    rateLimitMiddleware('campaign-free30-read', 90, 60 * 1000),
+    async (_req, res) => {
+      try {
+        const [isOpen, takenNumbers, supportWaRaw] = await Promise.all([
+          isFree30CampaignOpen(),
+          getFree30TakenNumbers(),
+          getSetting('support_whatsapp_number', ''),
+        ]);
+        const supportWhatsappDigits = sanitizeWhatsappNumber(supportWaRaw);
+        return res.json({
+          success: true,
+          campaignSlug: FREE30_CAMPAIGN_SLUG,
+          isOpen,
+          minNumber: FREE30_MIN_NUM,
+          maxNumber: FREE30_MAX_NUM,
+          totalSlots: FREE30_TOTAL_SLOTS,
+          winnerSlots: FREE30_WINNER_TARGET,
+          takenCount: takenNumbers.length,
+          remainingCount: Math.max(0, FREE30_TOTAL_SLOTS - takenNumbers.length),
+          takenNumbers,
+          supportWhatsappConfigured: isWhatsappSupportConfigured(supportWhatsappDigits),
+        });
+      } catch (err) {
+        console.error('Campaign numbers read error:', redactSensitiveTokens(String(err)));
+        return res.status(500).json({
+          success: false,
+          message: 'Soo dejinta lambarada banaan way fashilantay. Fadlan mar kale isku day.',
+        });
+      }
+    },
+  );
+
+  // Public: submit campaign entry and atomically lock a unique number 0..500
+  app.post(
+    '/api/campaign/free30/register',
+    rateLimitMiddleware('campaign-free30-register', 12, 10 * 60 * 1000),
+    async (req, res) => {
+      try {
+        const isOpen = await isFree30CampaignOpen();
+        if (!isOpen) {
+          return res.status(403).json({
+            success: false,
+            code: 'CAMPAIGN_CLOSED',
+            message: 'Is-diiwaangelinta ololaha 30 maalmood ee FitPlan Free ah hadda way xiran tahay.',
+          });
+        }
+
+        const fullName = sanitizeText(req.body?.fullName, 120);
+        const region = sanitizeText(req.body?.region, 80);
+        const rawGoal = sanitizeText(req.body?.goal, 40).toLowerCase();
+        const readyFor30Days = req.body?.readyFor30Days === true;
+        const whatsappRaw = sanitizeText(req.body?.whatsappPhone, 32);
+        const whatsappDigits = normalizeCampaignWhatsAppDigits(whatsappRaw);
+
+        const rawNum = req.body?.luckyNumber;
+        const parsedNum =
+          typeof rawNum === 'number'
+            ? rawNum
+            : typeof rawNum === 'string' && /^\d{1,3}$/.test(rawNum.trim())
+              ? Number(rawNum.trim())
+              : NaN;
+
+        if (fullName.length < 2) {
+          return res.status(400).json({
+            success: false,
+            message: 'Fadlan qor magacaaga oo buuxa (ugu yaraan 2 xaraf).',
+          });
+        }
+        if (region.length < 2) {
+          return res.status(400).json({
+            success: false,
+            message: 'Fadlan dooro ama qor gobolka aad ku nooshahay.',
+          });
+        }
+        if (!Object.prototype.hasOwnProperty.call(FREE30_GOAL_LABELS, rawGoal)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Fadlan dooro yoolkaaga (target-kaaga).',
+          });
+        }
+        if (!readyFor30Days) {
+          return res.status(400).json({
+            success: false,
+            message: 'Fadlan xaqiiji inaad diyaar u tahay inaad raacdo qorshaha 30-ka maalmood.',
+          });
+        }
+        if (!whatsappDigits || whatsappDigits.length < 9 || whatsappDigits.length > 15) {
+          return res.status(400).json({
+            success: false,
+            message: 'Fadlan geli lambar WhatsApp oo sax ah (tusaale: 0615XXXXXX ama +252615XXXXXX).',
+          });
+        }
+        if (!Number.isInteger(parsedNum) || parsedNum < FREE30_MIN_NUM || parsedNum > FREE30_MAX_NUM) {
+          return res.status(400).json({
+            success: false,
+            message: 'Fadlan dooro lambar sax ah oo u dhexeeya 0 ilaa 500.',
+          });
+        }
+
+        const entryId = `cmp_${crypto.randomBytes(8).toString('hex')}`;
+        const nowIso = new Date().toISOString();
+
+        try {
+          await db.run(
+            `INSERT INTO free_campaign_entries (
+              id, campaign_slug, full_name, region, goal, ready_for_30_days,
+              whatsapp_raw, whatsapp_digits, lucky_number, whatsapp_auto_sent,
+              is_winner, drawn_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '', ?)`,
+            [
+              entryId,
+              FREE30_CAMPAIGN_SLUG,
+              fullName,
+              region,
+              rawGoal,
+              1,
+              whatsappRaw || `+${whatsappDigits}`,
+              whatsappDigits,
+              parsedNum,
+              nowIso,
+            ],
+          );
+        } catch (insertErr) {
+          if (isUniqueConstraintError(insertErr)) {
+            const existingByPhone = await db.get<{ lucky_number: number; full_name: string }>(
+              'SELECT lucky_number, full_name FROM free_campaign_entries WHERE campaign_slug = ? AND whatsapp_digits = ? LIMIT 1',
+              [FREE30_CAMPAIGN_SLUG, whatsappDigits],
+            );
+            if (existingByPhone) {
+              return res.status(409).json({
+                success: false,
+                code: 'PHONE_ALREADY_REGISTERED',
+                existingLuckyNumber: Number(existingByPhone.lucky_number),
+                message: `Lambarkan WhatsApp horay ayaa loogu xareystay ololahan (Lambarkaagu waa #${existingByPhone.lucky_number}). Qof walba hal mar oo keliya ayuu ka qeyb geli karaa.`,
+              });
+            }
+            const refreshedTaken = await getFree30TakenNumbers();
+            return res.status(409).json({
+              success: false,
+              code: 'NUMBER_TAKEN',
+              takenNumbers: refreshedTaken,
+              message: `Lambarka #${parsedNum} qof kale ayaa hadda qabsaday! Fadlan dooro lambar kale oo banaan.`,
+            });
+          }
+          throw insertErr;
+        }
+
+        const goalLabel = FREE30_GOAL_LABELS[rawGoal] || rawGoal;
+        const confirmationMessageSo =
+          `Salaam ${fullName}! Waxaad xareysatay ololaha 30 maalmood ee FitPlan Free ah.\n\n` +
+          `Lambarkaaga: #${parsedNum}\n` +
+          `Gobolka: ${region}\n` +
+          `Yoolka: ${goalLabel}\n\n` +
+          `Haddii aad ka mid noqoto 30-ka qof ee guuleysta, fariin ayaan halkan kugu soo direynaa.`;
+
+        // Attempt real WhatsApp Cloud API push if configured in server environment
+        let whatsappAutoSent = false;
+        const waConfig = resolveWhatsAppConfig(process.env);
+        if (waConfig.configured) {
+          const sendRes = await sendWhatsAppTextMessage({
+            config: waConfig,
+            to: whatsappDigits,
+            body: confirmationMessageSo,
+            fetchImpl: options?.whatsAppFetchImpl,
+          });
+          if (sendRes.ok) {
+            whatsappAutoSent = true;
+            await db.run('UPDATE free_campaign_entries SET whatsapp_auto_sent = 1 WHERE id = ?', [entryId]);
+          } else {
+            console.warn('Campaign WhatsApp auto-send skipped/failed:', sendRes.outcome);
+          }
+        }
+
+        // Build safe 1-tap WhatsApp confirmation link (fallback & ticket verification)
+        const supportWaRaw = await getSetting('support_whatsapp_number', '');
+        const supportWaDigits = sanitizeWhatsappNumber(supportWaRaw);
+        const entrantVerifyMsg =
+          `Salaam FitPlan! Waxaan xareystay ololaha 30 maalmood ee FitPlan Free ah.\n` +
+          `Magaca: ${fullName}\n` +
+          `Gobolka: ${region}\n` +
+          `Yoolka: ${goalLabel}\n` +
+          `Lambarkayga Nasiibka: #${parsedNum}`;
+        const whatsappConfirmUrl = isWhatsappSupportConfigured(supportWaDigits)
+          ? `https://wa.me/${supportWaDigits}?text=${encodeURIComponent(entrantVerifyMsg)}`
+          : `https://wa.me/?text=${encodeURIComponent(confirmationMessageSo)}`;
+
+        const updatedTaken = await getFree30TakenNumbers();
+
+        return res.status(201).json({
+          success: true,
+          entry: {
+            id: entryId,
+            fullName,
+            region,
+            goal: rawGoal,
+            goalLabel,
+            luckyNumber: parsedNum,
+            whatsappMasked: maskPhone(whatsappDigits),
+            createdAt: nowIso,
+          },
+          confirmationMessageSo,
+          whatsappAutoSent,
+          whatsappConfirmUrl,
+          takenCount: updatedTaken.length,
+          remainingCount: Math.max(0, FREE30_TOTAL_SLOTS - updatedTaken.length),
+          takenNumbers: updatedTaken,
+        });
+      } catch (err) {
+        console.error('Campaign register error:', redactSensitiveTokens(String(err)));
+        return res.status(500).json({
+          success: false,
+          message: 'Diiwaangelinta way fashilantay. Fadlan mar kale isku day.',
+        });
+      }
+    },
+  );
+
+  // Admin: list all 30-day Free Campaign entrants, stats & winners
+  app.get('/api/admin/campaign/free30', requireAdmin, async (_req, res) => {
+    try {
+      const [isOpen, rows, supportWaRaw] = await Promise.all([
+        isFree30CampaignOpen(),
+        db.all<{
+          id: string;
+          full_name: string;
+          region: string;
+          goal: string;
+          ready_for_30_days: number;
+          whatsapp_raw: string;
+          whatsapp_digits: string;
+          lucky_number: number;
+          whatsapp_auto_sent: number;
+          is_winner: number;
+          drawn_at: string;
+          created_at: string;
+        }>(
+          `SELECT id, full_name, region, goal, ready_for_30_days, whatsapp_raw, whatsapp_digits,
+                  lucky_number, whatsapp_auto_sent, is_winner, drawn_at, created_at
+           FROM free_campaign_entries
+           WHERE campaign_slug = ?
+           ORDER BY is_winner DESC, created_at DESC`,
+          [FREE30_CAMPAIGN_SLUG],
+        ),
+        getSetting('support_whatsapp_number', ''),
+      ]);
+
+      const byRegion: Record<string, number> = {};
+      const byGoal: Record<string, number> = {};
+      let winnersCount = 0;
+
+      const entries = rows.map((r) => {
+        const isWinner = Number(r.is_winner) === 1;
+        if (isWinner) winnersCount++;
+        const reg = r.region || 'Lama sheegin';
+        byRegion[reg] = (byRegion[reg] || 0) + 1;
+        const g = r.goal || 'fitness';
+        byGoal[g] = (byGoal[g] || 0) + 1;
+
+        return {
+          id: r.id,
+          fullName: r.full_name,
+          region: r.region,
+          goal: r.goal,
+          goalLabel: FREE30_GOAL_LABELS[r.goal] || r.goal,
+          readyFor30Days: Number(r.ready_for_30_days) === 1,
+          whatsappRaw: r.whatsapp_raw,
+          whatsappDigits: r.whatsapp_digits,
+          luckyNumber: Number(r.lucky_number),
+          whatsappAutoSent: Number(r.whatsapp_auto_sent) === 1,
+          isWinner,
+          drawnAt: r.drawn_at || '',
+          createdAt: r.created_at,
+        };
+      });
+
+      const waConfig = resolveWhatsAppConfig(process.env);
+
+      return res.json({
+        success: true,
+        isOpen,
+        totalSlots: FREE30_TOTAL_SLOTS,
+        winnerSlots: FREE30_WINNER_TARGET,
+        whatsappApiConfigured: waConfig.configured,
+        supportWhatsappNumber: sanitizeWhatsappNumber(supportWaRaw),
+        stats: {
+          totalEntries: entries.length,
+          remainingSlots: Math.max(0, FREE30_TOTAL_SLOTS - entries.length),
+          winnersCount,
+          byRegion,
+          byGoal,
+        },
+        entries,
+      });
+    } catch (err) {
+      console.error('Admin campaign list error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({
+        success: false,
+        message: 'Soo dejinta xogta ololaha way fashilantay.',
+      });
+    }
+  });
+
+  // Admin: open or close the campaign form
+  app.post('/api/admin/campaign/free30/status', requireAdmin, async (req, res) => {
+    try {
+      const nextOpen = req.body?.isOpen === true;
+      await setSetting('campaign_free30_open', nextOpen ? '1' : '0');
+      return res.json({
+        success: true,
+        isOpen: nextOpen,
+        message: nextOpen
+          ? 'Ololaha 30-ka maalmood hadda waa FURAN yahay.'
+          : 'Ololaha 30-ka maalmood hadda waa XIRAN yahay.',
+      });
+    } catch (err) {
+      console.error('Admin campaign status error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Beddelka xaaladda ololaha wuu fashilmay.' });
+    }
+  });
+
+  // Admin: cryptographically fair random draw for up to 30 winners
+  app.post('/api/admin/campaign/free30/draw', requireAdmin, async (req, res) => {
+    try {
+      const resetExisting = req.body?.resetExisting === true;
+      const requestedCount = Math.max(
+        1,
+        Math.min(FREE30_WINNER_TARGET, Math.round(Number(req.body?.count) || FREE30_WINNER_TARGET)),
+      );
+      const nowIso = new Date().toISOString();
+
+      const result = await db.transaction(async (tx) => {
+        if (resetExisting) {
+          await tx.run(
+            `UPDATE free_campaign_entries SET is_winner = 0, drawn_at = '' WHERE campaign_slug = ?`,
+            [FREE30_CAMPAIGN_SLUG],
+          );
+        }
+
+        const existingWinners = await tx.all<{ id: string }>(
+          'SELECT id FROM free_campaign_entries WHERE campaign_slug = ? AND is_winner = 1',
+          [FREE30_CAMPAIGN_SLUG],
+        );
+        const slotsNeeded = Math.max(0, requestedCount - existingWinners.length);
+
+        if (slotsNeeded === 0) {
+          return { drawnCount: 0, totalWinners: existingWinners.length };
+        }
+
+        const candidates = await tx.all<{ id: string; lucky_number: number }>(
+          'SELECT id, lucky_number FROM free_campaign_entries WHERE campaign_slug = ? AND is_winner = 0',
+          [FREE30_CAMPAIGN_SLUG],
+        );
+
+        // Cryptographically fair Fisher-Yates shuffle
+        const pool = [...candidates];
+        for (let i = pool.length - 1; i > 0; i--) {
+          const j = crypto.randomInt(0, i + 1);
+          const tmp = pool[i];
+          pool[i] = pool[j];
+          pool[j] = tmp;
+        }
+
+        const picked = pool.slice(0, slotsNeeded);
+        for (const winner of picked) {
+          await tx.run(
+            'UPDATE free_campaign_entries SET is_winner = 1, drawn_at = ? WHERE id = ?',
+            [nowIso, winner.id],
+          );
+        }
+
+        return {
+          drawnCount: picked.length,
+          totalWinners: existingWinners.length + picked.length,
+        };
+      });
+
+      return res.json({
+        success: true,
+        ...result,
+        message:
+          result.drawnCount > 0
+            ? `Qori-tuurka si cadaalad ah ayuu u dhacay: ${result.drawnCount} guuleyste cusub ayaa la doortay (Wadarta guuleystayaasha: ${result.totalWinners}/${FREE30_WINNER_TARGET}).`
+            : `Guuleystayaasha (${result.totalWinners}/${FREE30_WINNER_TARGET}) horay ayaa loo doortay.`,
+      });
+    } catch (err) {
+      console.error('Admin campaign draw error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Qori-tuurka guuleystayaasha wuu fashilmay.' });
+    }
+  });
+
+  // Admin: manually toggle a single entrant's winner status
+  app.post('/api/admin/campaign/free30/entries/:id/winner', requireAdmin, async (req, res) => {
+    try {
+      const entryId = sanitizeText(req.params.id, 100);
+      const nextWinner = req.body?.isWinner === true;
+      const existing = await db.get<{ id: string; is_winner: number }>(
+        'SELECT id, is_winner FROM free_campaign_entries WHERE id = ? AND campaign_slug = ? LIMIT 1',
+        [entryId, FREE30_CAMPAIGN_SLUG],
+      );
+      if (!existing) {
+        return res.status(404).json({ success: false, message: 'Qofkan lama helin.' });
+      }
+      if (nextWinner && Number(existing.is_winner) !== 1) {
+        const countRow = await db.get<{ cnt: number }>(
+          'SELECT COUNT(*) AS cnt FROM free_campaign_entries WHERE campaign_slug = ? AND is_winner = 1',
+          [FREE30_CAMPAIGN_SLUG],
+        );
+        if (Number(countRow?.cnt || 0) >= FREE30_WINNER_TARGET) {
+          return res.status(400).json({
+            success: false,
+            message: `Hore waxaa loo buuxiyey ${FREE30_WINNER_TARGET} guuleyste. Ka saar hal guuleyste marka hore haddii aad rabto inaad qof kale ku beddesho.`,
+          });
+        }
+      }
+      await db.run(
+        'UPDATE free_campaign_entries SET is_winner = ?, drawn_at = ? WHERE id = ?',
+        [nextWinner ? 1 : 0, nextWinner ? new Date().toISOString() : '', entryId],
+      );
+      return res.json({ success: true, id: entryId, isWinner: nextWinner });
+    } catch (err) {
+      console.error('Admin campaign toggle winner error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Cusboonaysiinta guuleystaha way fashilantay.' });
+    }
+  });
+
+  // Admin: delete an invalid/spam entry (frees up its number 0..500)
+  app.delete('/api/admin/campaign/free30/entries/:id', requireAdmin, async (req, res) => {
+    try {
+      const entryId = sanitizeText(req.params.id, 100);
+      const del = await db.run(
+        'DELETE FROM free_campaign_entries WHERE id = ? AND campaign_slug = ?',
+        [entryId, FREE30_CAMPAIGN_SLUG],
+      );
+      if (del.changes === 0) {
+        return res.status(404).json({ success: false, message: 'Qofkan lama helin.' });
+      }
+      return res.json({ success: true, message: 'Diiwaanka waa la tirtiray lambarkuna wuu bannaanaaday.' });
+    } catch (err) {
+      console.error('Admin campaign delete error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Tirtiridda way fashilantay.' });
+    }
+  });
+
+  // Admin: batch push winner notifications if Meta WhatsApp Cloud API is configured
+  app.post('/api/admin/campaign/free30/notify-winners', requireAdmin, async (_req, res) => {
+    try {
+      const waConfig = resolveWhatsAppConfig(process.env);
+      if (!waConfig.configured) {
+        return res.status(400).json({
+          success: false,
+          code: 'WHATSAPP_API_NOT_CONFIGURED',
+          message:
+            'Meta WhatsApp Cloud API weli lama xirin. Fadlan adeegso badhanka WhatsApp ee ku hor yaalla guuleyste kasta (1-taabasho).',
+        });
+      }
+
+      const winners = await db.all<{
+        id: string;
+        full_name: string;
+        whatsapp_digits: string;
+        lucky_number: number;
+      }>(
+        'SELECT id, full_name, whatsapp_digits, lucky_number FROM free_campaign_entries WHERE campaign_slug = ? AND is_winner = 1',
+        [FREE30_CAMPAIGN_SLUG],
+      );
+
+      let sent = 0;
+      let failed = 0;
+      for (const w of winners) {
+        const msg =
+          `Hambalyo ${w.full_name}! 🎉\n\n` +
+          `Lambarkaaga #${w.lucky_number} wuxuu ka mid noqday 30-ka qof ee ku guuleystay ololaha 30 maalmood ee FitPlan Free ah!\n\n` +
+          `Fadlan noogu soo jawaab fariintan si aan kuugu furno qorshahaaga 30-ka maalmood oo bilaash ah.`;
+        const resSend = await sendWhatsAppTextMessage({
+          config: waConfig,
+          to: w.whatsapp_digits,
+          body: msg,
+          fetchImpl: options?.whatsAppFetchImpl,
+        });
+        if (resSend.ok) sent++;
+        else failed++;
+      }
+
+      return res.json({
+        success: true,
+        sent,
+        failed,
+        message: `Fariinta guusha waxaa si toos ah loogu diray ${sent} guuleyste${failed > 0 ? ` (${failed} way fashilmeen)` : ''}.`,
+      });
+    } catch (err) {
+      console.error('Admin campaign notify winners error:', redactSensitiveTokens(String(err)));
+      return res.status(500).json({ success: false, message: 'Dirista fariimaha guuleystayaasha way fashilantay.' });
     }
   });
 

@@ -574,10 +574,12 @@ export function CustomerAppShell({
       missedPreviousSession: missedPrevSession,
       concerningSymptoms,
       hasMissingCriticalHealthInfo: false,
+      dayNum: todayDayNum,
+      daysPerWeek: Number(effectiveBook?.profile?.daysPerWeek) || 5,
       baseDurationMin: baseWorkout.baseDurationMin,
       baseExercises: baseWorkout.exercises,
     });
-  }, [todayTracker, prevDayTracker, missedPrevSession, concerningSymptoms, baseWorkout]);
+  }, [todayTracker, prevDayTracker, missedPrevSession, concerningSymptoms, baseWorkout, todayDayNum, effectiveBook?.profile?.daysPerWeek]);
 
   const validation = useMemo(
     () =>

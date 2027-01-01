@@ -7,6 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import AdminPanel from './components/AdminPanel';
 import AiCheckinPortal from './components/AiCheckinPortal';
+import FreeCampaignPage from './components/FreeCampaignPage';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { GoogleSleepConnectModal } from './components/GoogleSleepConnectModal';
 import { Workout3DModal } from './components/Workout3DModal';
@@ -53,6 +54,18 @@ function isAdminLocation(): boolean {
     window.location.hash === '#admin' ||
     window.location.pathname === '/admin' ||
     new URLSearchParams(window.location.search).get('admin') === '1'
+  );
+}
+
+function isFreeCampaignLocation(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = (window.location.pathname || '').replace(/\/+$/, '').toLowerCase();
+  const sp = new URLSearchParams(window.location.search);
+  return (
+    path === '/ololaha' ||
+    path === '/free30' ||
+    window.location.hash === '#ololaha' ||
+    sp.get('campaign') === 'free30'
   );
 }
 
@@ -178,6 +191,7 @@ class ViewErrorBoundary extends React.Component<
 
 export default function App() {
   const [showAdmin, setShowAdmin] = useState<boolean>(isAdminLocation);
+  const [showFreeCampaign, setShowFreeCampaign] = useState<boolean>(isFreeCampaignLocation);
   const [checkinCode, setCheckinCode] = useState<string | null>(getCheckinCodeFromLocation);
   const [checkinToken, setCheckinToken] = useState<string>(getCheckinTokenFromLocation);
   const [entryParams, setEntryParams] = useState(getInitialEntryParamsFromLocation);
@@ -408,6 +422,7 @@ export default function App() {
   useEffect(() => {
     const onHashOrPop = () => {
       setShowAdmin(isAdminLocation());
+      setShowFreeCampaign(isFreeCampaignLocation());
       setCheckinCode(getCheckinCodeFromLocation());
       setCheckinToken(getCheckinTokenFromLocation());
       setEntryParams(getInitialEntryParamsFromLocation());
@@ -478,7 +493,7 @@ export default function App() {
     };
   }, []);
 
-  const showingSubView = showAdmin || checkinCode !== null;
+  const showingSubView = showAdmin || showFreeCampaign || checkinCode !== null;
   const showingClassicIframe = !showingSubView && classicMode !== 'none';
   const iframeSrc =
     isDemoMode && classicMode === 'book'
@@ -549,7 +564,24 @@ export default function App() {
         </div>
       )}
 
-      {!showAdmin && checkinCode !== null && (
+      {!showAdmin && showFreeCampaign && (
+        <ViewErrorBoundary
+          onReset={() => {
+            window.history.pushState(null, '', '/');
+            setShowFreeCampaign(false);
+          }}
+        >
+          <FreeCampaignPage
+            onBackToHome={() => {
+              window.history.pushState(null, '', '/');
+              setShowFreeCampaign(false);
+              setClassicMode('home');
+            }}
+          />
+        </ViewErrorBoundary>
+      )}
+
+      {!showAdmin && !showFreeCampaign && checkinCode !== null && (
         <div className="w-full h-[100dvh] overflow-y-auto bg-[#0A1F16]">
           <ViewErrorBoundary
             onReset={() => {

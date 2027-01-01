@@ -1366,14 +1366,23 @@ export interface DailyWorkoutCheckinInput {
   concerningSymptoms?: boolean;
   hasMissingCriticalHealthInfo?: boolean;
   location?: 'home' | 'gym' | 'outdoor';
+  dayNum?: number;
+  daysPerWeek?: number;
   baseDurationMin?: number;
   baseExercises: PrescribedExerciseItem[];
 }
+
+export type TrainingCyclePhase = 'foundation' | 'overload_1' | 'overload_2' | 'deload' | 'active_recovery';
 
 export interface AdaptedDailyWorkoutPlan {
   fitplanControlled: true;
   customerCanEditExercises: false;
   adaptationMode: 'safety_stop' | 'recovery_day' | 'reduced_intensity' | 'conservative_baseline' | 'standard';
+  weekNum?: number;
+  cycleWeek?: 1 | 2 | 3 | 4;
+  cyclePhase?: TrainingCyclePhase;
+  cycleBadgeSo?: string;
+  cycleBadgeEn?: string;
   intensityLabelSo: string;
   intensityLabelEn: string;
   adjustedDurationMin: number;
@@ -1386,20 +1395,48 @@ export interface AdaptedDailyWorkoutPlan {
   exercises: PrescribedExerciseItem[];
 }
 
+function bumpRepsSafely(repsText: string, addReps: number): string {
+  if (!addReps || /daqiiqo|min|ilbiriqsi|sec|s\b/i.test(repsText)) return repsText;
+  const rangeMatch = repsText.match(/^(\d+)\s*[–-]\s*(\d+)(.*)$/);
+  if (rangeMatch) {
+    const a = Number(rangeMatch[1]) + addReps;
+    const b = Number(rangeMatch[2]) + addReps;
+    return `${a}–${b}${rangeMatch[3]}`;
+  }
+  const singleMatch = repsText.match(/^(\d+)(\s*.*)$/);
+  if (singleMatch) {
+    return `${Number(singleMatch[1]) + addReps}${singleMatch[2]}`;
+  }
+  return repsText;
+}
+
 const GENTLE_RECOVERY_EXERCISES: PrescribedExerciseItem[] = [
-  { id: 'rec_walk', name: 'Socod fudud & Neefsasho deggan', sets: 1, reps: '10–15 daqiiqo', restSec: 30, poseKey: 'walking_in_place' },
+  { id: 'rec_walk', name: 'Socod deggan (Active Recovery Walk)', sets: 1, reps: '20–30 daqiiqo', restSec: 30, poseKey: 'walking_in_place' },
   { id: 'rec_catcow', name: 'Kala-bixinta dhabarka & garbaha (Mobility)', sets: 2, reps: '8–10 dhaqdhaqaaq', restSec: 45, poseKey: 'cat_cow_stretch' },
   { id: 'rec_hip', name: 'Fududeynta miskaha & lugaha (Gentle Stretch)', sets: 2, reps: '30 ilbiriqsi dhinac walba', restSec: 30, poseKey: 'standing_quad_stretch' },
 ];
 
 /**
  * Adapts today's prescribed workout safely based on recovery, fatigue, soreness, sleep,
- * and health flags. FitPlan strictly controls exercise selection and NEVER increases
- * intensity because a previous session was missed.
+ * 4-week scientific progression/deload cycles, active recovery rest days, and health flags.
+ * FitPlan strictly controls exercise selection and NEVER increases intensity because a
+ * previous session was missed.
  */
 export function adaptDailyWorkoutForCustomer(input: DailyWorkoutCheckinInput): AdaptedDailyWorkoutPlan {
   const baseDur = clamp(Math.round(input.baseDurationMin || 30), 10, 75);
   const safeBase = input.baseExercises.length > 0 ? input.baseExercises : GENTLE_RECOVERY_EXERCISES;
+  const safeDayNum = Math.max(1, Math.round(Number(input.dayNum) || 1));
+  const weekNum = Math.floor((safeDayNum - 1) / 7) + 1;
+  const cycleWeek = (((weekNum - 1) % 4) + 1) as 1 | 2 | 3 | 4;
+  const dayInWeek = ((safeDayNum - 1) % 7) + 1; // 1..7
+  const plannedDaysPerWeek = clamp(Math.round(Number(input.daysPerWeek) || 5), 3, 6);
+
+  // Scheduled Active Recovery rest days (prevents overtraining & restores energy)
+  const scheduledActiveRecoveryDay =
+    (plannedDaysPerWeek <= 3 && (dayInWeek === 2 || dayInWeek === 4 || dayInWeek === 6 || dayInWeek === 7)) ||
+    (plannedDaysPerWeek === 4 && (dayInWeek === 3 || dayInWeek === 6 || dayInWeek === 7)) ||
+    (plannedDaysPerWeek === 5 && (dayInWeek === 4 || dayInWeek === 7)) ||
+    (plannedDaysPerWeek >= 6 && dayInWeek === 7);
 
   // 1. Clinical / safety stop for concerning symptoms
   if (input.concerningSymptoms) {
@@ -1407,6 +1444,9 @@ export function adaptDailyWorkoutForCustomer(input: DailyWorkoutCheckinInput): A
       fitplanControlled: true,
       customerCanEditExercises: false,
       adaptationMode: 'safety_stop',
+      weekNum,
+      cycleWeek,
+      cyclePhase: 'active_recovery',
       intensityLabelSo: 'Nasasho & La-tashi Caafimaad',
       intensityLabelEn: 'Rest & Medical Guidance',
       adjustedDurationMin: 0,
@@ -1435,6 +1475,9 @@ export function adaptDailyWorkoutForCustomer(input: DailyWorkoutCheckinInput): A
       fitplanControlled: true,
       customerCanEditExercises: false,
       adaptationMode: 'conservative_baseline',
+      weekNum,
+      cycleWeek,
+      cyclePhase: 'foundation',
       intensityLabelSo: 'Heer Fudud (Xog Caafimaad Dhiman)',
       intensityLabelEn: 'Gentle Baseline (Health Info Needed)',
       adjustedDurationMin: Math.min(20, baseDur),
@@ -1467,19 +1510,50 @@ export function adaptDailyWorkoutForCustomer(input: DailyWorkoutCheckinInput): A
       fitplanControlled: true,
       customerCanEditExercises: false,
       adaptationMode: 'recovery_day',
+      weekNum,
+      cycleWeek,
+      cyclePhase: 'active_recovery',
+      cycleBadgeSo: 'Auto-Regulation · Soo Kabasho',
+      cycleBadgeEn: 'Auto-Regulation · Recovery',
       intensityLabelSo: 'Maalin Soo Kabasho & Kala-bixin',
       intensityLabelEn: 'Active Recovery Day',
-      adjustedDurationMin: 15,
+      adjustedDurationMin: 20,
       volumeMultiplier: 0.45,
       restMultiplier: 1.5,
       explanationSo:
-        'Maanta jimicsiga waan kuu fududeynay sababtoo ah waxaad sheegtay daal iyo soo kabasho yari.',
+        'Maanta jimicsiga waan kuu fududeynay sababtoo ah hurdo yari ama daal sare (Auto-Regulation). Socod deggan iyo kala-bixin ayaa Cortisol-ka dejiya tamartaadana soo celiya.',
       explanationEn:
-        'We switched today to an easy recovery session because you reported high fatigue or low recovery.',
+        'We switched today to Active Recovery because you reported high fatigue or short sleep — gentle walking & stretching lowers cortisol and restores energy.',
       safetyGuidanceSo:
-        'Soo kabashadu waa qayb muhiim ah oo ka mid ah horumarkaaga — cab biyo ku filan oo hel hurdo fiican.',
+        'Muruqu wuxuu dhismaa marka la nasto — cab biyo ku filan, cun burootiin, oo hel 7–8 saac oo hurdo ah.',
       safetyGuidanceEn:
-        'Recovery is part of progress — hydrate well and prioritize restorative sleep.',
+        'Muscles grow during recovery — hydrate well, eat protein, and prioritize 7–8 hours of sleep.',
+      exercises: GENTLE_RECOVERY_EXERCISES,
+    };
+  }
+
+  // 3b. Scheduled Active Recovery rest day (2 days/week science rule to prevent overtraining)
+  if (scheduledActiveRecoveryDay) {
+    return {
+      fitplanControlled: true,
+      customerCanEditExercises: false,
+      adaptationMode: 'recovery_day',
+      weekNum,
+      cycleWeek,
+      cyclePhase: 'active_recovery',
+      cycleBadgeSo: `Isbuuca ${weekNum}aad · Nasiino Firfircoon`,
+      cycleBadgeEn: `Week ${weekNum} · Active Recovery`,
+      intensityLabelSo: 'Maalinta Nasiinada Firfircoon (Active Recovery)',
+      intensityLabelEn: 'Scheduled Active Recovery Day',
+      adjustedDurationMin: 25,
+      volumeMultiplier: 0.5,
+      restMultiplier: 1.2,
+      explanationSo:
+        'Cilmi ahaan murqahaagu waxay dhismaan maalmaha nasiinada! Maanta waa nasiino firfircoon: samee 20–30 daqiiqo oo socod deggan ah iyo kala-bixin fudud si tamartaadu u kacdo.',
+      explanationEn:
+        'Scientifically, muscles rebuild on recovery days! Today is Active Recovery: do a 20–30 min brisk walk plus light stretching to boost energy and blood flow.',
+      safetyGuidanceSo: null,
+      safetyGuidanceEn: null,
       exercises: GENTLE_RECOVERY_EXERCISES,
     };
   }
@@ -1507,43 +1581,126 @@ export function adaptDailyWorkoutForCustomer(input: DailyWorkoutCheckinInput): A
       fitplanControlled: true,
       customerCanEditExercises: false,
       adaptationMode: 'reduced_intensity',
-      intensityLabelSo: 'Jimicsi La Fududeeyey (Dhexdhexaad)',
-      intensityLabelEn: 'Adjusted Lighter Session',
+      weekNum,
+      cycleWeek,
+      cyclePhase: 'deload',
+      cycleBadgeSo: 'Auto-Regulation · −25% Culeys',
+      cycleBadgeEn: 'Auto-Regulation · −25% Load',
+      intensityLabelSo: 'Jimicsi La Fududeeyey (Ilaalinta Tamarta)',
+      intensityLabelEn: 'Adjusted Lighter Session (Energy Protected)',
       adjustedDurationMin: Math.max(15, Math.round(baseDur * 0.8)),
       volumeMultiplier: 0.75,
       restMultiplier: 1.25,
       explanationSo:
-        'Maanta jimicsiga waan kuu yareynay culeyskiisa iyo tirada wareegyada (sets) si jirkaagu u helo soo kabasho fiican.',
+        'Maanta jimicsiga waan kuu yareynay wareegyada (−25%) sababtoo ah hurdo ka yar 6.5h ama daal dhexdhexaad ah — sidaas ayaad isbeddel u helaysaa adigoon daalin.',
       explanationEn:
-        'We reduced today’s sets and extended rest periods to match your moderate fatigue and recovery.',
+        'We reduced today’s sets (−25%) and extended rest to protect your energy after short sleep or moderate fatigue.',
       safetyGuidanceSo: null,
       safetyGuidanceEn: null,
       exercises: reducedEx,
     };
   }
 
-  // 5. Standard session — note: NEVER increase intensity just because missedPreviousSession is true!
+  // 5. Standard training day with Scientific 4-Week Progression & Week-4 Deload Cycle
+  // Never increase intensity if user missed previous session!
+  if (cycleWeek === 4) {
+    const deloadEx = safeBase.map((ex) => ({
+      ...ex,
+      sets: Math.max(2, ex.sets - 1),
+      restSec: Math.round(ex.restSec * 1.15),
+    }));
+    return {
+      fitplanControlled: true,
+      customerCanEditExercises: false,
+      adaptationMode: 'reduced_intensity',
+      weekNum,
+      cycleWeek,
+      cyclePhase: 'deload',
+      cycleBadgeSo: `Isbuuca ${weekNum}aad · Deload (Soo Kabasho)`,
+      cycleBadgeEn: `Week ${weekNum} · Deload Week`,
+      intensityLabelSo: 'Todobaadka Soo Kabashada (Deload Week)',
+      intensityLabelEn: 'Scientific Deload & Recharge Week',
+      adjustedDurationMin: Math.max(20, Math.round(baseDur * 0.82)),
+      volumeMultiplier: 0.8,
+      restMultiplier: 1.15,
+      explanationSo:
+        'Isbuuca 4aad waa Deload cilmiyeed: waxaan yareynay 1 wareeg (set) jimicsi walba si murqaha iyo neerfuhu u cusboonaadaan — isbuuca xiga xoog cusub ayaad ku soo laabanaysaa!',
+      explanationEn:
+        'Week 4 is a scientific Deload: volume is reduced by 1 set per exercise so your muscles & nervous system recharge for stronger progress next cycle.',
+      safetyGuidanceSo: null,
+      safetyGuidanceEn: null,
+      exercises: deloadEx,
+    };
+  }
+
+  const applyOverload = !input.missedPreviousSession && (cycleWeek === 2 || cycleWeek === 3);
+  const overloadExercises = safeBase.map((ex, idx) => {
+    if (!applyOverload) return { ...ex };
+    if (cycleWeek === 2) {
+      return {
+        ...ex,
+        reps: bumpRepsSafely(ex.reps, 2),
+      };
+    }
+    // Week 3: +2 reps + 1 extra set on the first 2 primary movements
+    return {
+      ...ex,
+      sets: idx < 2 ? Math.min(5, ex.sets + 1) : ex.sets,
+      reps: bumpRepsSafely(ex.reps, 2),
+    };
+  });
+
+  const cyclePhase: TrainingCyclePhase = !applyOverload
+    ? 'foundation'
+    : cycleWeek === 2
+      ? 'overload_1'
+      : 'overload_2';
+
+  const cycleBadgeSo = !applyOverload
+    ? `Isbuuca ${weekNum}aad · Aasaaska`
+    : cycleWeek === 2
+      ? `Isbuuca ${weekNum}aad · Progressive Overload (+2 reps)`
+      : `Isbuuca ${weekNum}aad · Xoojinta (+2 reps · +1 set)`;
+  const cycleBadgeEn = !applyOverload
+    ? `Week ${weekNum} · Foundation`
+    : cycleWeek === 2
+      ? `Week ${weekNum} · Progressive Overload (+2 reps)`
+      : `Week ${weekNum} · Peak Progression (+2 reps · +1 set)`;
+
   const standardNoteSo = input.missedPreviousSession
     ? 'Waxaad seegtay jimicsigii hore, laakiin FitPlan kuma kordhinayo culeyska — si deggan ugu soco qorshahaaga maanta.'
-    : 'Soo kabashadaadu way wanaagsan tahay maanta. Ku soco qorshahaaga caadiga ah si deggan oo sax ah.';
+    : cycleWeek === 2
+      ? 'Progressive Overload (Isbuuca 2aad): waxaan ku darnay +2 reps si murqahaagu u koraan baruurtuna u gubato.'
+      : cycleWeek === 3
+        ? 'Xoojinta (Isbuuca 3aad): +2 reps iyo +1 set jimicsiyada ugu muhiimsan — kadibna isbuuca 4aad waa nasiino Deload ah.'
+        : 'Soo kabashadaadu way wanaagsan tahay maanta. Ku soco qorshahaaga caadiga ah si deggan oo sax ah.';
   const standardNoteEn = input.missedPreviousSession
     ? 'You missed a previous session, so FitPlan keeps today steady without increasing intensity.'
-    : 'Your recovery looks good today. Follow your planned workout with steady form.';
+    : cycleWeek === 2
+      ? 'Progressive Overload (Week 2): +2 reps added automatically so your body keeps adapting.'
+      : cycleWeek === 3
+        ? 'Peak Progression (Week 3): +2 reps & +1 set on primary moves ahead of your Week 4 deload.'
+        : 'Your recovery looks good today. Follow your planned workout with steady form.';
 
   return {
     fitplanControlled: true,
     customerCanEditExercises: false,
     adaptationMode: 'standard',
-    intensityLabelSo: 'Qorshaha Caadiga Ah',
-    intensityLabelEn: 'Planned Session',
-    adjustedDurationMin: baseDur,
-    volumeMultiplier: 1,
+    weekNum,
+    cycleWeek,
+    cyclePhase,
+    cycleBadgeSo,
+    cycleBadgeEn,
+    intensityLabelSo: applyOverload ? `Qorshaha Maanta · ${cycleBadgeSo}` : 'Qorshaha Caadiga Ah',
+    intensityLabelEn: applyOverload ? `Today’s Plan · ${cycleBadgeEn}` : 'Planned Session',
+    adjustedDurationMin: cycleWeek === 3 && applyOverload ? Math.min(60, baseDur + 5) : baseDur,
+    volumeMultiplier: cycleWeek === 3 && applyOverload ? 1.12 : cycleWeek === 2 && applyOverload ? 1.06 : 1,
     restMultiplier: 1,
     explanationSo: standardNoteSo,
     explanationEn: standardNoteEn,
     safetyGuidanceSo: null,
     safetyGuidanceEn: null,
-    exercises: safeBase.map((ex) => ({ ...ex })),
+    exercises: overloadExercises,
   };
 }
 
