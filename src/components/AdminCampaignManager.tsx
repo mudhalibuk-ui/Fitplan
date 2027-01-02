@@ -94,7 +94,7 @@ export function AdminCampaignManager({ token, refreshSignal = 0 }: AdminCampaign
   const [filterMode, setFilterMode] = useState<'ALL' | 'WINNERS' | 'NON_WINNERS'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [copiedLink, setCopiedLink] = useState<boolean>(false);
+  const [copiedLink, setCopiedLink] = useState<'' | 'default' | 'tiktok'>('');
   const [busyAction, setBusyAction] = useState<string>('');
   const [confirmResetDraw, setConfirmResetDraw] = useState<boolean>(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string>('');
@@ -102,6 +102,11 @@ export function AdminCampaignManager({ token, refreshSignal = 0 }: AdminCampaign
   const campaignPublicUrl = useMemo(() => {
     if (typeof window === 'undefined') return '/ololaha';
     return `${window.location.origin}/ololaha`;
+  }, []);
+
+  const campaignTikTokUrl = useMemo(() => {
+    if (typeof window === 'undefined') return '/tiktok';
+    return `${window.location.origin}/tiktok`;
   }, []);
 
   const fetchCampaignData = useCallback(async () => {
@@ -157,11 +162,11 @@ export function AdminCampaignManager({ token, refreshSignal = 0 }: AdminCampaign
       .slice(0, 5);
   }, [stats.byRegion]);
 
-  const handleCopyCampaignLink = async () => {
+  const handleCopyCampaignLink = async (which: 'default' | 'tiktok') => {
     try {
-      await navigator.clipboard.writeText(campaignPublicUrl);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2500);
+      await navigator.clipboard.writeText(which === 'tiktok' ? campaignTikTokUrl : campaignPublicUrl);
+      setCopiedLink(which);
+      setTimeout(() => setCopiedLink(''), 2500);
     } catch {
       setNotice({ type: 'error', text: 'Koobiyeynta link-ga way fashilantay.' });
     }
@@ -373,28 +378,67 @@ export function AdminCampaignManager({ token, refreshSignal = 0 }: AdminCampaign
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 p-3 rounded-xl bg-[#0F1E2E] border border-slate-800">
-          <code className="flex-1 text-xs font-mono-tabular text-[#6EE7B7] truncate px-1">
-            {campaignPublicUrl}
-          </code>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleCopyCampaignLink}
-              className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] text-xs font-extrabold inline-flex items-center gap-1.5 transition whitespace-nowrap"
-            >
-              {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedLink ? 'Waa la Koobiyey!' : 'Koobiyee Link-ga'}</span>
-            </button>
-            <a
-              href="/ololaha"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-700 hover:border-slate-500 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Fur Foomka</span>
-            </a>
+        <div className="space-y-2.5">
+          {/* TikTok Ads Dedicated Link (No Target/Goal field) */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 p-3 rounded-xl bg-[#0F1E2E] border border-[#10B981]/35">
+            <div className="flex-1 min-w-0 px-1">
+              <div className="text-[11px] font-bold text-[#10B981]">
+                Link-ga Gaarka ah ee TikTok Ads (Target-ka laga reebay)
+              </div>
+              <code className="block text-xs font-mono-tabular text-[#F8FAFC] truncate mt-0.5">
+                {campaignTikTokUrl}
+              </code>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleCopyCampaignLink('tiktok')}
+                className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#0F1E2E] text-xs font-extrabold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+              >
+                {copiedLink === 'tiktok' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedLink === 'tiktok' ? 'Waa la Koobiyey!' : 'Koobiyee TikTok Link'}</span>
+              </button>
+              <a
+                href="/tiktok"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-700 hover:border-slate-500 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Fur</span>
+              </a>
+            </div>
+          </div>
+
+          {/* General Campaign Link (/ololaha) */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 p-3 rounded-xl bg-[#0F1E2E] border border-slate-800">
+            <div className="flex-1 min-w-0 px-1">
+              <div className="text-[11px] font-semibold text-slate-400">
+                Link-ga Guud (Facebook / Instagram / WhatsApp)
+              </div>
+              <code className="block text-xs font-mono-tabular text-[#6EE7B7] truncate mt-0.5">
+                {campaignPublicUrl}
+              </code>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleCopyCampaignLink('default')}
+                className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#152639] border border-slate-700 hover:border-[#10B981] text-slate-100 text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+              >
+                {copiedLink === 'default' ? <Check className="w-3.5 h-3.5 text-[#10B981]" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedLink === 'default' ? 'Waa la Koobiyey!' : 'Koobiyee Link-ga Guud'}</span>
+              </button>
+              <a
+                href="/ololaha"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-700 hover:border-slate-500 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Fur</span>
+              </a>
+            </div>
           </div>
         </div>
       </div>
@@ -571,11 +615,12 @@ export function AdminCampaignManager({ token, refreshSignal = 0 }: AdminCampaign
         ) : (
           <div className="divide-y divide-slate-800/80">
             {filteredEntries.map((item) => {
+              const goalLine = item.goal === 'tiktok_general' ? '' : `Yoolka: ${item.goalLabel}\n`;
               const registeredWaMsg =
                 `Salaam ${item.fullName}! Waxaad xareysatay ololaha 30 maalmood ee FitPlan Free ah.\n\n` +
                 `Lambarkaaga: #${item.luckyNumber}\n` +
                 `Gobolka: ${item.region}\n` +
-                `Yoolka: ${item.goalLabel}\n\n` +
+                `${goalLine}\n` +
                 `Haddii aad ka mid noqoto 30-ka qof ee guuleysta, fariin ayaan halkan kugu soo direynaa.`;
               const winnerWaMsg =
                 `Hambalyo ${item.fullName}! 🎉\n\n` +

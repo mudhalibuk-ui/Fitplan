@@ -57,16 +57,28 @@ function isAdminLocation(): boolean {
   );
 }
 
-function isFreeCampaignLocation(): boolean {
-  if (typeof window === 'undefined') return false;
+function getFreeCampaignVariantFromLocation(): 'default' | 'tiktok' | null {
+  if (typeof window === 'undefined') return null;
   const path = (window.location.pathname || '').replace(/\/+$/, '').toLowerCase();
   const sp = new URLSearchParams(window.location.search);
-  return (
+  const campaignParam = (sp.get('campaign') || '').trim().toLowerCase();
+  if (
+    path === '/tiktok' ||
+    path === '/ololaha-tiktok' ||
+    window.location.hash === '#tiktok' ||
+    campaignParam === 'tiktok'
+  ) {
+    return 'tiktok';
+  }
+  if (
     path === '/ololaha' ||
     path === '/free30' ||
     window.location.hash === '#ololaha' ||
-    sp.get('campaign') === 'free30'
-  );
+    campaignParam === 'free30'
+  ) {
+    return 'default';
+  }
+  return null;
 }
 
 function extractFragmentToken(hashStr: string): string {
@@ -191,7 +203,10 @@ class ViewErrorBoundary extends React.Component<
 
 export default function App() {
   const [showAdmin, setShowAdmin] = useState<boolean>(isAdminLocation);
-  const [showFreeCampaign, setShowFreeCampaign] = useState<boolean>(isFreeCampaignLocation);
+  const [freeCampaignVariant, setFreeCampaignVariant] = useState<'default' | 'tiktok' | null>(
+    getFreeCampaignVariantFromLocation,
+  );
+  const showFreeCampaign = freeCampaignVariant !== null;
   const [checkinCode, setCheckinCode] = useState<string | null>(getCheckinCodeFromLocation);
   const [checkinToken, setCheckinToken] = useState<string>(getCheckinTokenFromLocation);
   const [entryParams, setEntryParams] = useState(getInitialEntryParamsFromLocation);
@@ -422,7 +437,7 @@ export default function App() {
   useEffect(() => {
     const onHashOrPop = () => {
       setShowAdmin(isAdminLocation());
-      setShowFreeCampaign(isFreeCampaignLocation());
+      setFreeCampaignVariant(getFreeCampaignVariantFromLocation());
       setCheckinCode(getCheckinCodeFromLocation());
       setCheckinToken(getCheckinTokenFromLocation());
       setEntryParams(getInitialEntryParamsFromLocation());
@@ -564,17 +579,18 @@ export default function App() {
         </div>
       )}
 
-      {!showAdmin && showFreeCampaign && (
+      {!showAdmin && freeCampaignVariant && (
         <ViewErrorBoundary
           onReset={() => {
             window.history.pushState(null, '', '/');
-            setShowFreeCampaign(false);
+            setFreeCampaignVariant(null);
           }}
         >
           <FreeCampaignPage
+            variant={freeCampaignVariant}
             onBackToHome={() => {
               window.history.pushState(null, '', '/');
-              setShowFreeCampaign(false);
+              setFreeCampaignVariant(null);
               setClassicMode('home');
             }}
           />

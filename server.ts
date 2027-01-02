@@ -9124,6 +9124,7 @@ Rules:
     lean: 'Jir Fudud & Adkeysi (Toning)',
     fitness: 'Fayoqab, Tamar & Caafimaad Guud',
     football: 'Xawaare & Ciyaaraha (Kubadda Cagta)',
+    tiktok_general: 'Ololaha 30 Maalmood (TikTok)',
   };
 
   function normalizeCampaignWhatsAppDigits(raw: unknown): string {
@@ -9217,7 +9218,10 @@ Rules:
 
         const fullName = sanitizeText(req.body?.fullName, 120);
         const region = sanitizeText(req.body?.region, 80);
-        const rawGoal = sanitizeText(req.body?.goal, 40).toLowerCase();
+        const source = sanitizeText(req.body?.source, 24).toLowerCase();
+        const isTikTokSource = source === 'tiktok';
+        const rawGoalInput = sanitizeText(req.body?.goal, 40).toLowerCase();
+        const rawGoal = isTikTokSource && !rawGoalInput ? 'tiktok_general' : rawGoalInput;
         const readyFor30Days = req.body?.readyFor30Days === true;
         const whatsappRaw = sanitizeText(req.body?.whatsappPhone, 32);
         const whatsappDigits = normalizeCampaignWhatsAppDigits(whatsappRaw);
@@ -9316,11 +9320,12 @@ Rules:
         }
 
         const goalLabel = FREE30_GOAL_LABELS[rawGoal] || rawGoal;
+        const goalLine = rawGoal === 'tiktok_general' ? '' : `Yoolka: ${goalLabel}\n`;
         const confirmationMessageSo =
           `Salaam ${fullName}! Waxaad xareysatay ololaha 30 maalmood ee FitPlan Free ah.\n\n` +
           `Lambarkaaga: #${parsedNum}\n` +
           `Gobolka: ${region}\n` +
-          `Yoolka: ${goalLabel}\n\n` +
+          `${goalLine}\n` +
           `Haddii aad ka mid noqoto 30-ka qof ee guuleysta, fariin ayaan halkan kugu soo direynaa.`;
 
         // Attempt real WhatsApp Cloud API push if configured in server environment

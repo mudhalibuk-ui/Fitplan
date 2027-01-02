@@ -12,6 +12,7 @@ import {
 
 interface FreeCampaignPageProps {
   onBackToHome: () => void;
+  variant?: 'default' | 'tiktok';
 }
 
 interface CampaignTicket {
@@ -87,7 +88,8 @@ function loadSavedTicket(): CampaignTicket | null {
   }
 }
 
-export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps) {
+export default function FreeCampaignPage({ onBackToHome, variant = 'default' }: FreeCampaignPageProps) {
+  const isTikTok = variant === 'tiktok';
   const [loadingBoard, setLoadingBoard] = useState<boolean>(true);
   const [boardError, setBoardError] = useState<string>('');
   const [isOpen, setIsOpen] = useState<boolean>(true);
@@ -222,7 +224,7 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
         body: JSON.stringify({
           fullName: cleanName,
           region: cleanRegion,
-          goal,
+          ...(isTikTok ? { source: 'tiktok' } : { goal }),
           readyFor30Days,
           whatsappPhone: cleanPhone,
           luckyNumber: selectedNumber,
@@ -289,16 +291,22 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
       {/* Strict 3-Zone Top Navigation Bar */}
       <header className="sticky top-0 z-30 bg-[#F6F8F6]/95 backdrop-blur-sm border-b border-[#DCE5DF]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          <a
-            href="/"
-            onClick={(e) => {
-              e.preventDefault();
-              onBackToHome();
-            }}
-            className="text-xl font-extrabold tracking-tight text-[#0D2B1F] whitespace-nowrap shrink-0"
-          >
-            Fit<span className="text-[#16A36A]">Plan</span>
-          </a>
+          {isTikTok ? (
+            <span className="text-xl font-extrabold tracking-tight text-[#0D2B1F] whitespace-nowrap shrink-0">
+              Fit<span className="text-[#16A36A]">Plan</span>
+            </span>
+          ) : (
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                onBackToHome();
+              }}
+              className="text-xl font-extrabold tracking-tight text-[#0D2B1F] whitespace-nowrap shrink-0"
+            >
+              Fit<span className="text-[#16A36A]">Plan</span>
+            </a>
+          )}
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#4A5E54]">
             <a href="#shuruudaha" className="hover:text-[#0D2B1F] transition-colors whitespace-nowrap shrink-0">
@@ -313,14 +321,23 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
           </nav>
 
           <div className="flex items-center shrink-0">
-            <button
-              type="button"
-              onClick={onBackToHome}
-              className="min-h-[40px] px-4 py-2 rounded-xl border border-[#C9D7CE] bg-white hover:border-[#0D2B1F] text-xs font-semibold text-[#0D2B1F] inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Bogga Hore</span>
-            </button>
+            {isTikTok ? (
+              <a
+                href="#foomka"
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#16A36A] hover:bg-[#138A59] text-xs font-bold text-white inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+              >
+                <span>Is-Diiwaangeli</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={onBackToHome}
+                className="min-h-[40px] px-4 py-2 rounded-xl border border-[#C9D7CE] bg-white hover:border-[#0D2B1F] text-xs font-semibold text-[#0D2B1F] inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Bogga Hore</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -341,12 +358,15 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
               className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-[1.12] text-white"
               style={{ textWrap: 'balance' }}
             >
-              Hel 30 Maalmood oo FitPlan Free ah — Qorshe Cunto, Jimicsi &amp; La-socosho
+              {isTikTok
+                ? 'Hel 30 Maalmood oo FitPlan Free ah — Jadwal Cunto Caafimaad leh & Firfircooni Maalinle ah'
+                : 'Hel 30 Maalmood oo FitPlan Free ah — Qorshe Cunto, Jimicsi & La-socosho'}
             </h1>
 
             <p className="text-sm sm:text-base text-[#CBE0D5] leading-relaxed max-w-2xl">
-              Waxaan fursad bilaash ah siineynaa 30 qof oo diyaar u ah inay 30 maalmood ku sameeyaan isbeddel dhab ah.
-              Buuxi xogtaada, dooro hal lambar oo kuu gaar ah (0 ilaa 500), lambarka la qabsadana qof kale ma dooran karo.
+              {isTikTok
+                ? 'Waxaan 30 qof siineynaa 30 maalmood oo bilaash ah oo ay ku helaan qorshe maalinle ah oo cunto nadiif ah, dhaqdhaqaaq, iyo hurdo habaysan. Buuxi magacaaga, gobolka, iyo WhatsApp-kaaga, ka dibna dooro hal lambar (0 ilaa 500).'
+                : 'Waxaan fursad bilaash ah siineynaa 30 qof oo diyaar u ah inay 30 maalmood ku sameeyaan isbeddel dhab ah. Buuxi xogtaada, dooro hal lambar oo kuu gaar ah (0 ilaa 500), lambarka la qabsadana qof kale ma dooran karo.'}
             </p>
 
             {/* Clean Unboxed Quantitative Metrics Strip */}
@@ -419,10 +439,12 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
                 <dt className="text-xs text-[#5C6B63]">Gobolka</dt>
                 <dd className="font-bold text-[#14211B] mt-0.5">{ticket.region}</dd>
               </div>
-              <div className="p-3.5 rounded-xl bg-[#F8FAF8] border border-[#E4EAE6]">
-                <dt className="text-xs text-[#5C6B63]">Yoolka (Target)</dt>
-                <dd className="font-bold text-[#14211B] mt-0.5">{ticket.goalLabel}</dd>
-              </div>
+              {!isTikTok && ticket.goal !== 'tiktok_general' && (
+                <div className="p-3.5 rounded-xl bg-[#F8FAF8] border border-[#E4EAE6]">
+                  <dt className="text-xs text-[#5C6B63]">Yoolka (Target)</dt>
+                  <dd className="font-bold text-[#14211B] mt-0.5">{ticket.goalLabel}</dd>
+                </div>
+              )}
               <div className="p-3.5 rounded-xl bg-[#F8FAF8] border border-[#E4EAE6]">
                 <dt className="text-xs text-[#5C6B63]">WhatsApp La Diiwaangeliyey</dt>
                 <dd className="font-bold font-mono-tabular text-[#14211B] mt-0.5">{ticket.whatsappMasked}</dd>
@@ -438,13 +460,15 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
                 {copiedMsg ? <Check className="w-4 h-4 text-[#22C583]" /> : <Copy className="w-4 h-4" />}
                 <span>{copiedMsg ? 'Waa la Koobiyey' : 'Koobiyee Kaarkaaga'}</span>
               </button>
-              <button
-                type="button"
-                onClick={onBackToHome}
-                className="min-h-[48px] px-5 py-3 rounded-xl bg-white border border-[#C9D7CE] hover:border-[#0D2B1F] text-[#0D2B1F] font-semibold text-sm inline-flex items-center justify-center gap-2 transition whitespace-nowrap"
-              >
-                <span>Bogga FitPlan</span>
-              </button>
+              {!isTikTok && (
+                <button
+                  type="button"
+                  onClick={onBackToHome}
+                  className="min-h-[48px] px-5 py-3 rounded-xl bg-white border border-[#C9D7CE] hover:border-[#0D2B1F] text-[#0D2B1F] font-semibold text-sm inline-flex items-center justify-center gap-2 transition whitespace-nowrap"
+                >
+                  <span>Bogga FitPlan</span>
+                </button>
+              )}
             </div>
 
             <div className="pt-4 border-t border-[#E7EFEA] flex flex-wrap items-center justify-between gap-3 text-xs text-[#5C6B63]">
@@ -475,9 +499,13 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
             {/* Editorial 3-Step Mechanism */}
             <section id="shuruudaha" className="grid grid-cols-1 md:grid-cols-3 gap-6">
               <div className="bg-white border border-[#E2EAE5] rounded-2xl p-5 space-y-1.5">
-                <h2 className="text-sm font-bold text-[#0D2B1F]">01. Buuxi Xogtaada &amp; Yoolka</h2>
+                <h2 className="text-sm font-bold text-[#0D2B1F]">
+                  {isTikTok ? '01. Buuxi Xogtaada Kooban' : '01. Buuxi Xogtaada & Yoolka'}
+                </h2>
                 <p className="text-xs sm:text-sm text-[#52655B] leading-relaxed">
-                  Geli magacaaga, gobolka aad ku nooshahay, yoolkaaga jirdhiska, iyo lambarkaaga WhatsApp-ka.
+                  {isTikTok
+                    ? 'Geli magacaaga, gobolka aad ku nooshahay, iyo lambarkaaga WhatsApp-ka.'
+                    : 'Geli magacaaga, gobolka aad ku nooshahay, yoolkaaga jirdhiska, iyo lambarkaaga WhatsApp-ka.'}
                 </p>
               </div>
               <div className="bg-white border border-[#E2EAE5] rounded-2xl p-5 space-y-1.5">
@@ -728,23 +756,25 @@ export default function FreeCampaignPage({ onBackToHome }: FreeCampaignPageProps
                     </div>
                   )}
 
-                  <div>
-                    <label htmlFor="cmpGoal" className="block text-xs font-semibold text-[#2C3E35] mb-1.5">
-                      Yoolkaaga (Target-kaaga)
-                    </label>
-                    <select
-                      id="cmpGoal"
-                      value={goal}
-                      onChange={(e) => setGoal(e.target.value)}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#CEDBD3] focus:border-[#16A36A] bg-[#FAFCFB] text-sm text-[#14211B] outline-none"
-                    >
-                      {GOAL_OPTIONS.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {!isTikTok && (
+                    <div>
+                      <label htmlFor="cmpGoal" className="block text-xs font-semibold text-[#2C3E35] mb-1.5">
+                        Yoolkaaga (Target-kaaga)
+                      </label>
+                      <select
+                        id="cmpGoal"
+                        value={goal}
+                        onChange={(e) => setGoal(e.target.value)}
+                        className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#CEDBD3] focus:border-[#16A36A] bg-[#FAFCFB] text-sm text-[#14211B] outline-none"
+                      >
+                        {GOAL_OPTIONS.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   <div>
                     <label htmlFor="cmpWhatsapp" className="block text-xs font-semibold text-[#2C3E35] mb-1.5">
